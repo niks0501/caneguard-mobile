@@ -778,6 +778,7 @@ describe('CaneGuard database migrations', () => {
       '0041_aerial_check_outbox',
       '0042_farmer_care_loop',
       '0043_measured_zero_plot_area',
+      '0044_detail_requests',
     ]);
     expect(Object.keys(migrationBundle.migrations)).toEqual([
       'm0000',
@@ -824,6 +825,7 @@ describe('CaneGuard database migrations', () => {
       'm0041',
       'm0042',
       'm0043',
+      'm0044',
     ]);
     expect(consumedMigrations.map(({ sql }) => sql)).toEqual([
       migration0,
@@ -870,6 +872,7 @@ describe('CaneGuard database migrations', () => {
       readMigration('0041_aerial_check_outbox.sql'),
       readMigration('0042_farmer_care_loop.sql'),
       readMigration('0043_measured_zero_plot_area.sql'),
+      readMigration('0044_detail_requests.sql'),
     ]);
   });
 });

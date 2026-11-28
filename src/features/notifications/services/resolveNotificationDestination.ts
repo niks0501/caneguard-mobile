@@ -4,13 +4,18 @@ import {
   findCachedFieldValidationAssignment,
   findCachedFieldValidationAssignmentForCase,
 } from '@/features/assignments/data/assignmentCacheRepository';
+import { findOpenDetailRequestForCase } from '@/features/reports/data/fieldReportDetailRequestRepository';
 import { findScanRecordIdForCase } from '@/features/reports/data/fieldReportRepository';
 
 export type NotificationDestination =
   | { kind: 'assignment'; assignmentId: string }
   | { kind: 'field_report'; scanRecordId: string }
   | { kind: 'field_survey'; surveyId: string }
+  /** The add-details sheet itself, for a request whose report is no longer on this phone. */
+  | { kind: 'detail_request'; requestUuid: string }
   | { kind: 'unavailable' };
+
+const DETAIL_REQUEST_EVENT_TYPES = ['details_requested', 'details_request_withdrawn'];
 
 /**
  * Resolve where a notification can actually take an inspector on this device.
@@ -32,7 +37,8 @@ export async function resolveNotificationDestination(
   notification: Pick<
     MobileNotification,
     'assignmentUuid' | 'caseUuid' | 'referenceCode'
-  >,
+  > &
+    Partial<Pick<MobileNotification, 'eventType'>>,
   options?: { fetchVisitsOnMiss?: () => Promise<void> },
 ): Promise<NotificationDestination> {
   const destination = await lookupNotificationDestination(
@@ -57,8 +63,12 @@ async function lookupNotificationDestination(
   notification: Pick<
     MobileNotification,
     'assignmentUuid' | 'caseUuid' | 'referenceCode'
-  >,
+  > &
+    Partial<Pick<MobileNotification, 'eventType'>>,
 ): Promise<NotificationDestination> {
+  if (notification.eventType && DETAIL_REQUEST_EVENT_TYPES.includes(notification.eventType)) {
+    return lookupDetailRequestDestination(database, ownerIdentity, notification);
+  }
   const assignmentId = notification.assignmentUuid?.trim();
   if (assignmentId) {
     const cachedAssignment = await findCachedFieldValidationAssignment(
@@ -92,12 +102,38 @@ async function lookupNotificationDestination(
     : { kind: 'unavailable' };
 }
 
+/**
+ * A detail request belongs to the inspector's own report, never to a visit.
+ * It opens the report; when the report was purged, an open cached request
+ * opens the add-details sheet directly.
+ */
+async function lookupDetailRequestDestination(
+  database: CaneGuardDatabase,
+  ownerIdentity: string,
+  notification: Pick<MobileNotification, 'caseUuid' | 'referenceCode'> & Partial<Pick<MobileNotification, 'eventType'>>,
+): Promise<NotificationDestination> {
+  const scanRecordId = await findScanRecordIdForCase(database, ownerIdentity, {
+    caseUuid: notification.caseUuid,
+    referenceCode: notification.referenceCode,
+  });
+  if (scanRecordId) return { kind: 'field_report', scanRecordId };
+  if (notification.eventType === 'details_requested') {
+    const request = await findOpenDetailRequestForCase(database, ownerIdentity, {
+      caseUuid: notification.caseUuid,
+      referenceCode: notification.referenceCode,
+    });
+    if (request) return { kind: 'detail_request', requestUuid: request.uuid };
+  }
+  return { kind: 'unavailable' };
+}
+
 export function notificationDestinationRoute(
   destination: NotificationDestination,
 ):
   | { pathname: '/field-validation'; params: { assignmentId: string } }
   | { pathname: '/field-report'; params: { scanRecordId: string } }
   | { pathname: '/field-survey'; params: { surveyId: string } }
+  | { pathname: '/field-report-detail-request'; params: { requestUuid: string } }
   | null {
   if (destination.kind === 'assignment') {
     return {
@@ -115,6 +151,12 @@ export function notificationDestinationRoute(
     return {
       pathname: '/field-survey',
       params: { surveyId: destination.surveyId },
+    };
+  }
+  if (destination.kind === 'detail_request') {
+    return {
+      pathname: '/field-report-detail-request',
+      params: { requestUuid: destination.requestUuid },
     };
   }
   return null;

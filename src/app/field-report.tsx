@@ -1,3 +1,4 @@
+import { DetailRequestCard } from '@/features/reports/components/DetailRequestCard';
 import { Feather } from '@expo/vector-icons';
 import { randomUUID } from 'expo-crypto';
 import { Image as ExpoImage } from 'expo-image';
@@ -1479,6 +1480,12 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
                   // Rule 5: Finalized reports are not a wizard
                   <>
                     <FinalizedReportSummary fieldReport={report.data} />
+                    {report.data.syncStatus === 'synced' ? (
+                      <DetailRequestCard
+                        reportClientId={report.data.id}
+                        reportRemoteId={report.data.remoteId}
+                      />
+                    ) : null}
                     {report.data.syncStatus === 'synced' ? (
                       <AuthorityReviewSection
                         fieldReport={report.data}

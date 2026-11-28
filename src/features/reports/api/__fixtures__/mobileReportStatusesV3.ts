@@ -1,0 +1,72 @@
+// Copied from caneguard-web docs/contracts/examples/mobile-report-status-v3.json.
+export const MOBILE_REPORT_STATUSES_V3_FIXTURE = {
+  "data": [
+    {
+      "uuid": "remote-report-uuid",
+      "client_uuid": "mobile-client-uuid",
+      "reference_code": "CG-2026-0001",
+      "review_status": "verified_by_staff",
+      "review_notes": "Office guidance is ready.",
+      "reviewed_at": "2026-09-20T10:00:00.000000Z",
+      "updated_at": "2026-09-20T10:00:00.000000Z",
+      "lifecycle": {
+        "case_state": "closed",
+        "verification_outcome": "verified",
+        "field_validation_state": "completed",
+        "referral_state": "not_referred"
+      },
+      "workflow_status": "resolved",
+      "advisory": {
+        "uuid": "advisory-uuid",
+        "code": "ADV-SMUT-001",
+        "title": "Smut sanitation steps",
+        "content": "Remove affected stalks and disinfect tools before the next row.",
+        "status": "validated",
+        "selected_at": "2026-09-20T10:00:00.000000Z",
+        "delivery_state": "delivered",
+        "delivered_at": "2026-09-20T10:00:00.001000Z",
+        "validated_at": "2026-09-19T09:00:00.000000Z"
+      },
+      "detail_request": null
+    },
+    {
+      "uuid": "remote-report-uuid-without-advisory",
+      "client_uuid": "mobile-client-uuid-without-advisory",
+      "reference_code": "CG-2026-0002",
+      "review_status": "submitted_unverified",
+      "review_notes": null,
+      "reviewed_at": null,
+      "updated_at": "2026-09-20T10:05:00.000000Z",
+      "lifecycle": {
+        "case_state": "open",
+        "verification_outcome": "not_determined",
+        "field_validation_state": "unassigned",
+        "referral_state": "not_referred"
+      },
+      "workflow_status": "needs_review",
+      "advisory": null,
+      "detail_request": {
+        "uuid": "0199f2c0-7a10-7000-8000-000000000001",
+        "fields": [
+          "crop_age",
+          "sugarcane_variety"
+        ],
+        "message": "Age decides if this is early smut.",
+        "status": "open",
+        "requested_at": "2026-09-20T10:04:00.000000Z",
+        "answered_at": null
+      }
+    }
+  ],
+  "links": {
+    "next": null
+  },
+  "meta": {},
+  "sync": {
+    "before": "2026-09-20T10:00:05.000000Z",
+    "version": "45c48cce2e2d7fbdea1afc51c7c6ad26",
+    "total": 2,
+    "truncated": false,
+    "unchanged": false
+  }
+} as const;

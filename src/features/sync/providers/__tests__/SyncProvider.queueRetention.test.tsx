@@ -40,6 +40,22 @@ const ONLINE = {
 let mockDatabase: CaneGuardDatabase;
 let networkListener: (state: never) => void;
 
+jest.mock('@/features/reports/data/fieldReportDetailResponseRepository', () => ({
+  countUnsyncedDetailResponses: jest.fn(async () => 0),
+  findLastSuccessfulDetailResponseSyncAt: jest.fn(async () => null),
+  resetStaleSyncingDetailResponses: jest.fn(async () => undefined),
+}));
+jest.mock('@/features/reports/services/syncPendingDetailResponses', () => ({
+  syncPendingDetailResponses: jest.fn(async () => ({
+    attempted: 0,
+    authRequired: false,
+    failed: 0,
+    haltReason: 'empty',
+    results: [],
+    source: 'startup',
+    synced: 0,
+  })),
+}));
 jest.mock('@react-native-community/netinfo', () => ({
   __esModule: true,
   default: {

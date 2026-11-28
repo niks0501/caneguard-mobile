@@ -1,5 +1,11 @@
 import { apiBaseUrl } from '@/config/env';
 import { ApiHttpError, apiRequest } from '@/features/shared/api/apiClient';
+import {
+  isDetailRequestField,
+  isDetailRequestStatus,
+  type DetailRequestField,
+  type MobileDetailRequest,
+} from '@/features/reports/domain/detailRequestTypes';
 import type {
   AuthorityReviewStatusUpdate,
   MobileReportAdvisory,
@@ -250,6 +256,14 @@ function toStoredItem(update: AuthorityReviewStatusUpdate): Record<string, unkno
     review_notes: update.feedback,
     reference_code: update.referenceCode,
     reviewed_at: update.reviewedAt,
+    detail_request: update.detailRequest && {
+      uuid: update.detailRequest.uuid,
+      fields: update.detailRequest.fields,
+      message: update.detailRequest.message,
+      status: update.detailRequest.status,
+      requested_at: update.detailRequest.requestedAt,
+      answered_at: update.detailRequest.answeredAt,
+    },
     advisory: update.advisory && {
       uuid: update.advisory.uuid,
       code: update.advisory.code,
@@ -409,6 +423,7 @@ function parseStatusItem(value: unknown): AuthorityReviewStatusUpdate {
   return {
     advisory: parseAdvisory(value.advisory),
     clientUuid,
+    detailRequest: parseDetailRequest(value.detail_request),
     feedback: rawFeedback?.trim() || null,
     referenceCode: referenceCode?.trim() || null,
     reviewedAt,
@@ -416,6 +431,39 @@ function parseStatusItem(value: unknown): AuthorityReviewStatusUpdate {
     rawStatus,
     statusUpdatedAt,
     workflowStatus: workflowStatus?.trim() || null,
+  };
+}
+
+function parseDetailRequest(value: unknown): MobileDetailRequest | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (!isRecord(value) || !Array.isArray(value.fields)) {
+    throw new ReportStatusesApiError(
+      'MALFORMED_RESPONSE',
+      'The authority review feed detail request is invalid.',
+    );
+  }
+  const status = value.status;
+  if (!isDetailRequestStatus(status)) {
+    throw new ReportStatusesApiError(
+      'MALFORMED_RESPONSE',
+      'The authority review feed detail request status is invalid.',
+    );
+  }
+  // A field this build cannot render is skipped; a request with none left is not shown.
+  const fields = value.fields.filter(isDetailRequestField) as DetailRequestField[];
+  if (fields.length === 0) {
+    return null;
+  }
+  const message = optionalString(value.message, 'detail_request.message')?.trim();
+  return {
+    answeredAt: optionalTimestamp(value.answered_at, 'detail_request.answered_at'),
+    fields: [...new Set(fields)],
+    message: message || null,
+    requestedAt: requireTimestamp(value.requested_at, 'detail_request.requested_at'),
+    status,
+    uuid: requireNonBlankString(value.uuid, 'detail_request.uuid'),
   };
 }
 

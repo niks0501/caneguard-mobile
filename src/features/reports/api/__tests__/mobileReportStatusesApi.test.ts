@@ -407,6 +407,7 @@ describe('mobile report statuses API', () => {
       // Oracle: the row the server sent before the interruption survives storage unchanged.
       expect(result.updates[0]).toEqual({
         advisory: null,
+        detailRequest: null,
         clientUuid: 'client-1',
         feedback: 'Latest field note',
         referenceCode: 'CG-100',

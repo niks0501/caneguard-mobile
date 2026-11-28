@@ -3,6 +3,8 @@ import { and, asc, eq, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import type { CaneGuardDatabase } from '@/database/database';
 import { StorageError, toStorageError } from '@/database/errors';
 import { fieldReports } from '@/database/schema';
+import { emitSyncRecordsChanged } from '@/features/sync/services/syncEvents';
+import { upsertDetailRequestsFromFeed } from '@/features/reports/data/fieldReportDetailRequestRepository';
 import type { AuthorityReviewStatusUpdate } from '@/features/reports/domain/reportReviewTypes';
 import {
   writeSyncCheckpoint,
@@ -141,7 +143,7 @@ export async function applyAuthorityReviewUpdates(
   }
 
   try {
-    return database.transaction((transaction) => {
+    const result = database.transaction((transaction) => {
       const eligibleRows = transaction
         .select({
           authorityUpdatedAt: fieldReports.authorityUpdatedAt,
@@ -186,6 +188,8 @@ export async function applyAuthorityReviewUpdates(
         )
         .run();
 
+      const detailRequests = upsertDetailRequestsFromFeed(transaction, owner, updates, fetchedAt);
+
       for (const update of updates) {
         const local = eligibleByClient.get(update.clientUuid);
         if (!local || local.remoteId !== update.remoteUuid) {
@@ -222,8 +226,11 @@ export async function applyAuthorityReviewUpdates(
         applied += 1;
       }
 
-      return { applied, eligible: eligibleWithIdentity.length };
+      return { applied, detailRequests, eligible: eligibleWithIdentity.length };
     });
+    // Home and the report screen read the cached requests; tell them they changed.
+    if (result.detailRequests > 0) emitSyncRecordsChanged();
+    return { applied: result.applied, eligible: result.eligible };
   } catch (error: unknown) {
     throw toStorageError(
       error,

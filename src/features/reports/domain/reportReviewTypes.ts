@@ -1,3 +1,5 @@
+import type { MobileDetailRequest } from '@/features/reports/domain/detailRequestTypes';
+
 export const AUTHORITY_REVIEW_STATUSES = [
   'submitted_unverified',
   'for_field_validation',
@@ -66,6 +68,8 @@ export interface AuthorityReviewStatusUpdate {
   /** v3 office advisory; null when none has been selected. */
   advisory?: MobileReportAdvisory | null;
   clientUuid: string;
+  /** v3 office request for missing optional details; null when none. */
+  detailRequest?: MobileDetailRequest | null;
   feedback: string | null;
   referenceCode: string | null;
   reviewedAt: string | null;

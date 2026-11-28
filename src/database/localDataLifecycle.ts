@@ -1,4 +1,4 @@
-import { and, eq, inArray, lt } from 'drizzle-orm';
+import { and, eq, inArray, lt, ne, sql } from 'drizzle-orm';
 
 import type { CaneGuardDatabase } from '@/database/database';
 import { toStorageError, type StorageError } from '@/database/errors';
@@ -7,6 +7,8 @@ import {
   aerialAnalysisOutbox,
   farmerAdvisories,
   farmerInquiries,
+  fieldReportDetailRequests,
+  fieldReportDetailResponses,
   fieldReports,
   fieldSurveys,
   fieldValidationAssignmentSnapshots,
@@ -116,6 +118,11 @@ function readRemovalPreview(
     .from(farmerInquiries)
     .where(eq(farmerInquiries.ownerIdentity, owner))
     .all();
+  const detailAnswers = database
+    .select({ syncStatus: fieldReportDetailResponses.syncStatus })
+    .from(fieldReportDetailResponses)
+    .where(eq(fieldReportDetailResponses.ownerIdentity, owner))
+    .all();
   const farmerGuidance = database
     .select({ id: farmerAdvisories.id })
     .from(farmerAdvisories)
@@ -141,6 +148,7 @@ function readRemovalPreview(
   ).length;
   const unsentVisits = visits.filter((row) => row.syncStatus !== 'synced').length;
   const unsentAerialUploads = aerialUploads.filter((row) => row.syncStatus !== 'synced').length;
+  const unsentDetailAnswers = detailAnswers.filter((row) => row.syncStatus !== 'synced').length;
   const unsentFarmerRequests = farmerRequests.filter((row) => row.syncStatus !== 'synced').length;
   const unsentBoundaries = boundaries.filter((row) => row.status !== 'synced').length;
   const reportSyncStatusByScanId = new Map(
@@ -154,6 +162,7 @@ function readRemovalPreview(
     visits.some((row) => row.syncStatus === 'syncing') ||
     aerialUploads.some((row) => row.syncStatus === 'syncing') ||
     farmerRequests.some((row) => row.syncStatus === 'syncing') ||
+    detailAnswers.some((row) => row.syncStatus === 'syncing') ||
     boundaries.some((row) => row.status === 'syncing');
 
   return {
@@ -184,6 +193,7 @@ function readRemovalPreview(
       finalizedUnsentReports +
       unsentVisits +
       unsentAerialUploads +
+      unsentDetailAnswers +
       unsentFarmerRequests +
       unsentBoundaries +
       unsentScans +
@@ -297,6 +307,14 @@ export async function clearLocalDataForOwner(
         deletedRows += transaction
           .delete(farmerInquiries)
           .where(eq(farmerInquiries.ownerIdentity, owner))
+          .run().changes;
+        deletedRows += transaction
+          .delete(fieldReportDetailRequests)
+          .where(eq(fieldReportDetailRequests.ownerIdentity, owner))
+          .run().changes;
+        deletedRows += transaction
+          .delete(fieldReportDetailResponses)
+          .where(eq(fieldReportDetailResponses.ownerIdentity, owner))
           .run().changes;
         deletedRows += transaction
           .delete(farmerAdvisories)
@@ -579,6 +597,30 @@ export async function purgeExpiredLocalData(
             eq(farmerInquiries.syncStatus, 'synced'),
             eq(farmerInquiries.remoteStatus, 'replied'),
             lt(farmerInquiries.createdAt, cutoff),
+          ),
+        )
+        .run().changes;
+      // An open office request is never purged; an ended one keeps for the retention window.
+      deletedRows += transaction
+        .delete(fieldReportDetailRequests)
+        .where(
+          and(
+            eq(fieldReportDetailRequests.ownerIdentity, owner),
+            ne(fieldReportDetailRequests.status, 'open'),
+            lt(
+              sql`coalesce(${fieldReportDetailRequests.answeredAt}, ${fieldReportDetailRequests.requestedAt})`,
+              cutoff,
+            ),
+          ),
+        )
+        .run().changes;
+      deletedRows += transaction
+        .delete(fieldReportDetailResponses)
+        .where(
+          and(
+            eq(fieldReportDetailResponses.ownerIdentity, owner),
+            eq(fieldReportDetailResponses.syncStatus, 'synced'),
+            lt(fieldReportDetailResponses.createdAt, cutoff),
           ),
         )
         .run().changes;

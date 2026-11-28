@@ -18,6 +18,22 @@ import { ringArea, type SurveyPolygon, type SurveyWaypoint } from '@/features/su
 import { SyncProvider } from '@/features/sync/providers/SyncProvider';
 import { apiRequest } from '@/features/shared/api/apiClient';
 
+jest.mock('@/features/reports/data/fieldReportDetailResponseRepository', () => ({
+  countUnsyncedDetailResponses: jest.fn(async () => 0),
+  findLastSuccessfulDetailResponseSyncAt: jest.fn(async () => null),
+  resetStaleSyncingDetailResponses: jest.fn(async () => undefined),
+}));
+jest.mock('@/features/reports/services/syncPendingDetailResponses', () => ({
+  syncPendingDetailResponses: jest.fn(async () => ({
+    attempted: 0,
+    authRequired: false,
+    failed: 0,
+    haltReason: 'empty',
+    results: [],
+    source: 'startup',
+    synced: 0,
+  })),
+}));
 jest.mock('expo-file-system', () => {
   const actual = jest.requireActual('expo-file-system');
   class TestFile extends actual.File {

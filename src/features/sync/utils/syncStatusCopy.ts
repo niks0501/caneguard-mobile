@@ -67,6 +67,20 @@ export function getOutboxStateSentence(state: OutboxState): string | null {
   }
 }
 
+/** The send word for an answer to an office detail request: Waiting to send, then Sent. */
+export function getDetailResponseStateLabel(state: OutboxState): string {
+  switch (state.kind) {
+    case 'sent':
+      return 'Sent';
+    case 'needs-you':
+      return UPLOAD_FAILED_META;
+    case 'sending':
+      return 'Sending';
+    default:
+      return 'Waiting to send';
+  }
+}
+
 /** State label for a visit completed on this phone but not yet sent to the office. */
 export const VISIT_DONE_WAITING_LABEL = 'Done · waiting to send';
 

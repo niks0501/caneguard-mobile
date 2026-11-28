@@ -1,6 +1,7 @@
 import type { CaneGuardDatabase } from '@/database/database';
 import { requeueFailedAerialAnalyses } from '@/features/assignments/data/aerialAnalysisOutboxRepository';
 import { requeueFailedFieldValidationCompletions } from '@/features/assignments/data/fieldValidationCompletionRepository';
+import { requeueFailedDetailResponses } from '@/features/reports/data/fieldReportDetailResponseRepository';
 import { requeueFailedFieldReports } from '@/features/reports/data/fieldReportSyncRepository';
 import { requeueFailedFieldSurveys } from '@/features/surveys/data/fieldSurveySyncRepository';
 import {
@@ -27,7 +28,7 @@ export async function requeueFailedSends(
     scope === 'all' ? RESENDABLE_SYNC_ERROR_CODES : ACCESS_FAILURE_SYNC_ERROR_CODES;
   const authorReports = scope === 'all' || scope.access.authorReports;
   const completeValidations = scope === 'all' || scope.access.completeValidations;
-  const [surveys, reports, completions, aerialUploads] = await Promise.all([
+  const [surveys, reports, completions, aerialUploads, detailAnswers] = await Promise.all([
     authorReports ? requeueFailedFieldSurveys(database, ownerIdentity, codes) : 0,
     authorReports ? requeueFailedFieldReports(database, ownerIdentity, codes) : 0,
     completeValidations
@@ -36,6 +37,7 @@ export async function requeueFailedSends(
     completeValidations
       ? requeueFailedAerialAnalyses(database, ownerIdentity, codes)
       : 0,
+    authorReports ? requeueFailedDetailResponses(database, ownerIdentity, codes) : 0,
   ]);
-  return surveys + reports + completions + aerialUploads;
+  return surveys + reports + completions + aerialUploads + detailAnswers;
 }

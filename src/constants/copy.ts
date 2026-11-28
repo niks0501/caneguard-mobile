@@ -96,6 +96,55 @@ export const UNFINISHED_COPY = {
   plotLead: 'Finish your plot boundary',
 } as const;
 
+/** Office requests for details the inspector skipped on a sent report. */
+export const DETAIL_REQUEST_COPY = {
+  cardTitle: 'The office asked for details',
+  cardAction: 'Add details',
+  sheetTitle: (referenceCode: string | null) =>
+    referenceCode ? `Add details for ${referenceCode}` : 'Add details',
+  attentionTitle: (count: number) =>
+    `Office needs ${count} ${count === 1 ? 'detail' : 'details'}`,
+  attentionMeta: 'Add details',
+  /** Lower-case names for the one-line summaries. */
+  fieldNames: {
+    sugarcane_variety: 'variety',
+    crop_age: 'crop age',
+    cane_class: 'cane class',
+  },
+  fieldLabels: {
+    sugarcane_variety: 'Sugarcane variety',
+    crop_age: 'Crop age',
+    cane_class: 'Cane class',
+  },
+  fieldDefinitions: {
+    sugarcane_variety: 'The planted variety.',
+    crop_age: 'How old the crop is.',
+    cane_class: 'Plant cane or ratoon.',
+  },
+  fieldHints: {
+    sugarcane_variety: 'For example Phil 2000, if the farmer knows it.',
+    crop_age: 'For example 7 months.',
+    cane_class: 'For example Ratoon, if known.',
+  },
+  fieldPlaceholders: {
+    sugarcane_variety: 'e.g. Phil 2000',
+    crop_age: 'e.g. 7 months',
+    cane_class: 'e.g. Ratoon',
+  },
+  unknownToggle: "Farmer doesn't know",
+  unknownAnswer: "Farmer doesn't know",
+  missingError: "Type an answer, or choose “Farmer doesn't know”.",
+  tooLongError: 'Keep this to 100 characters or fewer.',
+  submit: 'Send to office',
+  submitting: 'Saving...',
+  savedNote: "Saved on this phone. Sends when you're online.",
+  saveFailed: 'These details could not be saved on this phone. Try again.',
+  sentNote: 'The office has your answer.',
+  noLongerNeeded: 'The office no longer needs this',
+  noLongerNeededNote: 'Your answers stay saved on this phone.',
+  unavailable: 'This request is no longer on this phone.',
+} as const;
+
 export const FIELD_VALIDATION_UNAVAILABLE =
   `${NAMING.visits} need an active inspector assignment to the pilot district. Ask your office to check your account.`;
 

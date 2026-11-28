@@ -14,6 +14,9 @@ jest.mock('@/features/assignments/data/aerialAnalysisOutboxRepository', () => ({
 jest.mock('@/features/assignments/data/fieldValidationCompletionRepository', () => ({
   requeueFailedFieldValidationCompletions: jest.fn(async () => 1),
 }));
+jest.mock('@/features/reports/data/fieldReportDetailResponseRepository', () => ({
+  requeueFailedDetailResponses: jest.fn(async () => 0),
+}));
 jest.mock('@/features/reports/data/fieldReportSyncRepository', () => ({
   requeueFailedFieldReports: jest.fn(async () => 2),
 }));

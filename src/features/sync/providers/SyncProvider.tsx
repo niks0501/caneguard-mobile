@@ -24,6 +24,12 @@ import {
   markFieldValidationCompletionPending,
   resetStaleSyncingFieldValidationCompletions,
 } from '@/features/assignments/data/fieldValidationCompletionRepository';
+import {
+  countUnsyncedDetailResponses,
+  findLastSuccessfulDetailResponseSyncAt,
+  resetStaleSyncingDetailResponses,
+} from '@/features/reports/data/fieldReportDetailResponseRepository';
+import { syncPendingDetailResponses } from '@/features/reports/services/syncPendingDetailResponses';
 import { syncPendingAerialAnalyses } from '@/features/assignments/services/syncPendingAerialAnalyses';
 import { syncPendingFieldValidationCompletions } from '@/features/assignments/services/syncPendingFieldValidationCompletions';
 import type { MobileSession, SessionVerificationStatus } from '@/features/auth/types';
@@ -245,25 +251,32 @@ export function SyncProvider({ children }: PropsWithChildren) {
       surveyCount,
       completionCount,
       aerialCount,
+      detailCount,
       reportLastSyncedAt,
       surveyLastSyncedAt,
       completionLastSyncedAt,
       aerialLastSyncedAt,
+      detailLastSyncedAt,
     ] =
       await Promise.all([
         countUnsyncedFieldReports(database, requestedSubmitterIdentity),
         countUnsyncedFieldSurveys(database, requestedSubmitterIdentity),
         countUnsyncedFieldValidationCompletions(database, requestedSubmitterIdentity),
         countUnsyncedAerialAnalyses(database, requestedSubmitterIdentity),
+        countUnsyncedDetailResponses(database, requestedSubmitterIdentity),
         findLastSuccessfulFieldReportSyncAt(database, requestedSubmitterIdentity),
         findLastSuccessfulFieldSurveySyncAt(database, requestedSubmitterIdentity),
         findLastSuccessfulFieldValidationCompletionSyncAt(database, requestedSubmitterIdentity),
         findLastSuccessfulAerialAnalysisSyncAt(database, requestedSubmitterIdentity),
+        findLastSuccessfulDetailResponseSyncAt(database, requestedSubmitterIdentity),
       ]);
-    const nextPendingCount = reportCount + surveyCount + completionCount + aerialCount;
+    const nextPendingCount = reportCount + surveyCount + completionCount + aerialCount + detailCount;
     const lastSyncedAt = latestTimestamp(
       latestTimestamp(reportLastSyncedAt, surveyLastSyncedAt),
-      latestTimestamp(completionLastSyncedAt, aerialLastSyncedAt),
+      latestTimestamp(
+        latestTimestamp(completionLastSyncedAt, aerialLastSyncedAt),
+        detailLastSyncedAt,
+      ),
     );
     if (
       mounted.current &&
@@ -402,7 +415,20 @@ export function SyncProvider({ children }: PropsWithChildren) {
           ownerIdentity: initiatingSession.user.uuid,
           token: initiatingSession.token,
         });
-        const result = mergeSyncBatchResults(surveyResult, reportResult, completionResult, aerialResult);
+        if (!canContinueOfficialRecordSync()) {
+          await refreshPendingCount();
+          return null;
+        }
+        // Answers to office detail requests go after the reports they belong to.
+        const detailResult = await syncPendingDetailResponses({
+          database,
+          isSendHeld: sendHeld,
+          onOutcome: publishSendOutcome,
+          source,
+          ownerIdentity: initiatingSession.user.uuid,
+          token: initiatingSession.token,
+        });
+        const result = mergeSyncBatchResults(surveyResult, reportResult, completionResult, aerialResult, detailResult);
         if (!isInitiatingSessionCurrent()) {
           return result;
         }
@@ -671,6 +697,11 @@ export function SyncProvider({ children }: PropsWithChildren) {
           staleBefore,
         ),
         resetStaleSyncingAerialAnalyses(
+          database,
+          requestedSubmitterIdentity,
+          staleBefore,
+        ),
+        resetStaleSyncingDetailResponses(
           database,
           requestedSubmitterIdentity,
           staleBefore,

@@ -1,10 +1,10 @@
-import { HOME_NOTE_COPY } from '@/constants/copy';
+import { DETAIL_REQUEST_COPY, HOME_NOTE_COPY } from '@/constants/copy';
 import {
   isActionableAttentionItem,
   type NeedsAttentionItem,
 } from '@/features/activity/domain/needsAttention';
 
-export type MorningNoteAction = 'draft' | 'visit' | 'update' | 'scan';
+export type MorningNoteAction = 'details' | 'draft' | 'visit' | 'update' | 'scan';
 
 export interface MorningNote {
   /** What the single Home button does and says. */
@@ -70,10 +70,13 @@ export function buildMorningNote(
     ? 'scan'
     : primary.kind === 'draft'
       ? 'draft'
-      : primary.kind === 'notification'
-        ? 'update'
-        : 'visit';
+      : primary.kind === 'detail_request'
+        ? 'details'
+        : primary.kind === 'notification'
+          ? 'update'
+          : 'visit';
   const actionLabel = {
+    details: DETAIL_REQUEST_COPY.cardAction,
     draft: HOME_NOTE_COPY.resumeDraft,
     scan: HOME_NOTE_COPY.startScan,
     update: HOME_NOTE_COPY.readOfficeUpdate,
@@ -81,7 +84,7 @@ export function buildMorningNote(
   }[action];
 
   let headline: string | null = null;
-  if (action === 'draft' && primary) {
+  if ((action === 'draft' || action === 'details') && primary) {
     headline = primary.title;
   } else if (action === 'update') {
     headline = HOME_NOTE_COPY.officeUpdates(countWord(updates.length));

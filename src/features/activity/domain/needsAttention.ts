@@ -1,4 +1,5 @@
 import {
+  DETAIL_REQUEST_COPY,
   NAMING,
   OFFICE_UPDATE_NOT_ON_PHONE,
   UNFINISHED_COPY,
@@ -11,11 +12,13 @@ import {
   isActiveFieldValidationAssignment,
   type TodayVisitBucket,
 } from '@/features/assignments/domain/todayVisits';
+import { describeRequestedFields } from '@/features/reports/domain/detailRequestAttention';
+import type { CachedDetailRequest } from '@/features/reports/domain/detailRequestTypes';
 import type { MobileNotification } from '@/features/notifications/domain/notificationTypes';
 import { UPLOAD_FAILED_META, type SyncTone } from '@/features/sync/utils/syncStatusCopy';
 import type { NotificationDestination } from '@/features/notifications/services/resolveNotificationDestination';
 
-export type NeedsAttentionKind = 'assignment' | 'draft' | 'notification' | 'upload';
+export type NeedsAttentionKind = 'assignment' | 'detail_request' | 'draft' | 'notification' | 'upload';
 
 /**
  * A report, visit or plot the inspector started on this phone and has not
@@ -91,6 +94,8 @@ export function firstActionableAttentionItem(
 export function buildNeedsAttention(input: {
   assignments: FieldValidationAssignment[];
   destinations: Map<string, NotificationDestination>;
+  /** Open office requests with no answer saved on this phone yet. */
+  detailRequests?: CachedDetailRequest[];
   drafts?: UnfinishedDraft[];
   notifications: MobileNotification[];
   pendingUploadCount: number;
@@ -99,10 +104,23 @@ export function buildNeedsAttention(input: {
   syncErrorMessage: string | null;
   today: string;
 }): NeedsAttentionSummary {
+  // Office requests rank after overdue visits and before ordinary ones.
+  const visits = assignmentItems(input);
+  const overdue = visits.filter((item) => item.bucket === 'overdue');
+  const ordinary = visits.filter((item) => item.bucket !== 'overdue');
+  const requests = detailRequestItems(input);
   const items: NeedsAttentionItem[] = [
     ...draftItems(input),
-    ...unreadNotificationItems(input),
-    ...assignmentItems(input),
+    ...unreadNotificationItems({
+      ...input,
+      // The request row already says it, so its own notification is not listed twice.
+      notifications: input.notifications.filter(
+        (notification) => !isCoveredByDetailRequest(notification, input.detailRequests ?? []),
+      ),
+    }),
+    ...overdue,
+    ...requests,
+    ...ordinary,
     ...uploadItems(input),
   ];
 
@@ -165,6 +183,38 @@ function draftItems(input: {
         title: UNFINISHED_COPY.plotLead,
       }];
     });
+}
+
+function isCoveredByDetailRequest(
+  notification: MobileNotification,
+  requests: readonly CachedDetailRequest[],
+): boolean {
+  if (notification.eventType !== 'details_requested') return false;
+  return requests.some(
+    (request) =>
+      (notification.caseUuid && request.reportRemoteId === notification.caseUuid) ||
+      (notification.referenceCode && request.referenceCode === notification.referenceCode),
+  );
+}
+
+/** One row per unanswered request: "Office needs 2 details", "CG-… · Brgy. … · crop age, variety". */
+function detailRequestItems(input: { detailRequests?: CachedDetailRequest[] }): NeedsAttentionItem[] {
+  return (input.detailRequests ?? []).map((request): NeedsAttentionItem => {
+    const place = request.barangay ?? undefined;
+    return {
+      destination: { kind: 'detail_request', requestUuid: request.uuid },
+      id: `detail-request-${request.uuid}`,
+      kind: 'detail_request',
+      message: [request.referenceCode, place ? `Brgy. ${place}` : null, describeRequestedFields(request)]
+        .filter(Boolean)
+        .join(' · '),
+      meta: DETAIL_REQUEST_COPY.attentionMeta,
+      place,
+      referenceCode: request.referenceCode ?? undefined,
+      title: DETAIL_REQUEST_COPY.attentionTitle(request.fields.length),
+      tone: 'whisper',
+    };
+  });
 }
 
 function unreadNotificationItems(input: {

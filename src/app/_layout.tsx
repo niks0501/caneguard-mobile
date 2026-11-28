@@ -195,6 +195,15 @@ export function AppNavigator() {
               gestureEnabled: false,
             }}
           />
+          <Stack.Screen
+            name="field-report-detail-request"
+            options={{
+              presentation: 'formSheet',
+              sheetAllowedDetents: [0.85, 1],
+              sheetGrabberVisible: true,
+              gestureEnabled: false,
+            }}
+          />
         </Stack.Protected>
         {/*
           '/' is where a cold start opens. It stays registered while signed in

@@ -70,6 +70,22 @@ jest.mock('@/features/reports/data/fieldReportSyncRepository', () => ({
 }));
 jest.mock('@/features/sync/data/inspectorWorkWaiting', () => ({ hasUnsentInspectorWork: jest.fn(async () => false) }));
 jest.mock('@/features/sync/services/syncPendingFieldReports', () => ({ syncPendingFieldReports: jest.fn() }));
+jest.mock('@/features/reports/data/fieldReportDetailResponseRepository', () => ({
+  countUnsyncedDetailResponses: jest.fn(async () => 0),
+  findLastSuccessfulDetailResponseSyncAt: jest.fn(async () => null),
+  resetStaleSyncingDetailResponses: jest.fn(async () => undefined),
+}));
+jest.mock('@/features/reports/services/syncPendingDetailResponses', () => ({
+  syncPendingDetailResponses: jest.fn(async () => ({
+    attempted: 0,
+    authRequired: false,
+    failed: 0,
+    haltReason: 'empty',
+    results: [],
+    source: 'startup',
+    synced: 0,
+  })),
+}));
 jest.mock('@/features/surveys/data/fieldSurveySyncRepository', () => ({
   countUnsyncedFieldSurveys: jest.fn(),
   findLastSuccessfulFieldSurveySyncAt: jest.fn(),

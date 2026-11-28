@@ -952,6 +952,95 @@ export const farmerAdvisories = sqliteTable(
   ],
 );
 
+/**
+ * An office request for optional report details, cached from the status feed.
+ * Keyed by the request uuid; the report ids and place are kept so the sheet can
+ * still open after the report itself was purged.
+ */
+export const fieldReportDetailRequests = sqliteTable(
+  'field_report_detail_requests',
+  {
+    id: text('id').primaryKey(),
+    ownerIdentity: text('owner_identity').notNull(),
+    reportClientId: text('report_client_id').notNull(),
+    reportRemoteId: text('report_remote_id').notNull(),
+    referenceCode: text('reference_code'),
+    barangay: text('barangay'),
+    /** JSON list of requested wire field names. */
+    fieldsJson: text('fields_json').notNull(),
+    message: text('message'),
+    /** open, answered, withdrawn or closed_with_case. */
+    status: text('status').notNull(),
+    requestedAt: text('requested_at').notNull(),
+    answeredAt: text('answered_at'),
+    cachedAt: text('cached_at').notNull(),
+  },
+  (table) => [
+    index('field_report_detail_requests_owner_status_idx').on(
+      table.ownerIdentity,
+      table.status,
+      table.requestedAt,
+    ),
+    index('field_report_detail_requests_owner_report_idx').on(
+      table.ownerIdentity,
+      table.reportRemoteId,
+    ),
+    check(
+      'field_report_detail_requests_status_check',
+      sql`${table.status} in ('open', 'answered', 'withdrawn', 'closed_with_case')`,
+    ),
+  ],
+);
+
+/**
+ * The inspector's answer to a detail request, waiting to reach the office.
+ * `id` is the idempotency `client_uuid`. A refused-as-closed answer is kept as
+ * `synced` with `last_sync_error_code = 'REQUEST_CLOSED'`.
+ */
+export const fieldReportDetailResponses = sqliteTable(
+  'field_report_detail_responses',
+  {
+    id: text('id').primaryKey(),
+    ownerIdentity: text('owner_identity').notNull(),
+    requestUuid: text('request_uuid').notNull(),
+    reportRemoteId: text('report_remote_id').notNull(),
+    /** JSON: {field: {value} | {unknown: true}}. */
+    answersJson: text('answers_json').notNull(),
+    syncStatus: text('sync_status')
+      .$type<SyncStatus>()
+      .notNull()
+      .default('pending'),
+    syncAttemptCount: integer('sync_attempt_count').notNull().default(0),
+    lastSyncErrorCode: text('last_sync_error_code'),
+    lastSyncAttemptAt: text('last_sync_attempt_at'),
+    lastSyncedAt: text('last_synced_at'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('field_report_detail_responses_owner_request_unique').on(
+      table.ownerIdentity,
+      table.requestUuid,
+    ),
+    index('field_report_detail_responses_owner_status_idx').on(
+      table.ownerIdentity,
+      table.syncStatus,
+      table.createdAt,
+    ),
+    check(
+      'field_report_detail_responses_sync_status_check',
+      sql`${table.syncStatus} in ('local_only', 'pending', 'syncing', 'synced', 'failed')`,
+    ),
+    check(
+      'field_report_detail_responses_sync_attempt_count_check',
+      sql`${table.syncAttemptCount} >= 0`,
+    ),
+  ],
+);
+
+export type FieldReportDetailRequestRow = typeof fieldReportDetailRequests.$inferSelect;
+export type FieldReportDetailResponseRow = typeof fieldReportDetailResponses.$inferSelect;
+
 export type FarmerInquiryRow = typeof farmerInquiries.$inferSelect;
 export type FarmerAdvisoryRow = typeof farmerAdvisories.$inferSelect;
 

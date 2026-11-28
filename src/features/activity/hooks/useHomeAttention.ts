@@ -11,6 +11,7 @@ import { usePhoneCompletionSnapshot } from '@/features/assignments/hooks/usePhon
 import { selectTodayVisits } from '@/features/assignments/domain/todayVisits';
 import { useLocalVisitDate } from '@/features/assignments/hooks/useLocalVisitDate';
 import { useMobileNotifications } from '@/features/notifications/hooks/useMobileNotifications';
+import { useDetailRequests } from '@/features/reports/hooks/useDetailRequests';
 import { useNotificationDestinations } from '@/features/notifications/hooks/useNotificationDestinations';
 
 const NO_VISITS: FieldValidationAssignment[] = [];
@@ -47,6 +48,7 @@ export function useHomeAttention(): HomeAttention {
   const destinations = useNotificationDestinations(notifications.notifications);
   const today = useLocalVisitDate();
   const drafts = useUnfinishedDrafts();
+  const detailRequests = useDetailRequests().unanswered;
 
   const visits = useMemo(
     () =>
@@ -61,13 +63,14 @@ export function useHomeAttention(): HomeAttention {
       buildNeedsAttention({
         assignments: visits,
         destinations,
+        detailRequests,
         drafts,
         notifications: notifications.notifications,
         pendingUploadCount: 0,
         syncErrorMessage: null,
         today,
       }).items,
-    [destinations, drafts, notifications.notifications, today, visits],
+    [destinations, detailRequests, drafts, notifications.notifications, today, visits],
   );
 
   return {

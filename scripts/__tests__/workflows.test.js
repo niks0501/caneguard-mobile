@@ -105,7 +105,9 @@ describe("GitHub Actions workflow triggers and safety gates", () => {
     expect(onBlock).not.toMatch(/\n\s+pull_request(_target)?:/);
     expect(onBlock).not.toMatch(/\n\s+push:/);
     expect(onBlock).toContain("expected_sha:");
-    expect(onBlock).not.toContain("bump:");
+    expect(onBlock).toMatch(
+      /bump:[\s\S]*?default: none\s*\n\s+options:\s*\n\s+- none\s*\n\s+- patch\s*\n\s+- minor\s*\n\s+- major/,
+    );
 
     expect(build).toMatch(/\npermissions:\s*\n  contents: read/);
     expect(build).toMatch(/cancel-in-progress: false/);
@@ -116,7 +118,8 @@ describe("GitHub Actions workflow triggers and safety gates", () => {
     expect(buildJobStart).toBeGreaterThan(verifyRevStart);
 
     const verifyRevBlock = build.slice(verifyRevStart, buildJobStart);
-    expect(verifyRevBlock).not.toMatch(/\n\s+if:/);
+    // The only condition is the job-level one that routes bump runs to the release PR job.
+    expect(verifyRevBlock.match(/\n\s+if:.*/g)).toEqual(["\n    if: inputs.bump == 'none'"]);
     expect(verifyRevBlock).not.toMatch(/\n\s+continue-on-error:/);
     expect(verifyRevBlock).toMatch(/\n\s+permissions:\s*\n\s+actions: read/);
 
@@ -133,6 +136,42 @@ describe("GitHub Actions workflow triggers and safety gates", () => {
     expect(buildJobBlock.indexOf("Upload production APK")).toBeLessThan(
       buildJobBlock.indexOf("Tag verified production commit"),
     );
+  });
+
+  it("prepares version bumps as a version-only release PR and never builds or pushes to main", () => {
+    const build = readWorkflow("build.yml");
+    const start = build.indexOf("\n  prepare-release:");
+    const end = build.indexOf("\n  verify-revision:");
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const prepare = build.slice(start, end);
+
+    expect(prepare).toContain("if: inputs.bump != 'none'");
+    expect(prepare).toMatch(/permissions:\s*\n\s+contents: write\s*\n\s+pull-requests: write/);
+    expect(prepare).toContain('node scripts/bump-version.js "$BUMP"');
+    expect(prepare).toContain('BASE_SHA="$GITHUB_SHA" node scripts/version-guard.js');
+    expect(prepare).toContain("release/mobile-v$VERSION");
+    expect(prepare).toContain("git add app.json package.json");
+    expect(prepare).toContain("gh pr create --base main");
+    expect(prepare).toContain("secrets.RELEASE_PR_TOKEN || github.token");
+    expect(prepare).toContain("refs/heads/main");
+    expect(prepare).not.toMatch(/HEAD:main|origin main|git push[^\n]*\bmain\b/);
+    expect(prepare).not.toMatch(/eas build|eas-cli|git tag|EXPO_TOKEN/);
+
+    // The build chain is skipped for bump runs and still needs the verified-SHA gate.
+    expect(build).toMatch(/\n  build:\s*\n    needs: verify-revision/);
+    expect(build.match(/^permissions:\s*\n  contents: read/m)).not.toBeNull();
+  });
+
+  it("keeps OTA runtime compatibility and EAS remote version management intact", () => {
+    const root = path.resolve(__dirname, "..", "..");
+    const app = JSON.parse(fs.readFileSync(path.join(root, "app.json"), "utf8"));
+    const eas = JSON.parse(fs.readFileSync(path.join(root, "eas.json"), "utf8"));
+    // runtimeVersion follows expo.version, so a bump deliberately starts a new OTA runtime;
+    // the release PR only edits the version fields and never the policy.
+    expect(app.expo.runtimeVersion).toEqual({ policy: "appVersion" });
+    expect(eas.cli.appVersionSource).toBe("remote");
+    expect(eas.build.production.autoIncrement).toBe(true);
   });
 
   describe("build.yml verify-revision admission gate", () => {

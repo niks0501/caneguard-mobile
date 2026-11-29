@@ -12,10 +12,20 @@ on:
           - preview
           - qa
           - production
-      expected_sha:
-        description: Expected main commit SHA (40-character hex)
-        type: string
+      bump:
+        description: App-version bump. patch/minor/major open a version-only release PR and stop; none builds the verified main commit.
+        type: choice
         required: true
+        default: none
+        options:
+          - none
+          - patch
+          - minor
+          - major
+      expected_sha:
+        description: Expected main commit SHA (40-character hex). Required when bump is none; ignored otherwise.
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -25,8 +35,88 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  prepare-release:
+    name: Open version-only release PR
+    if: inputs.bump != 'none'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Require dispatch from main
+        env:
+          DISPATCH_REF: ${{ github.ref }}
+        run: |
+          if [ "$DISPATCH_REF" != "refs/heads/main" ]; then
+            echo "Release PRs must be prepared from main; received $DISPATCH_REF." >&2
+            exit 1
+          fi
+
+      - name: Check out main and tags
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Bump version on a release branch
+        id: bump
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          set -euo pipefail
+          node scripts/bump-version.js "$BUMP"
+          VERSION="$(node -p "require('./app.json').expo.version")"
+          BRANCH="release/mobile-v$VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add app.json package.json
+          git commit -m "chore(release): $VERSION"
+          # Same guard the PR must pass: only app.json and package.json, a valid increment.
+          BASE_SHA="$GITHUB_SHA" node scripts/version-guard.js
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+
+      - name: Push the branch and open the pull request
+        env:
+          # A PR opened with the default GITHUB_TOKEN does not start the Verify
+          # workflow, so branch protection would wait forever. Provide
+          # RELEASE_PR_TOKEN (a fine-grained token with contents and
+          # pull-requests write) so the required checks run.
+          GH_TOKEN: ${{ secrets.RELEASE_PR_TOKEN || github.token }}
+          HAS_RELEASE_PR_TOKEN: ${{ secrets.RELEASE_PR_TOKEN != '' }}
+          VERSION: ${{ steps.bump.outputs.version }}
+          BRANCH: ${{ steps.bump.outputs.branch }}
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+            echo "Branch $BRANCH already exists. Merge or delete the existing release PR first." >&2
+            exit 1
+          fi
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push origin "$BRANCH"
+          PR_URL="$(gh pr create --base main --head "$BRANCH" \
+            --title "chore(release): $VERSION" \
+            --body "Version-only release PR for $VERSION (\`${{ inputs.bump }}\` bump), prepared by the Mobile build workflow. Only \`app.json\` and \`package.json\` change. Merge it after Fast verification and Protect app version pass, wait for Verify on main, then dispatch Mobile build with bump \`none\` and the merge commit as expected_sha.")"
+          {
+            echo "### Release PR for $VERSION"
+            echo "- Pull request: $PR_URL"
+            echo "- Next: merge it, wait for Verify on the main merge commit, then run Mobile build with bump \`none\` and that commit as expected_sha."
+            if [ "$HAS_RELEASE_PR_TOKEN" != "true" ]; then
+              echo "- Warning: RELEASE_PR_TOKEN is not set, so required checks will not start automatically. Close and reopen the PR, or push to the branch, to run them."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
   verify-revision:
     name: Require verified main commit
+    if: inputs.bump == 'none'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

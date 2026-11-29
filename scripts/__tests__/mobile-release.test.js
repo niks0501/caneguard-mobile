@@ -125,6 +125,32 @@ describe('mobile-release', () => {
       expect(state().prs).toHaveLength(1);
     });
 
+    it('leaves the tree on the dispatch commit, even when resuming a branch that predates later scripts', () => {
+      // A release branch pushed by an older run, before main gained a script.
+      git('checkout', '-q', '-b', 'release/mobile-v2.7.0');
+      sh(clone, 'node', 'scripts/bump-version.js', 'minor');
+      git('add', 'app.json', 'package.json');
+      git('commit', '-q', '-m', 'chore(release): 2.7.0');
+      git('push', '-q', 'origin', 'release/mobile-v2.7.0');
+      git('checkout', '-q', 'main');
+      fs.writeFileSync(path.join(clone, 'scripts', 'mobile-release.js'), '// later script\n');
+      git('add', '.');
+      git('commit', '-q', '-m', 'main gains a script');
+      git('push', '-q', 'origin', 'main');
+      const dispatchSha = git('rev-parse', 'HEAD');
+
+      prepare({ baseSha: dispatchSha });
+      expect(git('rev-parse', 'HEAD')).toBe(dispatchSha);
+      expect(fs.existsSync(path.join(clone, 'scripts', 'mobile-release.js'))).toBe(true);
+      expect(git('status', '--porcelain')).toBe('');
+    });
+
+    it('restores the dispatch commit when prepare fails', () => {
+      setState({ createFails: true });
+      expect(() => prepare()).toThrow(/Could not open the release PR/);
+      expect(git('rev-parse', 'HEAD')).toBe(baseSha);
+    });
+
     it('reuses an open PR instead of creating another', () => {
       prepare();
       git('checkout', '-q', '--force', baseSha);
@@ -178,6 +204,14 @@ describe('mobile-release', () => {
       let sleeps = 0;
       expect(wait({ sleep: () => { sleeps += 1; } })).toBe(sha);
       expect(sleeps).toBe(2);
+    });
+
+    it('restores the checkout after verifying the merge commit', () => {
+      const sha = mergeRelease();
+      setState({ views: [merged(sha)] });
+      git('checkout', '-q', '--force', baseSha);
+      wait();
+      expect(git('rev-parse', 'HEAD')).toBe(baseSha);
     });
 
     it('fails when the PR is closed without merging', () => {

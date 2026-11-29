@@ -82,7 +82,21 @@ function parseDryRunVersion(output) {
  * nothing at all; each of those is handled, and anything that does not look
  * like an unmerged version-only bump fails with a message instead of guessing.
  */
-function prepareRelease({ bump, baseSha, repository, token, dispatchRef, run = defaultRun, cwd = ROOT }) {
+function prepareRelease(options) {
+  const { baseSha, run = defaultRun, cwd = ROOT } = options;
+  try {
+    return prepareReleaseInner(options);
+  } finally {
+    // Later workflow steps run scripts from the dispatch commit. Resuming an
+    // older release branch (or committing the bump) must not leave the tree
+    // on a branch that predates them.
+    if (SHA_RE.test(baseSha ?? '')) {
+      run('git', ['checkout', '--detach', '--force', baseSha], { cwd });
+    }
+  }
+}
+
+function prepareReleaseInner({ bump, baseSha, repository, token, dispatchRef, run = defaultRun, cwd = ROOT }) {
   requireMainDispatch(dispatchRef);
   if (!['patch', 'minor', 'major'].includes(bump)) {
     fail(`Unsupported bump "${bump}".`);
@@ -181,7 +195,17 @@ function isOnMain({ repository, sha, run }) {
  * Waits for the release PR to merge and returns the merge commit SHA after
  * proving it is a clean release bump of the expected version that is on main.
  */
-function awaitMerge({
+function awaitMerge(options) {
+  const { run = defaultRun, cwd = ROOT } = options;
+  const original = run('git', ['rev-parse', 'HEAD'], { cwd });
+  try {
+    return awaitMergeInner(options);
+  } finally {
+    run('git', ['checkout', '--detach', '--force', original], { cwd });
+  }
+}
+
+function awaitMergeInner({
   pr, version, repository, run = defaultRun, sleep = defaultSleep, cwd = ROOT,
   timeoutSeconds = 19800, intervalSeconds = 60, now = Date.now,
 }) {

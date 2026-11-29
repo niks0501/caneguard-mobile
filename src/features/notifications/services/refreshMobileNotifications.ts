@@ -4,6 +4,11 @@ import {
   listCachedMobileNotifications,
   replaceCachedMobileNotifications,
 } from '@/features/notifications/data/notificationCacheRepository';
+import {
+  applyPendingStateChanges,
+  listNotificationStateChanges,
+} from '@/features/notifications/data/notificationStateOutboxRepository';
+import { isVisibleNotification } from '@/features/notifications/domain/notificationCapabilities';
 import type {
   MobileNotification,
   MobileNotificationUpdate,
@@ -119,16 +124,25 @@ async function executeRefresh(options: {
     );
   } else {
     // A version-scoped answer, or one with skipped records, is a delta: keep what the phone holds.
+    // A Phase 2 server drops archived items from the feed and changes the
+    // version when it does, so a complete answer from it is the whole truth and
+    // replaces the cache; merging would keep an item archived elsewhere forever.
+    const serverIsAuthoritative =
+      !response.partial && response.notifications.some((item) => item.hasArchiveField);
+    const fetchedWithPending = applyPendingStateChanges(
+      response.notifications,
+      await listNotificationStateChanges(options.database, options.ownerIdentity),
+    );
     const notificationsToCache =
-      since || response.partial
+      (since || response.partial) && !serverIsAuthoritative
         ? mergeNotificationUpdates(
             await listCachedMobileNotifications(
               options.database,
               options.ownerIdentity,
             ),
-            response.notifications,
+            fetchedWithPending,
           )
-        : response.notifications;
+        : fetchedWithPending;
     await replaceCachedMobileNotifications(
       options.database,
       options.ownerIdentity,
@@ -138,10 +152,9 @@ async function executeRefresh(options: {
       checkpoint,
     );
   }
-  const notifications = await listCachedMobileNotifications(
-    options.database,
-    options.ownerIdentity,
-  );
+  const notifications = (
+    await listCachedMobileNotifications(options.database, options.ownerIdentity)
+  ).filter(isVisibleNotification);
   return {
     notifications,
     fetchedAt,

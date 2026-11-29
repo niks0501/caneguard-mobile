@@ -47,6 +47,7 @@ function openTestDatabase(): { database: CaneGuardDatabase; native: DatabaseSync
     '0017_silky_rick_jones.sql',
     '0018_notification_advisory_content_cache.sql',
     '0031_gorgeous_ben_grimm.sql',
+    '0045_notification_phase2_state.sql',
   ]) native.exec(readMigration(migration));
 
   const client = {

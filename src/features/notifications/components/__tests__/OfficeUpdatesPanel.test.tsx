@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { router } from 'expo-router';
 import { type ComponentProps } from 'react';
 import { StyleSheet } from 'react-native';
 
@@ -6,6 +7,8 @@ import { OFFICE_UPDATES_PANEL_CLOSE_LABEL } from '@/constants/copy';
 import { OfficeUpdatesPanel } from '@/features/notifications/components/OfficeUpdatesPanel';
 import { RECENT_NOTIFICATION_COUNT } from '@/features/notifications/components/NotificationInbox';
 import type { MobileNotification } from '@/features/notifications/domain/notificationTypes';
+
+jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 
 let mockLanguage: 'en' | 'tl' = 'en';
 jest.mock('@/providers/LanguagePreferenceProvider', () => ({
@@ -39,7 +42,6 @@ async function renderPanel(overrides: Partial<ComponentProps<typeof OfficeUpdate
     onNotificationPress: jest.fn(),
     partial: false,
     readActionError: null,
-    unreadCount: 1,
     visible: true,
     ...overrides,
   };
@@ -69,7 +71,7 @@ describe('OfficeUpdatesPanel', () => {
     expect(screen.getByText('Office review completed')).toBeOnTheScreen();
     expect(screen.getByText('CG-2026-0001 was reviewed by the office.')).toBeOnTheScreen();
     expect(screen.getByLabelText(
-      'Office review completed: CG-2026-0001 was reviewed by the office.',
+      'Hindi pa nababasa. Office review completed: CG-2026-0001 was reviewed by the office.',
     )).toBeOnTheScreen();
   });
 
@@ -123,7 +125,7 @@ describe('OfficeUpdatesPanel', () => {
     ).toBeOnTheScreen();
     expect(
       screen.getByLabelText(
-        'Field validation assigned: CG-2026-0001 was assigned to you for a field visit by 2026-08-20.',
+        'Unread. Field validation assigned: CG-2026-0001 was assigned to you for a field visit by 2026-08-20.',
       ),
     ).toBeOnTheScreen();
   });
@@ -138,25 +140,64 @@ describe('OfficeUpdatesPanel', () => {
     await renderPanel({ notifications: [legacy] });
 
     expect(screen.getByText('A field validation assignment is ready.')).toBeOnTheScreen();
-    expect(screen.getByLabelText('Field validation assigned: A field validation assignment is ready.')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Unread. Field validation assigned: A field validation assignment is ready.')).toBeOnTheScreen();
   });
 
   it('names visits in the empty state', async () => {
-    await renderPanel({ notifications: [], unreadCount: 0 });
+    await renderPanel({ notifications: [] });
 
     expect(
       screen.getByText('Office review results and visits appear here after a refresh.'),
     ).toBeOnTheScreen();
   });
 
-  it('hands a tapped update and mark-all-read to the panel owner', async () => {
+  it('hands a tapped update to the panel owner', async () => {
     const { props } = await renderPanel();
 
     await fireEvent.press(screen.getByTestId(`activity.notification.${NOTIFICATION.id}`));
     expect(props.onNotificationPress).toHaveBeenCalledWith(NOTIFICATION);
+  });
 
-    await fireEvent.press(screen.getByLabelText('Mark all office updates as read'));
-    expect(props.onMarkAllRead).toHaveBeenCalledTimes(1);
+  it('marks everything read at once and sends the call after the Undo window', async () => {
+    jest.useFakeTimers();
+    try {
+      const { props } = await renderPanel();
+
+      await fireEvent.press(screen.getByLabelText('Mark all office updates as read'));
+      expect(screen.getByText('Every office update has been read.')).toBeOnTheScreen();
+      expect(screen.getByText('Updates marked as read')).toBeOnTheScreen();
+      expect(props.onMarkAllRead).not.toHaveBeenCalled();
+
+      await act(async () => {
+        jest.advanceTimersByTime(4999);
+      });
+      expect(props.onMarkAllRead).not.toHaveBeenCalled();
+
+      await act(async () => {
+        jest.advanceTimersByTime(1);
+      });
+      expect(props.onMarkAllRead).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('closes the panel and opens the full Updates screen from See all updates', async () => {
+    const { props } = await renderPanel();
+
+    await fireEvent.press(screen.getByTestId('office-updates.see-all'));
+
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    expect(router.push).toHaveBeenCalledWith('/notifications');
+  });
+
+  it('groups rows under day headers and shows no visible Unread text', async () => {
+    await renderPanel({
+      notifications: [{ ...NOTIFICATION, createdAt: new Date().toISOString() }],
+    });
+
+    expect(screen.getByText('Today')).toBeOnTheScreen();
+    expect(screen.queryByText('Unread')).not.toBeOnTheScreen();
   });
 
   it('keeps load and read failures visible inside the panel', async () => {
@@ -179,7 +220,7 @@ describe('OfficeUpdatesPanel', () => {
       title: `Office update ${index}`,
     }));
 
-    await renderPanel({ notifications, unreadCount: 250 });
+    await renderPanel({ notifications });
 
     const renderedRows = screen.queryAllByTestId(/^activity\.notification\./);
     expect(renderedRows).toHaveLength(RECENT_NOTIFICATION_COUNT);

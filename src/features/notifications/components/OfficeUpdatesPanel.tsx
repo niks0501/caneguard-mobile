@@ -1,9 +1,10 @@
 import { Feather } from '@expo/vector-icons';
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { router } from 'expo-router';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
-import { Layout, Radius, Shadows, Spacing } from '@/constants/theme';
+import { Layout, Radius, Shadows, Spacing, Typography } from '@/constants/theme';
 import { NotificationInbox } from '@/features/notifications/components/NotificationInbox';
 import type { MobileNotification } from '@/features/notifications/domain/notificationTypes';
 import type { NotificationDestination } from '@/features/notifications/services/resolveNotificationDestination';
@@ -14,11 +15,10 @@ export type OfficeUpdatesPanelProps = {
   errorMessage: string | null;
   notifications: MobileNotification[];
   onClose: () => void;
-  onMarkAllRead: () => void;
+  onMarkAllRead: () => void | Promise<void>;
   onNotificationPress: (notification: MobileNotification) => void;
   partial: boolean;
   readActionError: string | null;
-  unreadCount: number;
   visible: boolean;
 };
 
@@ -36,7 +36,6 @@ export function OfficeUpdatesPanel({
   onNotificationPress,
   partial,
   readActionError,
-  unreadCount,
   visible,
 }: OfficeUpdatesPanelProps) {
   const theme = useTheme();
@@ -44,6 +43,11 @@ export function OfficeUpdatesPanel({
   const insets = useSafeAreaInsets();
 
   if (!visible) return null;
+
+  const seeAll = () => {
+    onClose();
+    router.push('/notifications' as never);
+  };
 
   return (
     <Modal animationType="fade" onRequestClose={onClose} transparent visible>
@@ -91,9 +95,21 @@ export function OfficeUpdatesPanel({
               onNotificationPress={onNotificationPress}
               partial={partial}
               readActionError={readActionError}
-              unreadCount={unreadCount}
             />
           </ScrollView>
+          <Pressable
+            accessibilityLabel={copy.seeAllLabel}
+            accessibilityRole="button"
+            onPress={seeAll}
+            style={({ pressed }) => [
+              styles.seeAll,
+              { borderTopColor: theme.divider },
+              pressed && styles.pressed,
+            ]}
+            testID="office-updates.see-all">
+            <Text style={[styles.seeAllText, { color: theme.primary }]}>{copy.seeAll}</Text>
+            <Feather name="arrow-right" size={16} color={theme.primary} />
+          </Pressable>
         </View>
       </View>
     </Modal>
@@ -133,6 +149,15 @@ const styles = StyleSheet.create({
     width: 36,
   },
   pressed: { opacity: 0.72 },
-  list: { flexGrow: 0 },
+  list: { flexShrink: 1, flexGrow: 0 },
+  seeAll: {
+    alignItems: 'center',
+    borderTopWidth: 1,
+    flexDirection: 'row',
+    gap: Spacing.xs,
+    justifyContent: 'center',
+    minHeight: 48,
+  },
+  seeAllText: { ...Typography.bodySmall, fontWeight: '800' },
   listContent: { paddingBottom: Spacing.lg },
 });

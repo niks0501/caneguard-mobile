@@ -7,7 +7,6 @@ import {
   type ReactNode,
 } from 'react';
 
-import { useToast } from '@/components/ui/Toast';
 import { EMPTY_DATABASE, useCaneGuardDatabase } from '@/database/DatabaseProvider';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { downloadVisitsOnce } from '@/features/mobile-data/services/downloadCoordinator';
@@ -16,7 +15,6 @@ import {
   resolveNotificationDestination,
   type NotificationDestination,
 } from '@/features/notifications/services/resolveNotificationDestination';
-import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
 import { OfficeUpdatesPanel } from '@/features/notifications/components/OfficeUpdatesPanel';
 import { useMobileNotifications } from '@/features/notifications/hooks/useMobileNotifications';
 import { useNotificationDestinations } from '@/features/notifications/hooks/useNotificationDestinations';
@@ -27,6 +25,42 @@ export interface OfficeUpdatesContextValue {
   isOpen: boolean;
   open: () => void;
   unreadCount: number;
+}
+
+/** What the full Updates screen reads: the same data and handlers the panel uses. */
+export interface OfficeUpdatesInboxValue {
+  destinations: Map<string, NotificationDestination>;
+  errorMessage: string | null;
+  markAllRead: () => Promise<void>;
+  notifications: MobileNotification[];
+  onNotificationPress: (notification: MobileNotification) => void | Promise<void>;
+  partial: boolean;
+  readActionError: string | null;
+  refresh: () => Promise<boolean>;
+  refreshing: boolean;
+  /** The screen calls this while it is shown so destinations resolve for the whole history. */
+  registerInboxScreen: () => () => void;
+}
+
+const EMPTY_DESTINATIONS = new Map<string, NotificationDestination>();
+
+const OfficeUpdatesInboxContext = createContext<OfficeUpdatesInboxValue>({
+  destinations: EMPTY_DESTINATIONS,
+  errorMessage: null,
+  markAllRead: async () => {},
+  notifications: [],
+  onNotificationPress: () => {},
+  partial: false,
+  readActionError: null,
+  refresh: async () => false,
+  refreshing: false,
+  registerInboxScreen: () => () => {},
+});
+
+export const OfficeUpdatesInboxProvider = OfficeUpdatesInboxContext.Provider;
+
+export function useOfficeUpdatesInbox(): OfficeUpdatesInboxValue {
+  return useContext(OfficeUpdatesInboxContext);
 }
 
 const OfficeUpdatesContext = createContext<OfficeUpdatesContextValue>({
@@ -55,22 +89,25 @@ export function useOfficeUpdates(): OfficeUpdatesContextValue {
  */
 export function OfficeUpdatesProvider({ children }: { children: ReactNode }) {
   const [isOpen, setIsOpen] = useState(false);
+  const [inboxScreens, setInboxScreens] = useState(0);
   const notifications = useMobileNotifications(true, false);
-  // The panel is the only consumer of the resolved destinations, and it is
-  // closed most of the session, so the resolution waits for the first open
-  // instead of running on cold start beside the Home attention card.
-  const destinations = useNotificationDestinations(notifications.notifications, isOpen);
-  const { showToast } = useToast();
-  const officeUpdateCopy = useFarmerCopy().officeUpdates;
-  const { markAllRead, markRead, unreadCount } = notifications;
+  // The panel and the Updates screen are the only consumers of the resolved
+  // destinations, and neither is shown most of the session, so the resolution
+  // waits for the first open instead of running on cold start beside the Home
+  // attention card.
+  const destinations = useNotificationDestinations(
+    notifications.notifications,
+    isOpen || inboxScreens > 0,
+  );
+  const { markAllRead, markRead, refresh, unreadCount } = notifications;
 
   const open = useCallback(() => setIsOpen(true), []);
   const close = useCallback(() => setIsOpen(false), []);
 
-  const markAllReadWithConfirmation = useCallback(() => {
-    void markAllRead();
-    showToast(officeUpdateCopy.markedRead, 'info');
-  }, [markAllRead, officeUpdateCopy.markedRead, showToast]);
+  const registerInboxScreen = useCallback(() => {
+    setInboxScreens((count) => count + 1);
+    return () => setInboxScreens((count) => Math.max(0, count - 1));
+  }, []);
 
   const database = useCaneGuardDatabase();
   const { user } = useAuth();
@@ -96,21 +133,50 @@ export function OfficeUpdatesProvider({ children }: { children: ReactNode }) {
     [close, isOpen, open, unreadCount],
   );
 
+  const forceRefresh = useCallback(() => refresh(), [refresh]);
+  const inbox = useMemo<OfficeUpdatesInboxValue>(
+    () => ({
+      destinations,
+      errorMessage: notifications.errorMessage,
+      markAllRead,
+      notifications: notifications.notifications,
+      onNotificationPress: openNotification,
+      partial: notifications.partial,
+      readActionError: notifications.readActionError,
+      refresh: forceRefresh,
+      refreshing: notifications.refreshing,
+      registerInboxScreen,
+    }),
+    [
+      destinations,
+      forceRefresh,
+      markAllRead,
+      notifications.errorMessage,
+      notifications.notifications,
+      notifications.partial,
+      notifications.readActionError,
+      notifications.refreshing,
+      openNotification,
+      registerInboxScreen,
+    ],
+  );
+
   return (
     <OfficeUpdatesContext.Provider value={value}>
+      <OfficeUpdatesInboxContext.Provider value={inbox}>
       {children}
       <OfficeUpdatesPanel
         destinations={destinations}
         errorMessage={notifications.errorMessage}
         notifications={notifications.notifications}
         onClose={close}
-        onMarkAllRead={markAllReadWithConfirmation}
+        onMarkAllRead={markAllRead}
         onNotificationPress={openNotification}
         partial={notifications.partial}
         readActionError={notifications.readActionError}
-        unreadCount={unreadCount}
         visible={isOpen}
       />
+      </OfficeUpdatesInboxContext.Provider>
     </OfficeUpdatesContext.Provider>
   );
 }

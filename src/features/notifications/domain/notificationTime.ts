@@ -1,5 +1,9 @@
 import type { FarmerCopyBlock } from '@/constants/copy';
 import type { MobileNotification } from '@/features/notifications/domain/notificationTypes';
+import {
+  groupNotifications,
+  type NotificationGroup,
+} from '@/features/notifications/domain/notificationGroups';
 import { formatDate } from '@/lib/formatters';
 
 type OfficeUpdatesCopy = FarmerCopyBlock['officeUpdates'];
@@ -52,7 +56,17 @@ export function dayGroupOf(createdAt: string | null, now: number): NotificationD
 
 export type InboxItem =
   | { type: 'header'; key: string; label: string }
-  | { type: 'row'; key: string; notification: MobileNotification; timeLabel: string; first: boolean };
+  | {
+      type: 'row';
+      key: string;
+      /** The item the row shows: the group's newest when grouped. */
+      notification: MobileNotification;
+      timeLabel: string;
+      first: boolean;
+      /** Set when several items share a case; the rest of them sit behind "+N more". */
+      group: NotificationGroup | null;
+      more: { notification: MobileNotification; timeLabel: string }[];
+    };
 
 export function sortNewestFirst(notifications: MobileNotification[]): MobileNotification[] {
   return [...notifications].sort(
@@ -61,28 +75,46 @@ export function sortNewestFirst(notifications: MobileNotification[]): MobileNoti
   );
 }
 
-/** Newest first, with a day header before each group. */
+/**
+ * Newest first, with a day header before each day. With `group`, items that
+ * share a case (or the server's group key) collapse into one row for the newest
+ * item; a single-item group is an ordinary row. `limit` keeps only that many
+ * newest rows (after grouping), so a short list never draws the whole history.
+ */
 export function buildInboxItems(
   notifications: MobileNotification[],
   now: number,
   copy: OfficeUpdatesCopy,
+  options: { group?: boolean; limit?: number } = {},
 ): InboxItem[] {
   const sorted = sortNewestFirst(notifications);
+  const entries = options.group
+    ? groupNotifications(sorted).map((group) => ({
+        notification: group.newest,
+        group: group.others.length > 0 ? group : null,
+      }))
+    : sorted.map((notification) => ({ notification, group: null as NotificationGroup | null }));
+  const shown = options.limit === undefined ? entries : entries.slice(0, options.limit);
   const items: InboxItem[] = [];
   let currentGroup: NotificationDayGroup | null = null;
-  for (const notification of sorted) {
-    const group = dayGroupOf(notification.createdAt, now);
-    const first = group !== currentGroup;
+  for (const { notification, group } of shown) {
+    const day = dayGroupOf(notification.createdAt, now);
+    const first = day !== currentGroup;
     if (first) {
-      currentGroup = group;
-      items.push({ type: 'header', key: `header:${group}`, label: copy.groups[group] });
+      currentGroup = day;
+      items.push({ type: 'header', key: `header:${day}`, label: copy.groups[day] });
     }
     items.push({
       type: 'row',
-      key: notification.id,
+      key: group ? `group:${group.key}` : notification.id,
       notification,
       timeLabel: formatRelativeTime(notification.createdAt, now, copy),
       first,
+      group,
+      more: (group?.others ?? []).map((other) => ({
+        notification: other,
+        timeLabel: formatRelativeTime(other.createdAt, now, copy),
+      })),
     });
   }
   return items;

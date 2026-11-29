@@ -1,5 +1,5 @@
 import type { MobileNotification } from '@/features/notifications/domain/notificationTypes';
-import { getNotificationPresentation } from '@/features/notifications/domain/notificationPresentation';
+import { presentationOf } from '@/features/notifications/domain/notificationPresentation';
 
 export type NotificationFilter = 'all' | 'todo' | 'advisories' | 'unread';
 
@@ -22,10 +22,10 @@ export function matchesNotificationFilter(
     case 'todo':
       return (
         !notification.isRead &&
-        getNotificationPresentation(notification.eventType).category === 'action_needed'
+        presentationOf(notification).category === 'action_needed'
       );
     case 'advisories':
-      return getNotificationPresentation(notification.eventType).category === 'advisory';
+      return presentationOf(notification).category === 'advisory';
   }
 }
 

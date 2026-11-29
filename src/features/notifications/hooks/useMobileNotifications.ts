@@ -10,15 +10,25 @@ import {
   markAllMobileNotificationsRead,
   markMobileNotificationRead,
   MobileNotificationsApiError,
+  type MobileNotificationStateChange,
 } from '@/features/notifications/api/mobileNotificationsApi';
 import {
   listCachedMobileNotifications,
   markAllCachedMobileNotificationsRead,
   markCachedMobileNotificationRead,
+  setCachedMobileNotificationState,
 } from '@/features/notifications/data/notificationCacheRepository';
 import { enqueueNotificationSeen } from '@/features/notifications/data/notificationSeenRepository';
+import { enqueueNotificationStateChange } from '@/features/notifications/data/notificationStateOutboxRepository';
+import {
+  isOnOrBefore,
+  isPhase2Server,
+  isVisibleNotification,
+} from '@/features/notifications/domain/notificationCapabilities';
 import type { MobileNotification } from '@/features/notifications/domain/notificationTypes';
 import { sendQueuedNotificationSeen } from '@/features/notifications/services/sendNotificationSeen';
+import { sendQueuedNotificationStateChanges } from '@/features/notifications/services/sendNotificationStateChanges';
+import { readSyncCheckpoint } from '@/features/sync/data/syncCheckpointRepository';
 import {
   registerDownloadStep,
   requestDownloadRun,
@@ -42,6 +52,8 @@ interface MobileNotificationsState {
   readActionError: string | null;
   refreshing: boolean;
   sessionKey: string | null;
+  /** The server checkpoint of the snapshot on screen; mark-all sends it as `before`. */
+  syncBefore: string | null;
 }
 
 export function useMobileNotifications(enabled = true, refreshOnFocus = true) {
@@ -56,6 +68,7 @@ export function useMobileNotifications(enabled = true, refreshOnFocus = true) {
     readActionError: null,
     refreshing: false,
     sessionKey: null,
+    syncBefore: null,
   });
   const sessionRef = useRef(session);
   const mounted = useRef(true);
@@ -129,8 +142,17 @@ export function useMobileNotifications(enabled = true, refreshOnFocus = true) {
           0,
         );
         if (!isCurrentStore()) return;
-        setOwnerNotifications(store, cached, fetchedAt);
-        applyCached(cached);
+        const visible = cached.filter(isVisibleNotification);
+        setOwnerNotifications(store, visible, fetchedAt);
+        applyCached(visible);
+        try {
+          const held = await readSyncCheckpoint(database, requestedSession.user.uuid, 'notifications');
+          if (held?.syncBefore && isCurrentSession(requestedSession) && isCurrentStore()) {
+            setState((current) => ({ ...current, syncBefore: current.syncBefore ?? held.syncBefore }));
+          }
+        } catch {
+          // Without a held checkpoint, mark-all simply waits for the first refresh to learn one.
+        }
       });
       if (!isCurrentStore()) return false;
       if (!force && isFresh(store.notifications)) {
@@ -164,6 +186,7 @@ export function useMobileNotifications(enabled = true, refreshOnFocus = true) {
             readActionError: null,
             refreshing: false,
             sessionKey,
+            syncBefore: result.syncBefore,
           });
           return true;
         },
@@ -224,14 +247,54 @@ export function useMobileNotifications(enabled = true, refreshOnFocus = true) {
     }
   }, [authStatus, database, enabled, isCurrentSession, markSessionExpired, session]);
 
+  /** Put the cache and the shared store back in step with the database after a local change. */
+  const reloadFromCache = useCallback(
+    async (requestedSession: NonNullable<typeof session>, generation: number | undefined) => {
+      if (!ownerStore) return;
+      const cached = (
+        await listCachedMobileNotifications(database, requestedSession.user.uuid)
+      ).filter(isVisibleNotification);
+      if (!isCurrentSession(requestedSession) || ownerStore.generation !== generation) return;
+      setOwnerNotifications(ownerStore, cached, ownerStore.notifications?.fetchedAt ?? Date.now());
+      setState((current) => ({ ...current, notifications: cached }));
+    },
+    [database, isCurrentSession, ownerStore],
+  );
+
+  /**
+   * Send the queued read/archive changes as PATCH. Best effort: whatever cannot
+   * go stays queued with its wait reason; the server's answers are written
+   * back so its view wins.
+   */
+  const flushStateChanges = useCallback(async () => {
+    const requestedSession = session;
+    if (!enabled || authStatus !== 'authenticated' || !requestedSession || database === EMPTY_DATABASE) {
+      return;
+    }
+    const generation = ownerStore?.generation;
+    try {
+      const result = await sendQueuedNotificationStateChanges({
+        database,
+        ownerIdentity: requestedSession.user.uuid,
+        token: requestedSession.token,
+        isCurrent: () => isCurrentSession(requestedSession),
+      });
+      if (result.changedIds.length > 0) await reloadFromCache(requestedSession, generation);
+      if (result.authRequired && isCurrentSession(requestedSession)) await markSessionExpired();
+    } catch {
+      // The changes are still queued; the next run tries again.
+    }
+  }, [authStatus, database, enabled, isCurrentSession, markSessionExpired, ownerStore, reloadFromCache, session]);
+
   useEffect(
     () =>
       registerDownloadStep('updates', async () => {
-        // Receipts go first so the refreshed feed already reflects them.
+        // Receipts and queued changes go first so the refreshed feed already reflects them.
         await flushSeen();
+        await flushStateChanges();
         return refresh({ force: false });
       }),
-    [flushSeen, refresh],
+    [flushSeen, flushStateChanges, refresh],
   );
 
   useEffect(() => {
@@ -326,6 +389,64 @@ export function useMobileNotifications(enabled = true, refreshOnFocus = true) {
     [database, flushSeen, isCurrentSession, ownerStore, session],
   );
 
+  /**
+   * Read, unread and archive changes on a Phase 2 server. The change shows at
+   * once: it is written to the cache and queued as `PATCH { is_read, archived }`
+   * in one go, then sent now or when the phone is back online. The server's
+   * answer wins when it arrives.
+   */
+  const changeState = useCallback(
+    async (notificationId: string, change: MobileNotificationStateChange) => {
+      const requestedSession = session;
+      if (!enabled || authStatus !== 'authenticated' || !requestedSession) return;
+      const generation = ownerStore?.generation;
+      const at = new Date().toISOString();
+      try {
+        // Queue first: if the phone cannot save the change, nothing looks changed.
+        await enqueueNotificationStateChange(
+          database,
+          requestedSession.user.uuid,
+          notificationId,
+          change,
+          at,
+        );
+        await setCachedMobileNotificationState(
+          database,
+          requestedSession.user.uuid,
+          notificationId,
+          change,
+          at,
+        );
+        await reloadFromCache(requestedSession, generation);
+      } catch {
+        if (!isCurrentSession(requestedSession)) return;
+        setState((current) => ({
+          ...current,
+          readActionError: "Couldn't save that change. The update is unchanged.",
+        }));
+        return;
+      }
+      if (isCurrentSession(requestedSession)) {
+        setState((current) => ({ ...current, readActionError: null }));
+      }
+      await flushStateChanges();
+    },
+    [authStatus, database, enabled, flushStateChanges, isCurrentSession, ownerStore, reloadFromCache, session],
+  );
+
+  const setRead = useCallback(
+    (notificationId: string, isRead: boolean) => changeState(notificationId, { isRead }),
+    [changeState],
+  );
+  const archive = useCallback(
+    (notificationId: string) => changeState(notificationId, { archived: true }),
+    [changeState],
+  );
+  const unarchive = useCallback(
+    (notificationId: string) => changeState(notificationId, { archived: false }),
+    [changeState],
+  );
+
   const markRead = useCallback(
     async (notificationId: string) => {
       const requestedSession = session;
@@ -337,6 +458,11 @@ export function useMobileNotifications(enabled = true, refreshOnFocus = true) {
       );
       if (opened?.advisory) {
         await recordSeen([notificationId]);
+        return;
+      }
+      if (opened && isPhase2Server([opened])) {
+        // A Phase 2 server takes the change through the queue, so it also works offline.
+        if (!opened.isRead) await changeState(notificationId, { isRead: true });
         return;
       }
 
@@ -381,17 +507,29 @@ export function useMobileNotifications(enabled = true, refreshOnFocus = true) {
         }));
       }
     },
-    [authStatus, database, enabled, isCurrentSession, markSessionExpired, ownerStore, recordSeen, session],
+    [authStatus, changeState, database, enabled, isCurrentSession, markSessionExpired, ownerStore, recordSeen, session],
   );
 
-  const markAllRead = useCallback(async () => {
+  /**
+   * `options.before` is the checkpoint of the snapshot the inspector saw when
+   * they asked (the Undo window can be several seconds long). A Phase 2 server
+   * is sent it, so an item that arrived meanwhile stays unread; an older server
+   * gets today's request without it.
+   */
+  const markAllRead = useCallback(async (options?: { before?: string | null }) => {
     const requestedSession = session;
     const requestedStoreGeneration = ownerStore?.generation;
     if (!enabled || authStatus !== 'authenticated' || !requestedSession) return;
 
+    const current = ownerStore?.notifications?.value ?? [];
+    const capable = isPhase2Server(current);
+    const before = capable ? (options?.before ?? state.syncBefore ?? null) : null;
+    const inScope = (notification: MobileNotification) =>
+      !before || isOnOrBefore(notification.createdAt, before);
+
     // Mark-all counts as Seen for every unread advice update.
-    const unreadAdvice = (ownerStore?.notifications?.value ?? [])
-      .filter((notification) => notification.advisory && !notification.isRead)
+    const unreadAdvice = current
+      .filter((notification) => notification.advisory && !notification.isRead && inScope(notification))
       .map((notification) => notification.id);
     if (unreadAdvice.length > 0) {
       try {
@@ -413,7 +551,10 @@ export function useMobileNotifications(enabled = true, refreshOnFocus = true) {
     }
 
     try {
-      await markAllMobileNotificationsRead({ token: requestedSession.token });
+      await markAllMobileNotificationsRead({
+        token: requestedSession.token,
+        ...(before ? { before } : {}),
+      });
       if (
         !isCurrentSession(requestedSession) ||
         ownerStore?.generation !== requestedStoreGeneration
@@ -423,9 +564,12 @@ export function useMobileNotifications(enabled = true, refreshOnFocus = true) {
         database,
         requestedSession.user.uuid,
         readAt,
+        ...(before ? [before] : []),
       );
       const notifications = (ownerStore?.notifications?.value ?? []).map((notification) =>
-        notification.isRead ? notification : { ...notification, isRead: true, readAt },
+        notification.isRead || !inScope(notification)
+          ? notification
+          : { ...notification, isRead: true, readAt },
       );
       if (ownerStore) {
         setOwnerNotifications(ownerStore, notifications, ownerStore.notifications?.fetchedAt ?? Date.now());
@@ -445,7 +589,7 @@ export function useMobileNotifications(enabled = true, refreshOnFocus = true) {
         readActionError: "Couldn't mark every update as read. Unread items remain.",
       }));
     }
-  }, [authStatus, database, enabled, flushSeen, isCurrentSession, markSessionExpired, ownerStore, session]);
+  }, [authStatus, database, enabled, flushSeen, isCurrentSession, markSessionExpired, ownerStore, session, state.syncBefore]);
 
   const visibleState = state.sessionKey === sessionKey
     ? {
@@ -461,13 +605,18 @@ export function useMobileNotifications(enabled = true, refreshOnFocus = true) {
         readActionError: null,
         refreshing: false,
         sessionKey,
+        syncBefore: null,
       };
 
   return {
     ...visibleState,
+    archive,
+    capable: isPhase2Server(visibleState.notifications),
     markAllRead,
     markRead,
     refresh,
+    setRead,
+    unarchive,
     unreadCount: visibleState.notifications.filter((notification) => !notification.isRead).length,
   };
 }

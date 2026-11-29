@@ -44,6 +44,11 @@ const mockRefreshNotifications = jest.fn(async () => true);
 const mockMarkRead = jest.fn(async () => undefined);
 const mockMarkAllRead = jest.fn(async () => undefined);
 let mockNotificationsState: ReturnType<typeof useMobileNotifications> = {
+  archive: jest.fn(async () => undefined),
+  capable: false,
+  setRead: jest.fn(async () => undefined),
+  syncBefore: null,
+  unarchive: jest.fn(async () => undefined),
   capabilityUnavailable: false,
   errorMessage: null,
   lastSuccessfulAt: null,

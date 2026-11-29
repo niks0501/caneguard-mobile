@@ -11,20 +11,27 @@ export const MARK_ALL_READ_UNDO_MS = 5000;
  * sent immediately when the app goes to the background or the owner unmounts.
  * If the call fails, the optimistic state is dropped and the rows show their
  * real (unread) state again; the underlying hook reports the read error.
+ *
+ * `snapshotBefore` is the server checkpoint of the list on screen. It is
+ * captured when mark-all starts and handed to the call, so an item that
+ * arrives during the Undo window is not marked read by a request sent after it.
  */
 export function useMarkAllReadUndo({
   delayMs = MARK_ALL_READ_UNDO_MS,
   markAllRead,
   notifications,
+  snapshotBefore = null,
 }: {
   delayMs?: number;
-  markAllRead: () => void | Promise<void>;
+  markAllRead: (options?: { before?: string | null }) => void | Promise<void>;
   notifications: MobileNotification[];
+  snapshotBefore?: string | null;
 }) {
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string> | null>(null);
   // True while Undo is on offer: the rows look read but the call is not sent.
   const [undoOpen, setUndoOpen] = useState(false);
   const pendingRef = useRef<ReadonlySet<string> | null>(null);
+  const beforeRef = useRef<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mounted = useRef(true);
   const markAllReadRef = useRef(markAllRead);
@@ -43,9 +50,10 @@ export function useMarkAllReadUndo({
     clearTimer();
     if (mounted.current) setUndoOpen(false);
     if (!pendingRef.current) return;
+    const before = beforeRef.current;
     void (async () => {
       try {
-        await markAllReadRef.current();
+        await markAllReadRef.current(before ? { before } : undefined);
       } catch {
         // The owner reports its own read error; the rows fall back to real state.
       } finally {
@@ -63,10 +71,11 @@ export function useMarkAllReadUndo({
     );
     if (ids.size === 0) return;
     pendingRef.current = ids;
+    beforeRef.current = snapshotBefore;
     setPendingIds(ids);
     setUndoOpen(true);
     timer.current = setTimeout(commit, delayMs);
-  }, [commit, delayMs, notifications]);
+  }, [commit, delayMs, notifications, snapshotBefore]);
 
   const undo = useCallback(() => {
     clearTimer();

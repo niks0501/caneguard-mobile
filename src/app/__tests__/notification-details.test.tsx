@@ -63,6 +63,11 @@ const LEGACY_NOTIFICATION: MobileNotification = {
 
 function notificationState(notifications: MobileNotification[]) {
   return {
+    archive: jest.fn(async () => undefined),
+    capable: false,
+    setRead: jest.fn(async () => undefined),
+    syncBefore: null,
+    unarchive: jest.fn(async () => undefined),
     capabilityUnavailable: false,
     errorMessage: null,
     lastSuccessfulAt: null,

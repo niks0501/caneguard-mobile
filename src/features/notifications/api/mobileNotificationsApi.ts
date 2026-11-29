@@ -23,6 +23,11 @@ export interface MobileNotificationsResult {
   syncBefore: string;
   notifications: MobileNotificationUpdate[];
   partial: boolean;
+  /**
+   * True when the server declared the final response `full_snapshot` and every row
+   * parsed: the rows are then the whole window, even when there are none.
+   */
+  authoritative: boolean;
   sync: SyncFeedSummary;
   /** Pages this download requested; zero when the server confirmed the sent version. */
   pageCount: number;
@@ -67,6 +72,7 @@ export async function fetchAllMobileNotifications(options: {
   let pageLimit = 1;
   let pagesRequested = 0;
   let recordCount = 0;
+  let finalMode: SyncEnvelope['mode'] = null;
 
   for (let pageNumber = 0; path; pageNumber += 1) {
     if (pageNumber >= pageLimit || visited.has(path)) {
@@ -99,6 +105,17 @@ export async function fetchAllMobileNotifications(options: {
     notifications.push(...page.notifications);
     partial ||= page.skippedCount > 0;
     recordCount += page.recordCount;
+    finalMode = page.sync.mode;
+    // `partial` pages are buffered here; only the page that ends the download can be the snapshot.
+    if (
+      (page.sync.mode === 'partial' && !page.nextPath) ||
+      (page.sync.mode === 'full_snapshot' && page.nextPath)
+    ) {
+      throw new MobileNotificationsApiError(
+        'MALFORMED_RESPONSE',
+        'The notification feed mode did not match its pagination.',
+      );
+    }
 
     if (page.nextPath) {
       assertContinuationCheckpoint(page.nextPath, syncBefore);
@@ -125,6 +142,7 @@ export async function fetchAllMobileNotifications(options: {
       syncBefore,
       notifications,
       partial,
+      authoritative: false,
       sync: {
         version: sync.version,
         total: sync.total ?? 0,
@@ -146,6 +164,7 @@ export async function fetchAllMobileNotifications(options: {
     syncBefore,
     notifications,
     partial,
+    authoritative: finalMode === 'full_snapshot' && !partial,
     sync: {
       version: sync.version,
       total: sync.total ?? recordCount,

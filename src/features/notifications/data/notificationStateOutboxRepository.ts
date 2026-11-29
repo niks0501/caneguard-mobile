@@ -24,6 +24,21 @@ export async function enqueueNotificationStateChange(
 ): Promise<void> {
   if (change.isRead === undefined && change.archived === undefined) return;
   try {
+    // `queuedAt` is the row's revision: the sender deletes only the revision it sent. Two
+    // taps in the same millisecond must not share one, so a revision always moves forward.
+    const [held] = await database
+      .select({ queuedAt: notificationStateOutbox.queuedAt })
+      .from(notificationStateOutbox)
+      .where(
+        and(
+          eq(notificationStateOutbox.ownerIdentity, ownerIdentity),
+          eq(notificationStateOutbox.notificationId, notificationId),
+        ),
+      );
+    const heldMs = held ? Date.parse(held.queuedAt) : Number.NaN;
+    if (!Number.isNaN(heldMs) && Date.parse(queuedAt) <= heldMs) {
+      queuedAt = new Date(heldMs + 1).toISOString();
+    }
     await database
       .insert(notificationStateOutbox)
       .values({

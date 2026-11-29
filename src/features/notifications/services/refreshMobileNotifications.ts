@@ -127,8 +127,11 @@ async function executeRefresh(options: {
     // A Phase 2 server drops archived items from the feed and changes the
     // version when it does, so a complete answer from it is the whole truth and
     // replaces the cache; merging would keep an item archived elsewhere forever.
+    // `sync.mode: full_snapshot` says so outright, rows or not; an older server is inferred
+    // from the archive field on a row.
     const serverIsAuthoritative =
-      !response.partial && response.notifications.some((item) => item.hasArchiveField);
+      response.authoritative ||
+      (!response.partial && response.notifications.some((item) => item.hasArchiveField));
     const fetchedWithPending = applyPendingStateChanges(
       response.notifications,
       await listNotificationStateChanges(options.database, options.ownerIdentity),

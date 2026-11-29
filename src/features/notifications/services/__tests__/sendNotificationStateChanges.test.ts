@@ -10,7 +10,10 @@ import {
 } from '@/features/notifications/data/notificationStateOutboxRepository';
 import { openNotificationTestDatabase } from '@/features/notifications/data/__fixtures__/openNotificationTestDatabase';
 import type { MobileNotificationUpdate } from '@/features/notifications/domain/notificationTypes';
-import { sendQueuedNotificationStateChanges } from '@/features/notifications/services/sendNotificationStateChanges';
+import {
+  drainNotificationStateChanges,
+  sendQueuedNotificationStateChanges,
+} from '@/features/notifications/services/sendNotificationStateChanges';
 
 jest.mock('@/features/notifications/api/mobileNotificationsApi', () => ({
   MobileNotificationsApiError: class MobileNotificationsApiError extends Error {
@@ -147,5 +150,39 @@ describe('queued notification state changes', () => {
     expect(await listNotificationStateChanges(database, OWNER)).toEqual([
       expect.objectContaining({ notificationId: FIRST, archived: false }),
     ]);
+  });
+});
+
+describe('archive then undo ordering', () => {
+  it('sends Archive, lets it settle, then sends the newer Undo; the view ends visible', async () => {
+    const database = await seed();
+    const sent: (boolean | undefined)[] = [];
+    let releaseArchive!: () => void;
+    patch.mockReset().mockImplementation(async ({ id, change }) => {
+      sent.push(change.archived);
+      if (change.archived === true) await new Promise<void>((resolve) => { releaseArchive = resolve; });
+      return { ...item(id), archivedAt: change.archived ? '2026-11-20T10:00:05.000Z' : null } as never;
+    });
+    const drain = () => drainNotificationStateChanges({ database, ownerIdentity: OWNER, token: 't' });
+
+    await enqueueNotificationStateChange(database, OWNER, FIRST, { archived: true }, '2026-11-20T10:00:00.000Z');
+    await setCachedMobileNotificationState(database, OWNER, FIRST, { archived: true }, '2026-11-20T10:00:00.000Z');
+    const first = drain();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // Undo lands in the same millisecond while Archive is still in flight.
+    await enqueueNotificationStateChange(database, OWNER, FIRST, { archived: false }, '2026-11-20T10:00:00.000Z');
+    await setCachedMobileNotificationState(database, OWNER, FIRST, { archived: false }, '2026-11-20T10:00:00.000Z');
+    const second = drain();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sent).toEqual([true]); // no parallel send
+
+    releaseArchive();
+    await Promise.all([first, second]);
+
+    expect(sent).toEqual([true, false]);
+    expect(await listNotificationStateChanges(database, OWNER)).toEqual([]);
+    const row = (await listCachedMobileNotifications(database, OWNER)).find((n) => n.id === FIRST);
+    expect(row?.archivedAt ?? null).toBeNull();
   });
 });

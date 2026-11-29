@@ -16,7 +16,7 @@ import { enqueueNotificationStateChange } from '@/features/notifications/data/no
 import type { MobileNotification } from '@/features/notifications/domain/notificationTypes';
 import { useMobileNotifications } from '@/features/notifications/hooks/useMobileNotifications';
 import { refreshMobileNotifications } from '@/features/notifications/services/refreshMobileNotifications';
-import { sendQueuedNotificationStateChanges } from '@/features/notifications/services/sendNotificationStateChanges';
+import { drainNotificationStateChanges } from '@/features/notifications/services/sendNotificationStateChanges';
 
 jest.mock('@/database/DatabaseProvider', () => ({ useCaneGuardDatabase: jest.fn() }));
 jest.mock('@/features/auth/hooks/useAuth', () => ({ useAuth: jest.fn() }));
@@ -41,7 +41,7 @@ jest.mock('@/features/notifications/data/notificationStateOutboxRepository', () 
   enqueueNotificationStateChange: jest.fn(),
 }));
 jest.mock('@/features/notifications/services/sendNotificationStateChanges', () => ({
-  sendQueuedNotificationStateChanges: jest.fn(),
+  drainNotificationStateChanges: jest.fn(),
 }));
 jest.mock('@/features/notifications/services/refreshMobileNotifications', () => ({
   refreshMobileNotifications: jest.fn(),
@@ -134,7 +134,7 @@ describe('useMobileNotifications Phase 2', () => {
       );
       return true;
     });
-    jest.mocked(sendQueuedNotificationStateChanges).mockResolvedValue({
+    jest.mocked(drainNotificationStateChanges).mockResolvedValue({
       sent: 0,
       changedIds: [],
       waiting: [],
@@ -178,7 +178,7 @@ describe('useMobileNotifications Phase 2', () => {
       { archived: true },
       expect.any(String),
     );
-    expect(sendQueuedNotificationStateChanges).toHaveBeenCalled();
+    expect(drainNotificationStateChanges).toHaveBeenCalled();
   });
 
   it('brings an archived item back with Undo, queueing archived: false', async () => {
@@ -223,7 +223,7 @@ describe('useMobileNotifications Phase 2', () => {
   it('keeps the item as it was and says so when the change cannot be saved on the phone', async () => {
     await renderReady([row(FIRST, { hasArchiveField: true })]);
     jest.mocked(enqueueNotificationStateChange).mockRejectedValueOnce(new Error('disk full'));
-    jest.mocked(sendQueuedNotificationStateChanges).mockClear();
+    jest.mocked(drainNotificationStateChanges).mockClear();
 
     await act(async () => {
       fireEvent.press(screen.getByText('Archive first'));
@@ -232,7 +232,7 @@ describe('useMobileNotifications Phase 2', () => {
     await waitFor(() => expect(screen.getByTestId('read-error')).not.toHaveTextContent('none'));
     expect(screen.getByTestId('count')).toHaveTextContent('1');
     expect(setCachedMobileNotificationState).not.toHaveBeenCalled();
-    expect(sendQueuedNotificationStateChanges).not.toHaveBeenCalled();
+    expect(drainNotificationStateChanges).not.toHaveBeenCalled();
   });
 
   it('routes a tap-to-read through the queue on a capable server and through the old endpoint otherwise', async () => {

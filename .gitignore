@@ -107,3 +107,6 @@ qa-mobile-*.json
 
 # Generated Python bytecode from the test scripts
 scripts/tests/__pycache__/
+
+# Firebase client config is injected by EAS (GOOGLE_SERVICES_JSON); never commit it
+google-services.json

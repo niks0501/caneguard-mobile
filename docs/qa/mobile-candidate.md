@@ -306,7 +306,16 @@ Production builds (`EAS_BUILD_PROFILE=production`) fail in `eas-build-pre-instal
 - `EXPO_PUBLIC_SENTRY_DSN`: a valid Sentry DSN.
 - `SENTRY_ORG`, `SENTRY_PROJECT`, and the secret `SENTRY_AUTH_TOKEN`: source map and native symbol upload. `app.config.js` also refuses to resolve a production config without them.
 
-To increment the app version for a build lane, create a release branch from `main`, run `node scripts/bump-version.js <patch|minor|major>` so only `app.json` (`expo.version`) and `package.json` (`version`) change, and merge that version-only pull request through GitHub Actions (`Fast verification` and `Protect app version`). The manual `Mobile build` workflow also requires `EXPO_PUBLIC_AUTH_LINK_HOST` in the `production` EAS environment (release builds register verified HTTPS App Links), validates that `expected_sha` matches the dispatched `main` commit with a green `Verify` run, records the source SHA and EAS build ID together, and tags `v<version>` on `main` only after a `production` build and APK smoke check succeed.
+### Releasing a new app version
+
+The `Mobile build` workflow is dispatched from `main` and has a `bump` input (`none`, `patch`, `minor`, `major`). Nothing in it pushes to `main`.
+
+1. **Prepare the release PR.** Run `Mobile build` with `bump` set to `patch`, `minor` or `major`. The `prepare-release` job runs `scripts/bump-version.js`, checks the result with `scripts/version-guard.js`, pushes `release/mobile-v<version>` and opens a version-only PR (only `app.json` `expo.version` and `package.json` `version` change). No build starts. Set the `RELEASE_PR_TOKEN` repository secret (fine-grained token with contents and pull-requests write); a PR opened with the default `GITHUB_TOKEN` does not start `Verify`, and the job summary warns when the secret is missing. You can instead run `node scripts/bump-version.js <patch|minor|major>` on a branch by hand.
+2. **Merge it** after `Fast verification` and `Protect app version` pass.
+3. **Wait for `Verify` on the merge commit on `main`.**
+4. **Build.** Run `Mobile build` with `bump` `none`, your lane and `expected_sha` set to that main commit. The `verify-revision` job requires the dispatch to be from `main`, `expected_sha` to match it and a green push `Verify` run. The `production` lane also requires `EXPO_PUBLIC_AUTH_LINK_HOST` in the `production` EAS environment (release builds register verified HTTPS App Links). The job summary records the source SHA, app version and EAS build ID, and `v<version>` is tagged only after the `production` build and APK smoke check succeed.
+
+`runtimeVersion` uses the `appVersion` policy, so every bump starts a new OTA runtime and earlier OTA updates do not reach it; plan a store/APK release alongside any bump. Build numbers stay under EAS remote version management (`appVersionSource: remote`, `autoIncrement` in `eas.json`); the release PR never edits them.
 
 Crash reports carry the build profile (or `EXPO_PUBLIC_APP_ENVIRONMENT` for updates) as the Sentry `environment`. `npm run release:preflight` runs the same gate against the current shell environment, upload credentials included; the build and OTA preflights pass `--skip-upload`.
 

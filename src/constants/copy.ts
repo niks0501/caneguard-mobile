@@ -707,6 +707,32 @@ export type FarmerCopyBlock = {
       yesterday: string;
       days: (count: number) => string;
     };
+    /** Row actions on a server that can archive and mark unread (Phase 2). */
+    markRead: string;
+    markUnread: string;
+    archive: string;
+    archived: string;
+    undoArchiveLabel: string;
+    cancel: string;
+    rowMenuLabel: (title: string) => string;
+    rowMenuHint: string;
+    moreCount: (count: number) => string;
+    moreLabel: (count: number) => string;
+    showLess: string;
+    showLessLabel: string;
+    categories: { action_needed: string; advisory: string; update: string; reminder: string };
+    actions: {
+      open_assignment: string;
+      answer_request: string;
+      review_case: string;
+      finish_review: string;
+      read_answer: string;
+      read_advisory: string;
+      view_result: string;
+      open_weekly_report: string;
+    };
+    /** Localized wording for known event types; `{name}` is filled from the notification's params. */
+    eventText: Record<string, { title: string; message?: string }>;
   };
   record: {
     title: string;
@@ -1139,6 +1165,32 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         hours: (count) => `${count}h ago`,
         yesterday: 'Yesterday',
         days: (count) => `${count}d ago`,
+      },
+      markRead: 'Mark as read', markUnread: 'Mark as unread', archive: 'Archive', archived: 'Update archived',
+      undoArchiveLabel: 'Undo archiving this update', cancel: 'Cancel',
+      rowMenuLabel: (title) => `More actions for ${title}`, rowMenuHint: 'Opens mark as read and archive',
+      moreCount: (count) => `+${count} more`,
+      moreLabel: (count) => `Show ${count} more ${count === 1 ? 'update' : 'updates'} for this case`,
+      showLess: 'Show less', showLessLabel: 'Show fewer updates for this case',
+      categories: { action_needed: 'Needs action', advisory: 'Advisory', update: 'Update', reminder: 'Reminder' },
+      actions: {
+        open_assignment: 'Open visit', answer_request: 'Answer request', review_case: 'Review case',
+        finish_review: 'Finish review', read_answer: 'Read answer', read_advisory: 'Read advisory',
+        view_result: 'View result', open_weekly_report: 'Open weekly report',
+      },
+      eventText: {
+        follow_up_due: { title: 'Follow-up visit due: {reference_code}', message: 'Visit this field again by {target_visit_date}.' },
+        field_validation_assigned: { title: 'New field visit assigned: {reference_code}' },
+        details_requested: { title: 'The office needs more details: {reference_code}' },
+        new_case_submitted: { title: 'New case to review: {reference_code}' },
+        field_validation_completed: { title: 'Field visit finished: {reference_code}' },
+        details_received: { title: 'Details received: {reference_code}' },
+        advisory_available: { title: 'Advice from the office: {reference_code}' },
+        office_review_completed: { title: 'Office review finished: {reference_code}' },
+        field_validation_assignment_changed: { title: 'Field visit changed: {reference_code}' },
+        field_validation_assignment_reassigned: { title: 'Field visit reassigned: {reference_code}' },
+        details_request_withdrawn: { title: 'Request withdrawn: {reference_code}' },
+        weekly_report_reminder: { title: 'Weekly report reminder', message: 'Send your weekly report for {week}.' },
       },
     },
     record: {
@@ -1700,6 +1752,32 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         hours: (count) => `${count}h ang nakalipas`,
         yesterday: 'Kahapon',
         days: (count) => `${count}d ang nakalipas`,
+      },
+      markRead: 'Markahang nabasa', markUnread: 'Markahang hindi pa nabasa', archive: 'I-archive', archived: 'Na-archive ang update',
+      undoArchiveLabel: 'I-undo ang pag-archive ng update na ito', cancel: 'Kanselahin',
+      rowMenuLabel: (title) => `Iba pang aksyon para sa ${title}`, rowMenuHint: 'Bubuksan ang markahang nabasa at i-archive',
+      moreCount: (count) => `+${count} pa`,
+      moreLabel: (count) => `Ipakita ang ${count} pang update para sa kasong ito`,
+      showLess: 'Ipakita nang kaunti', showLessLabel: 'Ipakita ang mas kaunting update para sa kasong ito',
+      categories: { action_needed: 'Kailangang gawin', advisory: 'Payo', update: 'Update', reminder: 'Paalala' },
+      actions: {
+        open_assignment: 'Buksan ang pagbisita', answer_request: 'Sagutin ang hiling', review_case: 'Suriin ang kaso',
+        finish_review: 'Tapusin ang pagsusuri', read_answer: 'Basahin ang sagot', read_advisory: 'Basahin ang payo',
+        view_result: 'Tingnan ang resulta', open_weekly_report: 'Buksan ang lingguhang ulat',
+      },
+      eventText: {
+        follow_up_due: { title: 'Kailangan nang balikan: {reference_code}', message: 'Bisitahin muli ang bukid bago ang {target_visit_date}.' },
+        field_validation_assigned: { title: 'May bagong pagbisita sa bukid: {reference_code}' },
+        details_requested: { title: 'Humihingi ng dagdag na detalye ang opisina: {reference_code}' },
+        new_case_submitted: { title: 'Bagong kasong dapat suriin: {reference_code}' },
+        field_validation_completed: { title: 'Tapos na ang pagbisita sa bukid: {reference_code}' },
+        details_received: { title: 'Natanggap na ang mga detalye: {reference_code}' },
+        advisory_available: { title: 'May payo mula sa opisina: {reference_code}' },
+        office_review_completed: { title: 'Tapos na ang pagsusuri ng opisina: {reference_code}' },
+        field_validation_assignment_changed: { title: 'Nabago ang pagbisita sa bukid: {reference_code}' },
+        field_validation_assignment_reassigned: { title: 'Inilipat sa iba ang pagbisita sa bukid: {reference_code}' },
+        details_request_withdrawn: { title: 'Binawi ang hiling na detalye: {reference_code}' },
+        weekly_report_reminder: { title: 'Paalala sa lingguhang ulat', message: 'Ipadala ang lingguhang ulat para sa {week}.' },
       },
     },
 

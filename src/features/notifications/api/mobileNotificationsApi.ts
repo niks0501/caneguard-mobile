@@ -1,8 +1,10 @@
 import { apiBaseUrl } from '@/config/env';
 import { ApiHttpError, apiRequest } from '@/features/shared/api/apiClient';
+import { parseNotificationServerFields } from '@/features/notifications/api/parseNotificationServerFields';
 import type {
   MobileNotificationAdvisory,
   MobileNotificationUpdate,
+  NotificationCategory,
 } from '@/features/notifications/domain/notificationTypes';
 import {
   envelopePageLimit,
@@ -256,16 +258,30 @@ export async function markMobileNotificationSeen(options: {
   }
 }
 
-/** Mark every unread notification owned by the signed-in inspector as read. */
+/**
+ * Mark unread notifications owned by the signed-in inspector as read. A server
+ * that supports Phase 2 accepts `before`: only items created at or before that
+ * moment are marked, so an item that arrived after the inspector last looked is
+ * never swallowed. Without `before` the request is exactly today's.
+ */
 export async function markAllMobileNotificationsRead(options: {
   token: string;
+  before?: string | null;
+  category?: NotificationCategory | null;
 }): Promise<MobileNotificationsReadAllResult> {
+  const payload: { before?: string; category?: NotificationCategory } = {};
+  if (options.before) payload.before = options.before;
+  if (options.category) payload.category = options.category;
+  const hasPayload = Object.keys(payload).length > 0;
   let body: unknown;
   try {
     body = await apiRequest<unknown>(`${NOTIFICATION_PATH}/read-all`, {
       method: 'POST',
       token: options.token,
       timeoutMs: 20_000,
+      ...(hasPayload
+        ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }
+        : {}),
     });
   } catch (error: unknown) {
     throw mapApiError(error);
@@ -276,6 +292,50 @@ export async function markAllMobileNotificationsRead(options: {
     markedCount: requireCount(body.meta.marked_count, 'meta.marked_count'),
     unreadCount: requireCount(body.meta.unread_count, 'meta.unread_count'),
   };
+}
+
+export interface MobileNotificationStateChange {
+  isRead?: boolean;
+  archived?: boolean;
+}
+
+/**
+ * Change one notification's read or archived state (Phase 2). Idempotent, so a
+ * queued change can be sent again safely; the server returns the resource and
+ * its answer wins over what the phone guessed.
+ */
+export async function patchMobileNotification(options: {
+  id: string;
+  token: string;
+  change: MobileNotificationStateChange;
+}): Promise<MobileNotificationUpdate> {
+  const payload: { is_read?: boolean; archived?: boolean } = {};
+  if (options.change.isRead !== undefined) payload.is_read = options.change.isRead;
+  if (options.change.archived !== undefined) payload.archived = options.change.archived;
+  let body: unknown;
+  try {
+    body = await apiRequest<unknown>(`${NOTIFICATION_PATH}/${encodeURIComponent(options.id)}`, {
+      method: 'PATCH',
+      token: options.token,
+      timeoutMs: 20_000,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  } catch (error: unknown) {
+    throw mapApiError(error);
+  }
+  try {
+    if (!isRecord(body) || !isRecord(body.data)) throw malformed('data');
+    const notification = parseNotification(body.data);
+    if (notification.id !== options.id) throw malformed('data.id');
+    return notification;
+  } catch (error: unknown) {
+    if (error instanceof MobileNotificationsApiError) throw error;
+    throw new MobileNotificationsApiError(
+      'MALFORMED_RESPONSE',
+      'The notification update response was invalid.',
+    );
+  }
 }
 
 function requireCount(value: unknown, field: string): number {
@@ -372,6 +432,7 @@ function parseNotification(value: unknown): MobileNotificationUpdate {
     isRead: requireBoolean(value.is_read, 'is_read'),
     readAt: optionalTimestamp(value.read_at, 'read_at'),
     createdAt: optionalTimestamp(value.created_at, 'created_at'),
+    ...parseNotificationServerFields(value),
   };
 }
 

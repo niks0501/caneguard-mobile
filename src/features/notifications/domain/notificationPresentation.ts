@@ -1,8 +1,13 @@
 import type { Feather } from '@expo/vector-icons';
 import type { ComponentProps } from 'react';
 
-export type NotificationCategory = 'action_needed' | 'advisory' | 'update' | 'reminder';
-export type NotificationPriority = 'urgent' | 'high' | 'normal' | 'low';
+import type {
+  MobileNotification as MobileNotificationLike,
+  NotificationCategory,
+  NotificationPriority,
+} from '@/features/notifications/domain/notificationTypes';
+
+export type { NotificationCategory, NotificationPriority };
 export type NotificationIconName = ComponentProps<typeof Feather>['name'];
 
 export interface NotificationPresentation {
@@ -49,4 +54,14 @@ export function getNotificationPresentation(
     priority: overrides?.priority ?? derived.priority,
     icon: derived.icon,
   };
+}
+
+/** Presentation for a notification, with the server's own category and priority winning when sent. */
+export function presentationOf(
+  notification: Pick<MobileNotificationLike, 'eventType' | 'category' | 'priority'>,
+): NotificationPresentation {
+  return getNotificationPresentation(notification.eventType, {
+    category: notification.category,
+    priority: notification.priority,
+  });
 }

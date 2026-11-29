@@ -144,3 +144,21 @@ jest.mock('@/providers/ThemePreferenceProvider', () => ({
 require('react-native-gesture-handler/jestSetup');
 jest.mock('react-native-worklets', () => require('react-native-worklets/src/mock.ts'));
 jest.mock('react-native-reanimated', () => require('react-native-reanimated/mock.js'));
+
+// ReanimatedSwipeable needs shared values with listeners, which the Reanimated JS mock does not provide.
+// Rows are rendered inside it under Jest, so it becomes a plain wrapper; tests that exercise the swipe
+// callbacks mock it themselves.
+jest.mock('react-native-gesture-handler/ReanimatedSwipeable', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  const Swipeable = React.forwardRef((props, ref) => {
+    React.useImperativeHandle(ref, () => ({
+      close: () => undefined,
+      openLeft: () => undefined,
+      openRight: () => undefined,
+      reset: () => undefined,
+    }));
+    return React.createElement(View, { testID: props.testID }, props.children);
+  });
+  return { __esModule: true, default: Swipeable, SwipeDirection: { LEFT: 'left', RIGHT: 'right' } };
+});

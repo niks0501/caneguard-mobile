@@ -1,0 +1,134 @@
+import { and, asc, eq, sql } from 'drizzle-orm';
+
+import type { CaneGuardDatabase } from '@/database/database';
+import { toStorageError } from '@/database/errors';
+import {
+  notificationStateOutbox,
+  type NotificationSeenWaitReason,
+  type NotificationStateOutboxRow,
+} from '@/database/schema';
+import type { MobileNotificationStateChange } from '@/features/notifications/api/mobileNotificationsApi';
+
+/**
+ * Queue a read or archive change. One row per notification: a later change to
+ * the same field replaces the earlier one (the last choice wins), a change to
+ * the other field is kept beside it, so the PATCH always carries the latest
+ * `{ is_read, archived }` the inspector wants.
+ */
+export async function enqueueNotificationStateChange(
+  database: CaneGuardDatabase,
+  ownerIdentity: string,
+  notificationId: string,
+  change: MobileNotificationStateChange,
+  queuedAt: string,
+): Promise<void> {
+  if (change.isRead === undefined && change.archived === undefined) return;
+  try {
+    await database
+      .insert(notificationStateOutbox)
+      .values({
+        ownerIdentity,
+        notificationId,
+        isRead: change.isRead ?? null,
+        archived: change.archived ?? null,
+        queuedAt,
+      })
+      .onConflictDoUpdate({
+        target: [notificationStateOutbox.ownerIdentity, notificationStateOutbox.notificationId],
+        set: {
+          isRead: sql`coalesce(excluded.is_read, ${notificationStateOutbox.isRead})`,
+          archived: sql`coalesce(excluded.archived, ${notificationStateOutbox.archived})`,
+          queuedAt,
+          waitReason: null,
+        },
+      });
+  } catch (error: unknown) {
+    throw toStorageError(error, 'UPDATE_FAILED', 'Saving the notification change failed.');
+  }
+}
+
+export async function listNotificationStateChanges(
+  database: CaneGuardDatabase,
+  ownerIdentity: string,
+): Promise<NotificationStateOutboxRow[]> {
+  try {
+    return await database
+      .select()
+      .from(notificationStateOutbox)
+      .where(eq(notificationStateOutbox.ownerIdentity, ownerIdentity))
+      .orderBy(asc(notificationStateOutbox.queuedAt), asc(notificationStateOutbox.notificationId));
+  } catch (error: unknown) {
+    throw toStorageError(error, 'QUERY_FAILED', 'Reading the notification changes failed.');
+  }
+}
+
+/** The server has the change (or the item is gone); only now may the row go. */
+export async function deleteNotificationStateChange(
+  database: CaneGuardDatabase,
+  ownerIdentity: string,
+  notificationId: string,
+  /** Only delete the row if it still holds the change that was sent. */
+  sent?: Pick<NotificationStateOutboxRow, 'queuedAt'>,
+): Promise<void> {
+  try {
+    await database
+      .delete(notificationStateOutbox)
+      .where(
+        and(
+          eq(notificationStateOutbox.ownerIdentity, ownerIdentity),
+          eq(notificationStateOutbox.notificationId, notificationId),
+          ...(sent ? [eq(notificationStateOutbox.queuedAt, sent.queuedAt)] : []),
+        ),
+      );
+  } catch (error: unknown) {
+    throw toStorageError(error, 'DELETE_FAILED', 'Clearing the notification change failed.');
+  }
+}
+
+/** Keep the change and name why it is still waiting. */
+export async function recordNotificationStateWait(
+  database: CaneGuardDatabase,
+  ownerIdentity: string,
+  notificationId: string,
+  reason: NotificationSeenWaitReason,
+  attemptedAt: string,
+): Promise<void> {
+  try {
+    await database
+      .update(notificationStateOutbox)
+      .set({
+        waitReason: reason,
+        attemptCount: sql`${notificationStateOutbox.attemptCount} + 1`,
+        lastAttemptAt: attemptedAt,
+      })
+      .where(
+        and(
+          eq(notificationStateOutbox.ownerIdentity, ownerIdentity),
+          eq(notificationStateOutbox.notificationId, notificationId),
+        ),
+      );
+  } catch (error: unknown) {
+    throw toStorageError(error, 'UPDATE_FAILED', 'Updating the notification change failed.');
+  }
+}
+
+/**
+ * Lay the queued choices over a downloaded feed so a refresh that runs before
+ * the queue is delivered does not undo what the inspector just did.
+ */
+export function applyPendingStateChanges<
+  T extends { id: string; isRead: boolean; readAt: string | null; archivedAt?: string | null },
+>(updates: T[], pending: Pick<NotificationStateOutboxRow, 'notificationId' | 'isRead' | 'archived' | 'queuedAt'>[]): T[] {
+  if (pending.length === 0) return updates;
+  const byId = new Map(pending.map((row) => [row.notificationId, row]));
+  return updates.map((update) => {
+    const change = byId.get(update.id);
+    if (!change) return update;
+    let next = update;
+    if (change.isRead === true) next = { ...next, isRead: true, readAt: next.readAt ?? change.queuedAt };
+    else if (change.isRead === false) next = { ...next, isRead: false, readAt: null };
+    if (change.archived === true) next = { ...next, archivedAt: next.archivedAt ?? change.queuedAt };
+    else if (change.archived === false) next = { ...next, archivedAt: null };
+    return next;
+  });
+}

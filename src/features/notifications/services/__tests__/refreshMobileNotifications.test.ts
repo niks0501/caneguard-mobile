@@ -7,6 +7,7 @@ import {
   listCachedMobileNotifications,
   replaceCachedMobileNotifications,
 } from '@/features/notifications/data/notificationCacheRepository';
+import { listNotificationStateChanges } from '@/features/notifications/data/notificationStateOutboxRepository';
 import type {
   MobileNotification,
   MobileNotificationUpdate,
@@ -28,6 +29,11 @@ jest.mock('@/features/notifications/data/notificationCacheRepository', () => ({
   listCachedMobileNotifications: jest.fn(),
   replaceCachedMobileNotifications: jest.fn(),
 }));
+jest.mock('@/features/notifications/data/notificationStateOutboxRepository', () => ({
+  ...jest.requireActual('@/features/notifications/data/notificationStateOutboxRepository'),
+  listNotificationStateChanges: jest.fn(async () => []),
+}));
+const pendingChanges = jest.mocked(listNotificationStateChanges);
 jest.mock('@/features/sync/data/syncCheckpointRepository', () => ({
   ...jest.requireActual('@/features/sync/data/syncCheckpointRepository'),
   readSyncCheckpoint: jest.fn(),
@@ -99,6 +105,7 @@ describe('refreshMobileNotifications', () => {
     replaceCache.mockReset().mockResolvedValue(undefined);
     confirmCache.mockReset().mockResolvedValue(undefined);
     readCheckpoint.mockReset().mockResolvedValue(null);
+    pendingChanges.mockReset().mockResolvedValue([]);
   });
 
   it('coalesces concurrent refreshes for the same owner and token', async () => {
@@ -254,5 +261,65 @@ describe('refreshMobileNotifications', () => {
       expect.any(Function),
       expect.objectContaining({ version: 'v-2', total: 251, pageCount: 1 }),
     );
+  });
+
+  describe('Phase 2 server', () => {
+    const PHASE2_ITEM: MobileNotificationUpdate = { ...NEWLY_FETCHED, hasArchiveField: true, archivedAt: null };
+
+    it('replaces the cache with a complete answer instead of merging, so items archived elsewhere leave', async () => {
+      readCheckpoint.mockResolvedValue(HELD);
+      fetchNotifications.mockResolvedValueOnce(feed({ notifications: [PHASE2_ITEM] }));
+
+      await refreshMobileNotifications({ database, ownerIdentity: 'owner-1', token: 'token-1' });
+
+      expect(replaceCache.mock.calls[0][2]).toEqual([PHASE2_ITEM]);
+    });
+
+    it('still merges a version-scoped answer from a server that cannot archive', async () => {
+      readCheckpoint.mockResolvedValue(HELD);
+      fetchNotifications.mockResolvedValueOnce(feed({ notifications: [NEWLY_FETCHED] }));
+
+      await refreshMobileNotifications({ database, ownerIdentity: 'owner-1', token: 'token-1' });
+
+      expect(replaceCache.mock.calls[0][2]).toHaveLength(2);
+    });
+
+    it('lays queued read and archive choices over the feed so a refresh cannot undo them', async () => {
+      pendingChanges.mockResolvedValue([
+        {
+          ownerIdentity: 'owner-1',
+          notificationId: PHASE2_ITEM.id,
+          isRead: true,
+          archived: true,
+          queuedAt: '2026-08-13T12:03:00.000Z',
+          waitReason: 'no_connection',
+          attemptCount: 1,
+          lastAttemptAt: null,
+        },
+      ]);
+      fetchNotifications.mockResolvedValueOnce(feed({ notifications: [PHASE2_ITEM] }));
+
+      await refreshMobileNotifications({ database, ownerIdentity: 'owner-1', token: 'token-1' });
+
+      expect(replaceCache.mock.calls[0][2]).toEqual([
+        expect.objectContaining({
+          id: PHASE2_ITEM.id,
+          isRead: true,
+          archivedAt: '2026-08-13T12:03:00.000Z',
+        }),
+      ]);
+    });
+
+    it('returns only the items that are not archived', async () => {
+      listCache.mockResolvedValue([
+        ...CACHED,
+        { ...CACHED[0], id: '1c1c1c1c-a879-423f-875d-4cdce5e028a6', archivedAt: '2026-08-13T12:03:00.000Z' },
+      ]);
+      fetchNotifications.mockResolvedValueOnce(feed());
+
+      const result = await refreshMobileNotifications({ database, ownerIdentity: 'owner-1', token: 'token-1' });
+
+      expect(result.notifications.map((item) => item.id)).toEqual([CACHED[0].id]);
+    });
   });
 });

@@ -156,4 +156,34 @@ describe('useMarkAllReadUndo', () => {
     });
     expect(markAllRead).not.toHaveBeenCalled();
   });
+
+  it('sends the checkpoint captured when mark-all started, not a later one', async () => {
+    const markAllRead = jest.fn(async () => undefined);
+    const { result, rerender } = await renderHook(
+      ({ before }: { before: string }) =>
+        useMarkAllReadUndo({ markAllRead, notifications: LIST, snapshotBefore: before }),
+      { initialProps: { before: '2026-11-29T00:00:00.000Z' } },
+    );
+
+    await act(async () => result.current.start());
+    // A refresh during the Undo window moves the checkpoint on; the call must not follow it.
+    await rerender({ before: '2026-11-29T00:00:04.000Z' });
+    await act(async () => {
+      jest.advanceTimersByTime(MARK_ALL_READ_UNDO_MS);
+    });
+
+    expect(markAllRead).toHaveBeenCalledWith({ before: '2026-11-29T00:00:00.000Z' });
+  });
+
+  it('sends no options at all when there is no checkpoint', async () => {
+    const markAllRead = jest.fn(async () => undefined);
+    const { result } = await renderHook(() =>
+      useMarkAllReadUndo({ markAllRead, notifications: LIST }),
+    );
+    await act(async () => result.current.start());
+    await act(async () => {
+      jest.advanceTimersByTime(MARK_ALL_READ_UNDO_MS);
+    });
+    expect(markAllRead).toHaveBeenCalledWith(undefined);
+  });
 });

@@ -14,6 +14,7 @@ import type { NotificationDestination } from '@/features/notifications/services/
 
 jest.mock('@/providers/LanguagePreferenceProvider', () => ({
   useFarmerCopy: () => jest.requireActual('@/constants/copy').FARMER_COPY.en,
+  useOptionalLanguage: () => 'en',
 }));
 
 jest.mock('@/database/DatabaseProvider', () => ({
@@ -29,6 +30,11 @@ const mockRefreshNotifications = jest.fn(async () => true);
 const mockMarkRead = jest.fn(async () => undefined);
 const mockMarkAllRead = jest.fn(async () => undefined);
 let mockNotificationsState: ReturnType<typeof useMobileNotifications> = {
+  archive: jest.fn(async () => undefined),
+  capable: false,
+  setRead: jest.fn(async () => undefined),
+  syncBefore: null,
+  unarchive: jest.fn(async () => undefined),
   capabilityUnavailable: false,
   errorMessage: null,
   lastSuccessfulAt: null,
@@ -226,6 +232,11 @@ describe('OfficeUpdatesProvider', () => {
   });
 
   it('closes the panel and opens the Updates screen from See all updates', async () => {
+    mockNotificationsState = {
+      ...mockNotificationsState,
+      notifications: [NOTIFICATION],
+      unreadCount: 1,
+    };
     await renderProvider();
     await fireEvent.press(screen.getByTestId('consumer.open-button'));
     await fireEvent.press(screen.getByTestId('office-updates.see-all'));

@@ -9,7 +9,43 @@ export interface MobileNotificationAdvisory {
   selectedAt: string;
 }
 
-export interface MobileNotification {
+export type NotificationCategory = 'action_needed' | 'advisory' | 'update' | 'reminder';
+export type NotificationPriority = 'urgent' | 'high' | 'normal' | 'low';
+
+export const NOTIFICATION_ACTION_IDS = [
+  'open_assignment',
+  'answer_request',
+  'review_case',
+  'finish_review',
+  'read_answer',
+  'read_advisory',
+  'view_result',
+  'open_weekly_report',
+] as const;
+export type NotificationActionId = (typeof NOTIFICATION_ACTION_IDS)[number];
+export type NotificationActionTargetType = 'assignment' | 'case' | 'report';
+
+export interface NotificationAction {
+  id: NotificationActionId;
+  primary: boolean;
+  target: { type: NotificationActionTargetType; uuid: string | null };
+}
+
+/** The optional Phase 2 fields; every one is null when the server did not send a valid value. */
+export interface NotificationServerFields {
+  category: NotificationCategory | null;
+  priority: NotificationPriority | null;
+  titleKey: string | null;
+  params: Record<string, string> | null;
+  actions: NotificationAction[] | null;
+  groupKey: string | null;
+  archivedAt: string | null;
+  /** True when the server sent the `archived_at` key (even as null): it can archive and mark unread. */
+  hasArchiveField: boolean;
+}
+
+/** Optional so a notification built before Phase 2 (older cache rows, fixtures) still type-checks; absent reads as null. */
+export interface MobileNotification extends Partial<NotificationServerFields> {
   id: string;
   ownerIdentity: string;
   eventType: string;
@@ -26,7 +62,7 @@ export interface MobileNotification {
   cachedAt: string;
 }
 
-export interface MobileNotificationUpdate {
+export interface MobileNotificationUpdate extends Partial<NotificationServerFields> {
   id: string;
   eventType: string;
   title: string;

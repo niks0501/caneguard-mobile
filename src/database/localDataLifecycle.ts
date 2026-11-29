@@ -17,6 +17,7 @@ import {
   localDrafts,
   mobileNotifications,
   notificationSeenOutbox,
+  notificationStateOutbox,
   scanRecords,
   syncCheckpoints,
 } from '@/database/schema';
@@ -339,6 +340,10 @@ export async function clearLocalDataForOwner(
         deletedRows += transaction
           .delete(notificationSeenOutbox)
           .where(eq(notificationSeenOutbox.ownerIdentity, owner))
+          .run().changes;
+        deletedRows += transaction
+          .delete(notificationStateOutbox)
+          .where(eq(notificationStateOutbox.ownerIdentity, owner))
           .run().changes;
         deletedRows += transaction
           .delete(localDrafts)

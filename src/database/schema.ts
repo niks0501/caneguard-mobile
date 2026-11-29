@@ -418,6 +418,17 @@ export const mobileNotifications = sqliteTable(
     readAt: text('read_at'),
     createdAt: text('created_at'),
     cachedAt: text('cached_at').notNull(),
+    // Phase 2 server taxonomy. All nullable: rows cached before it, and
+    // servers that do not send it, leave them null and the client map applies.
+    category: text('category'),
+    priority: text('priority'),
+    titleKey: text('title_key'),
+    paramsJson: text('params_json'),
+    actionsJson: text('actions_json'),
+    groupKey: text('group_key'),
+    archivedAt: text('archived_at'),
+    /** 1 when the server sent the `archived_at` key, the signal that it can archive and mark unread. */
+    hasArchiveField: integer('has_archive_field'),
   },
   (table) => [
     index('notifications_cache_owner_created_at_idx').on(
@@ -469,6 +480,40 @@ export const notificationSeenOutbox = sqliteTable(
 );
 
 export type NotificationSeenRow = typeof notificationSeenOutbox.$inferSelect;
+
+/**
+ * Read and archive changes made on the phone and not yet confirmed by the
+ * server: one row per notification holding the latest wanted `is_read` and
+ * `archived` (null means "not changed"). Sent as PATCH on reconnect; a row is
+ * deleted only once the server has answered, and the server's answer wins.
+ */
+export const notificationStateOutbox = sqliteTable(
+  'notification_state_outbox',
+  {
+    ownerIdentity: text('owner_identity').notNull(),
+    notificationId: text('notification_id').notNull(),
+    isRead: integer('is_read', { mode: 'boolean' }),
+    archived: integer('archived', { mode: 'boolean' }),
+    queuedAt: text('queued_at').notNull(),
+    waitReason: text('wait_reason').$type<NotificationSeenWaitReason>(),
+    attemptCount: integer('attempt_count').notNull().default(0),
+    lastAttemptAt: text('last_attempt_at'),
+  },
+  (table) => [
+    primaryKey({ columns: [table.ownerIdentity, table.notificationId] }),
+    check(
+      'notification_state_outbox_wait_reason_check',
+      sql`${table.waitReason} is null or ${table.waitReason} in ('no_connection', 'sign_in_needed', 'office_not_ready')`,
+    ),
+    check('notification_state_outbox_attempt_check', sql`${table.attemptCount} >= 0`),
+    check(
+      'notification_state_outbox_change_check',
+      sql`${table.isRead} is not null or ${table.archived} is not null`,
+    ),
+  ],
+);
+
+export type NotificationStateOutboxRow = typeof notificationStateOutbox.$inferSelect;
 
 export const scanClassScores = sqliteTable(
   'scan_class_scores',

@@ -1,11 +1,12 @@
 import { Feather } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
 import { Layout, Radius, Shadows, Spacing, Typography } from '@/constants/theme';
-import { NotificationInbox } from '@/features/notifications/components/NotificationInbox';
+import { NotificationInbox, type NotificationRowSupport } from '@/features/notifications/components/NotificationInbox';
 import type { MobileNotification } from '@/features/notifications/domain/notificationTypes';
 import type { NotificationDestination } from '@/features/notifications/services/resolveNotificationDestination';
 import { useTheme } from '@/hooks/use-theme';
@@ -19,6 +20,8 @@ export type OfficeUpdatesPanelProps = {
   onNotificationPress: (notification: MobileNotification) => void;
   partial: boolean;
   readActionError: string | null;
+  /** What the rows need to archive, mark unread and send mark-all with a checkpoint. Absent on an older server. */
+  rowSupport?: NotificationRowSupport;
   visible: boolean;
 };
 
@@ -36,6 +39,7 @@ export function OfficeUpdatesPanel({
   onNotificationPress,
   partial,
   readActionError,
+  rowSupport,
   visible,
 }: OfficeUpdatesPanelProps) {
   const theme = useTheme();
@@ -51,6 +55,8 @@ export function OfficeUpdatesPanel({
 
   return (
     <Modal animationType="fade" onRequestClose={onClose} transparent visible>
+      {/* Swipe gestures inside a Modal need their own gesture root on Android. */}
+      <GestureHandlerRootView style={styles.gestureRoot}>
       <View
         testID="office-updates.root"
         style={[styles.root, { paddingBottom: insets.bottom + Spacing.lg }]}>
@@ -95,8 +101,10 @@ export function OfficeUpdatesPanel({
               onNotificationPress={onNotificationPress}
               partial={partial}
               readActionError={readActionError}
+              rowSupport={rowSupport}
             />
           </ScrollView>
+          {notifications.length > 0 ? (
           <Pressable
             accessibilityLabel={copy.seeAllLabel}
             accessibilityRole="button"
@@ -110,13 +118,16 @@ export function OfficeUpdatesPanel({
             <Text style={[styles.seeAllText, { color: theme.primary }]}>{copy.seeAll}</Text>
             <Feather name="arrow-right" size={16} color={theme.primary} />
           </Pressable>
+          ) : null}
         </View>
       </View>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
+  gestureRoot: { flex: 1 },
   root: {
     alignItems: 'center',
     flex: 1,

@@ -2503,3 +2503,161 @@ export const SCAN_PICTURE_NAMES = {
  */
 export const PASSPHRASE_TIP_TL =
   'Gumamit ng 3 madaling salita (hal. tubo sa bukid 2026) \u2014 15 letra o higit pa, walang kailangang simbolo.';
+
+export type PushCategoryId = 'action_needed' | 'advisory' | 'update' | 'reminder';
+
+export type PushCopy = {
+  channels: Record<PushCategoryId, { name: string; description: string }>;
+  primer: {
+    title: string;
+    body: string;
+    turnOn: string;
+    turnOnLabel: string;
+    notNow: string;
+    notNowLabel: string;
+  };
+  settings: {
+    entryTitle: string;
+    entryDescription: string;
+    screenTitle: string;
+    categoriesSection: string;
+    categories: Record<PushCategoryId, { title: string; description: string }>;
+    inAppAlwaysOn: string;
+    pushSwitch: string;
+    inAppLabel: (category: string) => string;
+    pushLabel: (category: string) => string;
+    quietSection: string;
+    quietEnabled: string;
+    quietEnabledDescription: string;
+    quietStart: string;
+    quietEnd: string;
+    quietEarlier: (label: string) => string;
+    quietLater: (label: string) => string;
+    quietTimezone: (timezone: string) => string;
+    osOffTitle: string;
+    osOffBody: string;
+    openSettings: string;
+    openSettingsLabel: string;
+    osOnlyQuietNote: string;
+    offlineNote: string;
+    loading: string;
+    loadFailed: string;
+    retry: string;
+    unavailableAccount: string;
+    saveFailed: string;
+    saveInvalid: string;
+    saved: string;
+  };
+  tap: { notOnPhone: string };
+};
+
+export const PUSH_COPY: Record<FarmerLanguage, PushCopy> = {
+  en: {
+    channels: {
+      action_needed: { name: 'Action needed', description: 'Field visits and follow-ups waiting for you' },
+      advisory: { name: 'Advisories', description: 'Advice from the office' },
+      update: { name: 'Updates', description: 'Office review results and assignment changes' },
+      reminder: { name: 'Reminders', description: 'Gentle reminders about open work' },
+    },
+    primer: {
+      title: 'Stay in the loop',
+      body: 'Get new field visits and overdue follow-ups even when the app is closed.',
+      turnOn: 'Turn on',
+      turnOnLabel: 'Turn on notifications',
+      notNow: 'Not now',
+      notNowLabel: 'Not now, ask me again in a week',
+    },
+    settings: {
+      entryTitle: 'Notifications',
+      entryDescription: 'Choose which updates reach you outside the app',
+      screenTitle: 'Notifications',
+      categoriesSection: 'WHAT TO SEND',
+      categories: {
+        action_needed: { title: 'Action needed', description: 'New field visits, requests for details and follow-ups that are due' },
+        advisory: { title: 'Advisories', description: 'Advice the office shares with you' },
+        update: { title: 'Updates', description: 'Review results and assignment changes' },
+        reminder: { title: 'Reminders', description: 'Reminders about open work' },
+      },
+      inAppAlwaysOn: 'Always on',
+      pushSwitch: 'Push',
+      inAppLabel: (category) => `${category} in the app: always on`,
+      pushLabel: (category) => `${category} push notifications`,
+      quietSection: 'QUIET HOURS',
+      quietEnabled: 'Quiet hours',
+      quietEnabledDescription: 'Hold push notifications and send them when quiet hours end',
+      quietStart: 'Starts',
+      quietEnd: 'Ends',
+      quietEarlier: (label) => `${label}: 30 minutes earlier`,
+      quietLater: (label) => `${label}: 30 minutes later`,
+      quietTimezone: (timezone) => `Time zone: ${timezone}`,
+      osOffTitle: 'Notifications are off for CaneGuard',
+      osOffBody: 'Turn them on in your phone settings to get push notifications. Your updates still appear in the app.',
+      openSettings: 'Open settings',
+      openSettingsLabel: 'Open phone settings for CaneGuard notifications',
+      osOnlyQuietNote: 'Quiet hours apply once push notifications are on.',
+      offlineNote: 'You are offline. These are your last saved choices and cannot be changed right now.',
+      loading: 'Loading your choices…',
+      loadFailed: 'Your notification choices could not be loaded.',
+      retry: 'Try again',
+      unavailableAccount: 'Push notifications are not available for this account.',
+      saveFailed: 'Could not save that change. It was undone.',
+      saveInvalid: 'That choice was not accepted. It was undone.',
+      saved: 'Saved',
+    },
+    tap: { notOnPhone: 'Not on this phone: open on the web' },
+  },
+  tl: {
+    channels: {
+      action_needed: { name: 'Kailangan ng aksyon', description: 'Mga field visit at follow-up na naghihintay sa iyo' },
+      advisory: { name: 'Mga payo', description: 'Payo mula sa opisina' },
+      update: { name: 'Mga update', description: 'Resulta ng review at pagbabago sa atas' },
+      reminder: { name: 'Mga paalala', description: 'Banayad na paalala tungkol sa mga bukas na gawain' },
+    },
+    primer: {
+      title: 'Manatiling updated',
+      body: 'Makatanggap ng bagong field visit at lampas-na-sa-takdang follow-up kahit sarado ang app.',
+      turnOn: 'I-on',
+      turnOnLabel: 'I-on ang mga abiso',
+      notNow: 'Hindi muna',
+      notNowLabel: 'Hindi muna, itanong ulit sa isang linggo',
+    },
+    settings: {
+      entryTitle: 'Mga abiso',
+      entryDescription: 'Piliin kung anong update ang aabot sa iyo sa labas ng app',
+      screenTitle: 'Mga abiso',
+      categoriesSection: 'ANO ANG IPAPADALA',
+      categories: {
+        action_needed: { title: 'Kailangan ng aksyon', description: 'Bagong field visit, hiling na detalye at follow-up na due na' },
+        advisory: { title: 'Mga payo', description: 'Payong ibinabahagi ng opisina' },
+        update: { title: 'Mga update', description: 'Resulta ng review at pagbabago sa atas' },
+        reminder: { title: 'Mga paalala', description: 'Paalala tungkol sa mga bukas na gawain' },
+      },
+      inAppAlwaysOn: 'Laging naka-on',
+      pushSwitch: 'Push',
+      inAppLabel: (category) => `${category} sa app: laging naka-on`,
+      pushLabel: (category) => `Mga push na abiso para sa ${category}`,
+      quietSection: 'TAHIMIK NA ORAS',
+      quietEnabled: 'Tahimik na oras',
+      quietEnabledDescription: 'Ipagpaliban ang mga push na abiso at ipadala pagkatapos ng tahimik na oras',
+      quietStart: 'Magsisimula',
+      quietEnd: 'Matatapos',
+      quietEarlier: (label) => `${label}: 30 minuto nang mas maaga`,
+      quietLater: (label) => `${label}: 30 minuto nang mas huli`,
+      quietTimezone: (timezone) => `Time zone: ${timezone}`,
+      osOffTitle: 'Naka-off ang mga abiso para sa CaneGuard',
+      osOffBody: 'I-on ito sa settings ng telepono para makatanggap ng push na abiso. Makikita pa rin ang mga update sa app.',
+      openSettings: 'Buksan ang settings',
+      openSettingsLabel: 'Buksan ang settings ng telepono para sa mga abiso ng CaneGuard',
+      osOnlyQuietNote: 'Gagana ang tahimik na oras kapag naka-on na ang mga push na abiso.',
+      offlineNote: 'Offline ka. Ito ang huling na-save mong mga pagpili at hindi mababago ngayon.',
+      loading: 'Kinukuha ang iyong mga pagpili…',
+      loadFailed: 'Hindi makuha ang iyong mga pagpili sa abiso.',
+      retry: 'Subukan ulit',
+      unavailableAccount: 'Hindi available ang mga push na abiso para sa account na ito.',
+      saveFailed: 'Hindi ma-save ang pagbabago. Ibinalik ito.',
+      saveInvalid: 'Hindi tinanggap ang pagpiling iyon. Ibinalik ito.',
+      saved: 'Na-save',
+    },
+    tap: { notOnPhone: 'Wala sa teleponong ito: buksan sa web' },
+  },
+};

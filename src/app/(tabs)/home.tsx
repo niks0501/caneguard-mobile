@@ -19,6 +19,7 @@ import { HomeMyScansCard } from '@/features/home/components/HomeMyScansCard';
 import { HomeHeaderBand } from '@/features/home/components/HomeHeaderBand';
 import { HomeSignsStrip, HomeToolTiles } from '@/features/home/components/HomeFieldTools';
 import { useAuth } from '@/features/auth/hooks/useAuth';
+import { PushPrimerCard } from '@/features/push/components/PushPrimerCard';
 import {
   OfficeUpdatesPill,
   OFFICE_UPDATES_PILL_CLEARANCE,
@@ -234,6 +235,8 @@ export default function HomeScreen() {
               <AppButton testID="home.primary-action" onPress={onPrimaryAction}>
                 {note.actionLabel}
               </AppButton>
+
+              <PushPrimerCard />
 
               {isFarmer ? (
                 <>

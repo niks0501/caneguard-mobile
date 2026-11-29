@@ -1,4 +1,5 @@
 import * as Device from 'expo-device';
+import { unregisterPushForLogout } from '@/features/push/services/pushRegistration';
 import { AppState } from 'react-native';
 import type { PropsWithChildren } from 'react';
 import {
@@ -1412,6 +1413,8 @@ export function AuthProvider({ children }: PropsWithChildren) {
     endPendingSessionWork(sessionRef.current);
     let remoteRevocationFailed = false;
     if (token) {
+      // Best effort and time-boxed: the phone leaves the push list before the token is revoked.
+      await unregisterPushForLogout(token);
       try {
         await logoutMobile(token);
       } catch {

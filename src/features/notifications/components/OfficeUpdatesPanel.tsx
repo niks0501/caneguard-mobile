@@ -12,6 +12,7 @@ import type { NotificationDestination } from '@/features/notifications/services/
 import { useTheme } from '@/hooks/use-theme';
 
 export type OfficeUpdatesPanelProps = {
+  audience?: 'farmer' | 'inspector';
   destinations: Map<string, NotificationDestination>;
   errorMessage: string | null;
   notifications: MobileNotification[];
@@ -31,6 +32,7 @@ export type OfficeUpdatesPanelProps = {
  * to the page behind it, so reading the updates never means scrolling.
  */
 export function OfficeUpdatesPanel({
+  audience,
   destinations,
   errorMessage,
   notifications,
@@ -94,6 +96,7 @@ export function OfficeUpdatesPanel({
             style={styles.list}
             contentContainerStyle={styles.listContent}>
             <NotificationInbox
+              audience={audience}
               destinations={destinations}
               errorMessage={errorMessage}
               notifications={notifications}

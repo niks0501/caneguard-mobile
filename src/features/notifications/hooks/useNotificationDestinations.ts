@@ -28,6 +28,7 @@ export function useNotificationDestinations(
   const database = useCaneGuardDatabase();
   const { user } = useAuth();
   const ownerIdentity = user?.uuid ?? null;
+  const audience: 'farmer' | 'inspector' = user?.role === 'farmer' ? 'farmer' : 'inspector';
   // Assignment and Field Report cache writes emit this revision, including
   // deletion and post-sync changes. Re-resolve so a chevron never outlives the
   // local row that makes its route actionable.
@@ -58,11 +59,11 @@ export function useNotificationDestinations(
   // A pass reads these refs instead of closing over the values, so a dependency
   // change while it is in flight only asks for a follow-up pass instead of
   // cancelling the running one.
-  const latestInputs = useRef({ database, enabled, ownerIdentity });
+  const latestInputs = useRef({ audience, database, enabled, ownerIdentity });
   const mounted = useRef(true);
   useEffect(() => {
-    latestInputs.current = { database, enabled, ownerIdentity };
-  }, [database, enabled, ownerIdentity]);
+    latestInputs.current = { audience, database, enabled, ownerIdentity };
+  }, [audience, database, enabled, ownerIdentity]);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -94,6 +95,7 @@ export function useNotificationDestinations(
                   started.database!,
                   started.ownerIdentity!,
                   notification,
+                  { audience: started.audience },
                 ),
               ] as const;
             } catch {
@@ -145,7 +147,7 @@ export function useNotificationDestinations(
     }
 
     void runPass();
-  }, [database, enabled, identityKey, localDataRevision, ownerIdentity]);
+  }, [audience, database, enabled, identityKey, localDataRevision, ownerIdentity]);
 
   return ownerIdentity ? destinations : EMPTY_DESTINATIONS;
 }

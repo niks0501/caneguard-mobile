@@ -54,6 +54,7 @@ const mockReadinessSession = {
   user: { uuid: 'user-uuid-1' },
 };
 let mockRole: 'farmer' | 'field_reporter' = 'field_reporter';
+let mockCapabilities: string[] = [];
 jest.mock('@/features/auth/hooks/useAuth', () => ({
   useAuth: () => ({
     biometricEnabled: true,
@@ -64,6 +65,7 @@ jest.mock('@/features/auth/hooks/useAuth', () => ({
       name: 'Ana Reyes',
       email: 'ana.example.test',
       role: mockRole,
+      capabilities: mockCapabilities,
     },
   }),
 }));
@@ -84,6 +86,7 @@ function SettingsScreen() {
 describe('SettingsScreen', () => {
   beforeEach(() => {
     mockRole = 'field_reporter';
+    mockCapabilities = [];
     mockPendingCount = 0;
     mockLogout.mockClear();
   });
@@ -440,5 +443,35 @@ describe('SettingsScreen', () => {
     expect(screen.getByText('PAGGAMIT OFFLINE')).toBeOnTheScreen();
     expect(screen.getByText('Handa offline')).toBeOnTheScreen();
     expect(screen.queryByTestId('settings.saved-plot-maps')).toBeNull();
+  });
+
+  describe('case-link privacy notice', () => {
+    const SERVER_EN =
+      "Your inspector or the office may connect your account to a visit. When they do, you get the office's advice and review updates for that visit. You can ask the office to remove the connection.";
+
+    it('shows the notice to a farmer holding farmer:notification, in English and Tagalog', async () => {
+      mockRole = 'farmer';
+      mockCapabilities = ['farmer:notification'];
+      await render(<SettingsScreen />);
+
+      expect(screen.getByTestId('settings.case-link-notice')).toBeOnTheScreen();
+      expect(screen.getByText(/Maaaring ikonekta ng inyong inspektor/)).toBeOnTheScreen();
+
+      await fireEvent.press(screen.getByTestId('settings.language.en'));
+      expect(screen.getByText(SERVER_EN)).toBeOnTheScreen();
+    });
+
+    it('hides it while the server has the farmer switch off', async () => {
+      mockRole = 'farmer';
+      mockCapabilities = ['farmer:advisory'];
+      await render(<SettingsScreen />);
+      expect(screen.queryByTestId('settings.case-link-notice')).not.toBeOnTheScreen();
+    });
+
+    it('never shows it to an inspector', async () => {
+      mockCapabilities = ['farmer:notification'];
+      await render(<SettingsScreen />);
+      expect(screen.queryByTestId('settings.case-link-notice')).not.toBeOnTheScreen();
+    });
   });
 });

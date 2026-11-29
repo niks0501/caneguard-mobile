@@ -241,4 +241,30 @@ describe('useMobileNotifications lifecycle behavior', () => {
 
     await waitFor(() => expect(markSessionExpired).toHaveBeenCalledTimes(1));
   });
+
+  describe('farmer capability gate', () => {
+    function useFarmer(capabilities: string[]) {
+      jest.mocked(useAuth).mockReturnValue({
+        status: 'authenticated',
+        session: { token: 'token-1', user: { uuid: 'farmer-gate', role: 'farmer', capabilities } },
+        markSessionExpired,
+      } as never);
+    }
+
+    it('requests nothing for a farmer without farmer:notification', async () => {
+      useFarmer(['farmer:advisory']);
+      await render(<Probe />);
+      await act(async () => {
+        await fireEvent.press(screen.getByText('Manual refresh'));
+      });
+      expect(refreshService).not.toHaveBeenCalled();
+      expect(screen.getByTestId('count')).toHaveTextContent('0');
+    });
+
+    it('loads the feed for a farmer holding farmer:notification', async () => {
+      useFarmer(['farmer:notification']);
+      await render(<Probe />);
+      await waitFor(() => expect(refreshService).toHaveBeenCalled());
+    });
+  });
 });

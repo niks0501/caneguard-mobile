@@ -19,6 +19,8 @@ import { HomeMyScansCard } from '@/features/home/components/HomeMyScansCard';
 import { HomeHeaderBand } from '@/features/home/components/HomeHeaderBand';
 import { HomeSignsStrip, HomeToolTiles } from '@/features/home/components/HomeFieldTools';
 import { useAuth } from '@/features/auth/hooks/useAuth';
+import { canReadFarmerNotifications } from '@/features/auth/capabilities';
+import { FarmerUpdatesEntry } from '@/features/notifications/components/FarmerUpdatesEntry';
 import { PushPrimerCard } from '@/features/push/components/PushPrimerCard';
 import {
   OfficeUpdatesPill,
@@ -240,6 +242,9 @@ export default function HomeScreen() {
 
               {isFarmer ? (
                 <>
+                  {canReadFarmerNotifications(user) ? (
+                    <FarmerUpdatesEntry copy={farmerCopy.home} unreadCount={unreadCount} />
+                  ) : null}
                   <FarmerAdvisoryCard />
                   <HomeMyScansCard onOpen={() => router.push('/activity' as Href)} />
                 </>

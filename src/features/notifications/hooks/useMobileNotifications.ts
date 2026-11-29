@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { EMPTY_DATABASE, useCaneGuardDatabase } from '@/database/DatabaseProvider';
 import { getStorageErrorMessage, toStorageError } from '@/database/errors';
+import { canUseNotificationFeed } from '@/features/auth/capabilities';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { net } from '@/features/net/reconnectCoordinator';
 import {
@@ -56,9 +57,11 @@ interface MobileNotificationsState {
   syncBefore: string | null;
 }
 
-export function useMobileNotifications(enabled = true, refreshOnFocus = true) {
+export function useMobileNotifications(enabledRequest = true, refreshOnFocus = true) {
   const database = useCaneGuardDatabase();
   const { markSessionExpired, session, status: authStatus } = useAuth();
+  // A farmer without `farmer:notification` never asks the server for the feed.
+  const enabled = enabledRequest && canUseNotificationFeed(session?.user);
   const [state, setState] = useState<MobileNotificationsState>({
     capabilityUnavailable: false,
     errorMessage: null,

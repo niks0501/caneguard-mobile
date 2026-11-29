@@ -33,14 +33,16 @@ async function renderOpenNotification({
   destinations = new Map<string, NotificationDestination>(),
   markRead = jest.fn(async () => undefined),
   resolveAgain,
+  audience,
 }: {
+  audience?: 'farmer' | 'inspector';
   destinations?: Map<string, NotificationDestination>;
   markRead?: (notificationId: string) => Promise<void>;
   resolveAgain?: (notification: MobileNotification) => Promise<NotificationDestination>;
 } = {}) {
   const onClose = jest.fn();
   const view = await renderHook(() =>
-    useOpenMobileNotification({ destinations, markRead, onClose, resolveAgain }),
+    useOpenMobileNotification({ audience, destinations, markRead, onClose, resolveAgain }),
   );
 
   return { markRead, onClose, ...view };
@@ -170,5 +172,21 @@ describe('useOpenMobileNotification', () => {
 
     expect(mockShowToast).toHaveBeenCalledWith('Not on this phone: open on the web', 'info');
     expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it('opens the farmer advice page for a farmer, even with an assignment or advice payload', async () => {
+    const { markRead, onClose, result } = await renderOpenNotification({
+      audience: 'farmer',
+      destinations: new Map([[NOTIFICATION.id, { kind: 'assignment', assignmentId: 'a-1' }]]),
+    });
+
+    await act(async () => {
+      await result.current({ ...NOTIFICATION, assignmentUuid: 'a-1', content: 'Advice' });
+    });
+
+    expect(markRead).toHaveBeenCalledWith(NOTIFICATION.id);
+    expect(onClose).toHaveBeenCalled();
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(mockPush).toHaveBeenCalledWith({ pathname: '/farmer-advice', params: { id: NOTIFICATION.id } });
   });
 });

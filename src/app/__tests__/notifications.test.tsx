@@ -429,4 +429,56 @@ describe('NotificationsScreen', () => {
       expect(screen.getByText('Title unknown')).toBeOnTheScreen();
     });
   });
+
+  describe('farmer variant', () => {
+    const ADVICE = notification('advice', {
+      eventType: 'advisory_available',
+      actions: [{ id: 'read_advisory', primary: true, target: { type: 'case', uuid: 'case-1' } }],
+    });
+    const REVIEW = notification('review', { isRead: true });
+
+    it('has no To do filter and no assignment or visit wording', async () => {
+      await renderScreen({ audience: 'farmer', notifications: [ADVICE, REVIEW] });
+
+      expect(screen.getByLabelText('All, 2')).toBeOnTheScreen();
+      expect(screen.getByLabelText('Advisories, 1')).toBeOnTheScreen();
+      expect(screen.getByLabelText('Unread, 1')).toBeOnTheScreen();
+      expect(screen.queryByLabelText(/^To do/)).not.toBeOnTheScreen();
+      expect(screen.queryByText('Open visit')).not.toBeOnTheScreen();
+      expect(screen.queryByText(/visit/i)).not.toBeOnTheScreen();
+      // The one action is reading the advice.
+      expect(screen.getByText('Read advisory')).toBeOnTheScreen();
+    });
+
+    it('shows farmer empty copy without visits, in English and Tagalog', async () => {
+      await renderScreen({ audience: 'farmer', notifications: [] });
+      expect(screen.getByTestId('notifications.empty')).toHaveTextContent(
+        'Advice and review updates from the office appear here.',
+      );
+      expect(screen.queryByText(/visit/i)).not.toBeOnTheScreen();
+    });
+
+    it('shows Tagalog farmer empty copy', async () => {
+      mockLanguage = 'tl';
+      await renderScreen({ audience: 'farmer', notifications: [] });
+      expect(screen.getByTestId('notifications.empty')).toHaveTextContent(
+        'Lalabas dito ang mga payo at update ng opisina sa pagsusuri.',
+      );
+    });
+
+    it('opens as All when a stale group push asks for the To do filter', async () => {
+      (useLocalSearchParams as jest.Mock).mockReturnValue({ filter: 'todo' });
+      try {
+        await renderScreen({ audience: 'farmer', notifications: [ADVICE, REVIEW] });
+        expect(screen.getByLabelText('All, 2').props.accessibilityState).toMatchObject({ selected: true });
+      } finally {
+        (useLocalSearchParams as jest.Mock).mockReturnValue({});
+      }
+    });
+
+    it('keeps the To do filter for inspectors', async () => {
+      await renderScreen();
+      expect(screen.getByLabelText('To do, 1')).toBeOnTheScreen();
+    });
+  });
 });

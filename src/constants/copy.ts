@@ -664,6 +664,9 @@ export type FarmerCopyBlock = {
   greeting: { morning: string; afternoon: string; evening: string };
   home: {
     headline: string;
+    updatesEntry: string;
+    updatesEntryUnread: (count: number) => string;
+    updatesEntryHint: string;
     offline: string;
     knowSigns: string;
     referencePhoto: string;
@@ -685,6 +688,9 @@ export type FarmerCopyBlock = {
     readError: string;
     partial: string;
     empty: string;
+    /** The farmer variant: no visit wording. */
+    farmerEmpty: string;
+    farmerFilterEmpty: { all: string; advisories: string; unread: string };
     unreadLabel: string;
     notOnPhone: string;
     markedRead: string;
@@ -889,6 +895,14 @@ export type FarmerCopyBlock = {
     openRelated: string; openRelatedAccessibility: string; loading: string; unavailableTitle: string;
     unavailableMessage: string; retry: string; referenceFallback: string; recently: string;
   };
+  /** The read-only advice page a farmer opens from an office update. */
+  farmerAdvice: {
+    headerTitle: string; headerSubtitle: string; adviceLabel: string; updateLabel: string;
+    referenceLabel: string; loading: string; unavailableTitle: string; unavailableMessage: string;
+    retry: string; backToUpdates: string;
+  };
+  /** Privacy notice about the office linking a farmer's account to a visit. */
+  caseLinkNotice: { title: string; body: string };
   authErrors: {
     generic: string; invalidCredentials: string; emailNotVerified: string; forbiddenRole: string;
     invalidResetLink: string; invalidVerificationLink: string; invalidResponse: string;
@@ -1122,6 +1136,9 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
     },
     home: {
       headline: 'Check your plants today.',
+      updatesEntry: 'Updates from the office',
+      updatesEntryUnread: (count) => `${count} new`,
+      updatesEntryHint: 'Open advice and review updates',
       offline: 'Offline',
       knowSigns: 'Know the signs',
       referencePhoto: 'Reference photo',
@@ -1145,6 +1162,12 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       loadError: 'Office updates could not be loaded.', readError: 'This update could not be marked as read.',
       partial: 'Some office updates could not be loaded.',
       empty: 'Office review results and visits appear here after a refresh.',
+      farmerEmpty: 'Advice and review updates from the office appear here.',
+      farmerFilterEmpty: {
+        all: 'Advice and review updates from the office appear here.',
+        advisories: 'No advice from the office yet.',
+        unread: 'You have read every update.',
+      },
       unreadLabel: 'Unread', notOnPhone: 'Not on this phone: open on the web',
       markedRead: 'Updates marked as read', caseActivity: 'Case activity', recently: 'Recently',
       screenTitle: 'Updates', seeAll: 'See all updates', seeAllLabel: 'See all updates from the office',
@@ -1454,6 +1477,17 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       unavailableMessage: 'This office update is no longer available on this device.',
       retry: 'Try again', referenceFallback: 'Office update', recently: 'Recently',
     },
+    farmerAdvice: {
+      headerTitle: 'Advice from the office', headerSubtitle: 'From the CaneGuard office',
+      adviceLabel: 'Advice', updateLabel: 'Update', referenceLabel: 'Reference code',
+      loading: 'Loading update', unavailableTitle: 'Update not found',
+      unavailableMessage: 'This update is no longer available. It disappears if the office removes the connection.',
+      retry: 'Try again', backToUpdates: 'Back to updates',
+    },
+    caseLinkNotice: {
+      title: 'Connection to a visit',
+      body: "Your inspector or the office may connect your account to a visit. When they do, you get the office's advice and review updates for that visit. You can ask the office to remove the connection.",
+    },
     authErrors: {
       generic: 'Authentication could not be completed. Please try again.',
       invalidCredentials: 'The email or password is incorrect.',
@@ -1709,6 +1743,9 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
     },
     home: {
       headline: 'Suriin ang iyong mga halaman ngayon.',
+      updatesEntry: 'Mga update mula sa opisina',
+      updatesEntryUnread: (count) => `${count} bago`,
+      updatesEntryHint: 'Buksan ang mga payo at update sa pagsusuri',
       offline: 'Walang internet',
       knowSigns: 'Kilalanin ang mga palatandaan',
       referencePhoto: 'Litrato bilang gabay',
@@ -1732,6 +1769,12 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       loadError: 'Hindi makuha ang mga update sa opisina.', readError: 'Hindi mamarkahang nabasa ang update na ito.',
       partial: 'May ilang update sa opisina na hindi nakuha.',
       empty: 'Lalabas dito ang mga resulta ng pagsusuri ng opisina at mga pagbisita matapos mag-refresh.',
+      farmerEmpty: 'Lalabas dito ang mga payo at update ng opisina sa pagsusuri.',
+      farmerFilterEmpty: {
+        all: 'Lalabas dito ang mga payo at update ng opisina sa pagsusuri.',
+        advisories: 'Wala pang payo mula sa opisina.',
+        unread: 'Nabasa na ninyo ang lahat ng update.',
+      },
       unreadLabel: 'Hindi pa nababasa', notOnPhone: 'Wala sa teleponong ito: buksan sa web',
       markedRead: 'Namarkahang nabasa ang mga update', caseActivity: 'Aktibidad sa kaso', recently: 'Kamakailan',
       screenTitle: 'Mga update', seeAll: 'Tingnan ang lahat ng update', seeAllLabel: 'Tingnan ang lahat ng update mula sa opisina',
@@ -2041,6 +2084,17 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       loading: 'Kinukuha ang update mula sa opisina', unavailableTitle: 'Hindi makita ang update mula sa opisina',
       unavailableMessage: 'Hindi na available sa device na ito ang update mula sa opisina.',
       retry: 'Subukan muli', referenceFallback: 'Update mula sa opisina', recently: 'Kamakailan',
+    },
+    farmerAdvice: {
+      headerTitle: 'Payo mula sa opisina', headerSubtitle: 'Mula sa tanggapan ng CaneGuard',
+      adviceLabel: 'Payo', updateLabel: 'Update', referenceLabel: 'Reference code',
+      loading: 'Kinukuha ang update', unavailableTitle: 'Hindi makita ang update',
+      unavailableMessage: 'Hindi na available ang update na ito. Nawawala ito kapag inalis ng opisina ang koneksyon.',
+      retry: 'Subukan muli', backToUpdates: 'Bumalik sa mga update',
+    },
+    caseLinkNotice: {
+      title: 'Koneksyon sa pagbisita',
+      body: 'Maaaring ikonekta ng inyong inspektor o ng opisina ang inyong account sa isang pagbisita. Kapag nagawa nila ito, matatanggap ninyo ang mga payo at update ng opisina para sa pagbisitang iyon. Maaari ninyong hilingin sa opisina na alisin ang koneksyon.',
     },
     authErrors: {
       generic: 'Hindi nakumpleto ang pagpapatotoo. Subukan muli.',

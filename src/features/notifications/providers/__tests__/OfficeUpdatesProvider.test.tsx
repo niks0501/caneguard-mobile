@@ -21,8 +21,9 @@ jest.mock('@/database/DatabaseProvider', () => ({
   EMPTY_DATABASE: {},
   useCaneGuardDatabase: () => ({}),
 }));
+let mockRole: 'farmer' | 'field_reporter' = 'field_reporter';
 jest.mock('@/features/auth/hooks/useAuth', () => ({
-  useAuth: () => ({ user: { uuid: 'owner-1' } }),
+  useAuth: () => ({ user: { uuid: 'owner-1', role: mockRole } }),
 }));
 
 const mockPush = router.push as jest.Mock;
@@ -101,6 +102,7 @@ async function renderProvider() {
 describe('OfficeUpdatesProvider', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockRole = 'field_reporter';
     mockDestinations = new Map();
     mockNotificationsState = {
       ...mockNotificationsState,
@@ -269,5 +271,30 @@ describe('OfficeUpdatesProvider', () => {
       expect.anything(),
       true,
     );
+  });
+
+  describe('for a farmer', () => {
+    const VISIT: MobileNotification = { ...NOTIFICATION, id: 'visit-1', eventType: 'field_validation_assigned', assignmentUuid: 'a-1' };
+    const ADVICE: MobileNotification = { ...NOTIFICATION, id: 'advice-1', eventType: 'advisory_available', assignmentUuid: 'a-1' };
+
+    it('opens an item on the advice page, never an inspector screen', async () => {
+      mockRole = 'farmer';
+      mockNotificationsState = { ...mockNotificationsState, notifications: [VISIT, ADVICE], unreadCount: 2 };
+      await renderProvider();
+      await fireEvent.press(screen.getByTestId('consumer.open-button'));
+
+      expect(screen.queryByText(/Open visit/)).not.toBeOnTheScreen();
+      expect(screen.queryByTestId('activity.notification.visit-1')).not.toBeOnTheScreen();
+      await fireEvent.press(screen.getByTestId('activity.notification.advice-1'));
+      expect(mockPush).toHaveBeenCalledWith({ pathname: '/farmer-advice', params: { id: 'advice-1' } });
+      expect(mockMarkRead).toHaveBeenCalledWith('advice-1');
+    });
+
+    it('shows the farmer empty copy without visit wording', async () => {
+      mockRole = 'farmer';
+      await renderProvider();
+      await fireEvent.press(screen.getByTestId('consumer.open-button'));
+      expect(screen.getByText('Advice and review updates from the office appear here.')).toBeOnTheScreen();
+    });
   });
 });

@@ -18,6 +18,7 @@ import {
   type LocalDataRemovalPreview,
 } from '@/database/localDataLifecycle';
 import { OfflineReadinessCard } from '@/features/auth/components/OfflineReadinessCard';
+import { canReadFarmerNotifications } from '@/features/auth/capabilities';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useSync } from '@/features/sync/hooks/useSync';
 import { useToast } from '@/components/ui/Toast';
@@ -331,6 +332,24 @@ export default function SettingsScreen() {
                   {FARMER_COPY[language].offlineStatus.sectionLabel}
                 </Text>
                 <OfflineReadinessCard />
+                {canReadFarmerNotifications(user) ? (
+                  <View
+                    testID="settings.case-link-notice"
+                    accessible
+                    accessibilityLabel={`${FARMER_COPY[language].caseLinkNotice.title}. ${FARMER_COPY[language].caseLinkNotice.body}`}
+                    style={[
+                      styles.card,
+                      styles.noticeCard,
+                      { backgroundColor: theme.surfaceElevated, borderColor: theme.border },
+                    ]}>
+                    <Text style={[styles.menuLabel, { color: theme.text }]}>
+                      {FARMER_COPY[language].caseLinkNotice.title}
+                    </Text>
+                    <Text style={[styles.toggleDescription, { color: theme.textSecondary }]}>
+                      {FARMER_COPY[language].caseLinkNotice.body}
+                    </Text>
+                  </View>
+                ) : null}
               </>
             ) : (
               <>
@@ -533,6 +552,7 @@ export default function SettingsScreen() {
 }
 
 const styles = StyleSheet.create({
+  noticeCard: { gap: Spacing.xs, padding: Spacing.lg },
   safe: {
     flex: 1,
   },

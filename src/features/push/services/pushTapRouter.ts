@@ -1,11 +1,14 @@
 import type { MobileNotification } from '@/features/notifications/domain/notificationTypes';
 import {
+  farmerAdviceRoute,
   notificationDestinationRoute,
   type NotificationDestination,
 } from '@/features/notifications/services/resolveNotificationDestination';
 import { updatesFilterForCategory, type PushPayload } from '@/features/push/domain/pushPayload';
 
 export interface PushTapDeps {
+  /** A farmer's push opens the read-only advice page; it never reaches inspector screens. */
+  audience?: 'farmer' | 'inspector';
   /** Looks one cached notification up (after the refresh below). */
   findNotification: (notificationId: string) => Promise<MobileNotification | null>;
   markRead: (notificationId: string) => Promise<void>;
@@ -61,6 +64,11 @@ export async function routePushTap(payload: PushPayload, deps: PushTapDeps): Pro
 
   // Acknowledge first, best effort: a failed read never blocks opening the item.
   void deps.markRead(notification.id).catch(() => undefined);
+
+  if (deps.audience === 'farmer') {
+    deps.navigate(farmerAdviceRoute(notification.id));
+    return 'item';
+  }
 
   if (notification.content || notification.advisory) {
     deps.navigate({ pathname: '/notification-details', params: { id: notification.id } });

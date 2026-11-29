@@ -80,6 +80,7 @@ export function PushProvider({ children }: PropsWithChildren) {
   const navigatorReady = Boolean(useRootNavigationState()?.key);
 
   const ownerUuid = user?.uuid ?? null;
+  const isFarmer = user?.role === 'farmer';
   const sessionRef = useRef(session);
   const inboxRef = useRef(inbox);
   useEffect(() => {
@@ -229,6 +230,7 @@ export function PushProvider({ children }: PropsWithChildren) {
     for (const tap of taps) {
       if (Date.now() - tap.at > PENDING_TAP_MAX_AGE_MS) continue;
       void routePushTap(tap.payload, {
+        audience: isFarmer ? 'farmer' : 'inspector',
         findNotification: async (id) =>
           (await listCachedMobileNotifications(database, ownerUuid)).find((item) => item.id === id) ?? null,
         markRead: (id) => inboxRef.current.markRead(id),
@@ -242,7 +244,7 @@ export function PushProvider({ children }: PropsWithChildren) {
       }).catch(() => undefined);
     }
     Notifications.clearLastNotificationResponse();
-  }, [database, notOnPhone, ownerUuid, pendingVersion, ready, showToast]);
+  }, [database, isFarmer, notOnPhone, ownerUuid, pendingVersion, ready, showToast]);
 
   // ---- primer -----------------------------------------------------------
   const snoozePrimer = useCallback(async () => {

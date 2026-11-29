@@ -11,8 +11,11 @@ import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
 export function NotificationFilterChips({
   counts,
   onChange,
+  filters = NOTIFICATION_FILTERS,
   selected,
 }: {
+  /** The chips to show; a farmer's inbox has no To do chip. */
+  filters?: readonly NotificationFilter[];
   counts: Record<NotificationFilter, number>;
   onChange: (filter: NotificationFilter) => void;
   selected: NotificationFilter;
@@ -28,7 +31,7 @@ export function NotificationFilterChips({
       horizontal
       showsHorizontalScrollIndicator={false}
       style={styles.scroll}>
-      {NOTIFICATION_FILTERS.map((filter) => {
+      {filters.map((filter) => {
         const active = filter === selected;
         const label = copy.filters[filter];
         return (

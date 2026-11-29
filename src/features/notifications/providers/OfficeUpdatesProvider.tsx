@@ -8,6 +8,7 @@ import {
 } from 'react';
 
 import { EMPTY_DATABASE, useCaneGuardDatabase } from '@/database/DatabaseProvider';
+import { toFarmerNotifications } from '@/features/notifications/domain/farmerNotifications';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { downloadVisitsOnce } from '@/features/mobile-data/services/downloadCoordinator';
 import type { MobileNotification } from '@/features/notifications/domain/notificationTypes';
@@ -29,6 +30,8 @@ export interface OfficeUpdatesContextValue {
 
 /** What the full Updates screen reads: the same data and handlers the panel uses. */
 export interface OfficeUpdatesInboxValue {
+  /** Who is reading. A farmer gets the farmer variant: no assignment filters, actions or visit wording. */
+  audience?: 'farmer' | 'inspector';
   /** Archive an item (it leaves the list and the counts). Phase 2 servers only. */
   archive: (notificationId: string) => Promise<void>;
   /** True when the server can archive and mark unread; the row actions are hidden otherwise. */
@@ -106,7 +109,17 @@ export function useOfficeUpdates(): OfficeUpdatesContextValue {
 export function OfficeUpdatesProvider({ children }: { children: ReactNode }) {
   const [isOpen, setIsOpen] = useState(false);
   const [inboxScreens, setInboxScreens] = useState(0);
-  const notifications = useMobileNotifications(true, false);
+  const { user } = useAuth();
+  const audience = user?.role === 'farmer' ? 'farmer' : 'inspector';
+  const feed = useMobileNotifications(true, false);
+  const visibleNotifications = useMemo(
+    () => (audience === 'farmer' ? toFarmerNotifications(feed.notifications) : feed.notifications),
+    [audience, feed.notifications],
+  );
+  const notifications = useMemo(
+    () => ({ ...feed, notifications: visibleNotifications }),
+    [feed, visibleNotifications],
+  );
   // The panel and the Updates screen are the only consumers of the resolved
   // destinations, and neither is shown most of the session, so the resolution
   // waits for the first open instead of running on cold start beside the Home
@@ -127,22 +140,23 @@ export function OfficeUpdatesProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const database = useCaneGuardDatabase();
-  const { user } = useAuth();
   const ownerIdentity = user?.uuid ?? null;
   const resolveAgain = useCallback(
     (notification: MobileNotification) =>
       ownerIdentity && database !== EMPTY_DATABASE
         ? resolveNotificationDestination(database, ownerIdentity, notification, {
             fetchVisitsOnMiss: downloadVisitsOnce,
+            audience,
           })
         : Promise.resolve<NotificationDestination>({ kind: 'unavailable' }),
-    [database, ownerIdentity],
+    [audience, database, ownerIdentity],
   );
   const openNotification = useOpenMobileNotification({
     destinations,
     markRead,
     onClose: close,
     resolveAgain,
+    audience,
   });
 
   const value = useMemo(
@@ -153,6 +167,7 @@ export function OfficeUpdatesProvider({ children }: { children: ReactNode }) {
   const forceRefresh = useCallback(() => refresh(), [refresh]);
   const inbox = useMemo<OfficeUpdatesInboxValue>(
     () => ({
+      audience,
       archive,
       capable,
       destinations,
@@ -171,6 +186,7 @@ export function OfficeUpdatesProvider({ children }: { children: ReactNode }) {
       unarchive,
     }),
     [
+      audience,
       archive,
       capable,
       destinations,
@@ -195,6 +211,7 @@ export function OfficeUpdatesProvider({ children }: { children: ReactNode }) {
       <OfficeUpdatesInboxContext.Provider value={inbox}>
       {children}
       <OfficeUpdatesPanel
+        audience={audience}
         destinations={destinations}
         errorMessage={notifications.errorMessage}
         notifications={notifications.notifications}

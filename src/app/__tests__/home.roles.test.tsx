@@ -12,6 +12,7 @@ let mockSessionVerification: 'idle' | 'pending' | 'verified' | 'unavailable' = '
 let mockAttentionItems: NeedsAttentionItem[] = [];
 let mockPendingCount = 1;
 let mockRole: 'field_reporter' | 'farmer' = 'field_reporter';
+let mockCapabilities: string[] = [];
 let mockScanStates = new Map<string, string>();
 let mockScanThreads = new Map<string, { originalId: string }>();
 let mockInspectorWorkWaiting = false;
@@ -52,6 +53,9 @@ jest.mock('@/features/auth/hooks/useAuth', () => ({
       get role() {
         return mockRole;
       },
+      get capabilities() {
+        return mockCapabilities;
+      },
       uuid: 'a66e3cc9-6c21-4c66-98e2-f63eb0b2ff17',
     },
   }),
@@ -84,6 +88,7 @@ jest.mock('@/features/sync/hooks/useSync', () => ({
 
 jest.mock('@/providers/LanguagePreferenceProvider', () => ({
   useLanguagePreference: () => ({ language: mockLanguage }),
+  useFarmerCopy: () => jest.requireActual('@/constants/copy').FARMER_COPY[mockLanguage],
 }));
 
 jest.mock('@/features/records/hooks/useScanStates', () => ({
@@ -96,6 +101,7 @@ describe('HomeScreen by role (P1-5)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockRole = 'farmer';
+    mockCapabilities = [];
     mockLanguage = 'en';
     mockPendingCount = 3;
     mockUnreadCount = 0;
@@ -169,5 +175,38 @@ describe('HomeScreen by role (P1-5)', () => {
     expect(screen.queryByTestId('home.field-survey')).toBeNull();
     expect(screen.queryByText('Visits today')).toBeNull();
     expect(screen.queryByTestId('home.my-scans')).toBeNull();
+  });
+
+  describe('office updates entry for farmers', () => {
+    it('is absent while the server has not granted farmer:notification', async () => {
+      await render(<HomeScreen />);
+      expect(screen.queryByTestId('home.farmer-updates')).toBeNull();
+    });
+
+    it('is shown with the unread count and opens the inbox', async () => {
+      mockCapabilities = ['farmer:notification'];
+      mockUnreadCount = 2;
+      await render(<HomeScreen />);
+      const entry = screen.getByTestId('home.farmer-updates');
+      expect(entry.props.accessibilityLabel).toBe('Updates from the office, 2 new');
+      await fireEvent.press(entry);
+      expect(mockRouterPush).toHaveBeenCalledWith('/notifications');
+    });
+
+    it('is still offered with nothing unread, in Tagalog', async () => {
+      mockCapabilities = ['farmer:notification'];
+      mockLanguage = 'tl';
+      await render(<HomeScreen />);
+      expect(screen.getByTestId('home.farmer-updates').props.accessibilityLabel).toBe(
+        'Mga update mula sa opisina',
+      );
+    });
+
+    it('is never shown to an inspector', async () => {
+      mockRole = 'field_reporter';
+      mockCapabilities = ['farmer:notification'];
+      await render(<HomeScreen />);
+      expect(screen.queryByTestId('home.farmer-updates')).toBeNull();
+    });
   });
 });

@@ -15,6 +15,7 @@ import {
   type NotificationRowActions,
 } from '@/features/notifications/components/NotificationRow';
 import { UndoSnackbar } from '@/features/notifications/components/UndoSnackbar';
+import { FARMER_NOTIFICATION_FILTERS } from '@/features/notifications/domain/farmerNotifications';
 import {
   countNotificationsByFilter,
   filterNotifications,
@@ -42,8 +43,10 @@ export default function NotificationsScreen() {
   const { registerInboxScreen } = inbox;
   // A tapped group or summary push opens the screen already filtered to its category.
   const params = useLocalSearchParams<{ filter?: string }>();
+  const isFarmer = inbox.audience === 'farmer';
+  // A farmer has no To do list: a tapped group push opens All or Advisories instead.
   const initialFilter: NotificationFilter =
-    params.filter === 'todo' || params.filter === 'advisories' ? params.filter : 'all';
+    (params.filter === 'todo' && !isFarmer) || params.filter === 'advisories' ? params.filter : 'all';
   const [chosen, setChosen] = useState<{ from: NotificationFilter; value: NotificationFilter } | null>(null);
   const filter = chosen && chosen.from === initialFilter ? chosen.value : initialFilter;
   const setFilter = useCallback(
@@ -165,7 +168,12 @@ export default function NotificationsScreen() {
           {isEnglish ? inbox.readActionError : copy.readError}
         </Text>
       ) : null}
-      <NotificationFilterChips counts={counts} onChange={setFilter} selected={filter} />
+      <NotificationFilterChips
+        counts={counts}
+        filters={isFarmer ? FARMER_NOTIFICATION_FILTERS : undefined}
+        onChange={setFilter}
+        selected={filter}
+      />
     </View>
   );
 
@@ -186,7 +194,7 @@ export default function NotificationsScreen() {
             <Text
               style={[styles.empty, { color: theme.textSecondary }]}
               testID="notifications.empty">
-              {copy.filterEmpty[filter]}
+              {isFarmer ? copy.farmerFilterEmpty[filter === 'todo' ? 'all' : filter] : copy.filterEmpty[filter]}
             </Text>
           }
           ListHeaderComponent={header}

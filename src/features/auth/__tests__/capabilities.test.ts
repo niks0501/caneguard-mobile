@@ -1,6 +1,8 @@
 import {
   canAuthorInspectorWork,
   canCompleteFieldValidation,
+  canReadFarmerNotifications,
+  canUseNotificationFeed,
   canReadFieldValidationAssignments,
   normalizeCapabilities,
 } from '../capabilities';
@@ -68,5 +70,27 @@ describe('normalizeCapabilities', () => {
     expect(normalizeCapabilities([''])).toEqual([]);
     expect(normalizeCapabilities('report:submit')).toEqual([]);
     expect(normalizeCapabilities(undefined)).toEqual([]);
+  });
+});
+
+describe('farmer notification capability', () => {
+  const base = { email: 'f@b.test', name: 'F', uuid: 'u2' };
+
+  it('shows the farmer inbox only when the server granted farmer:notification', () => {
+    expect(canReadFarmerNotifications({ ...base, role: 'farmer', capabilities: ['farmer:notification'] })).toBe(true);
+    expect(canReadFarmerNotifications({ ...base, role: 'farmer', capabilities: ['farmer:advisory'] })).toBe(false);
+    expect(canReadFarmerNotifications({ ...base, role: 'farmer' })).toBe(false);
+    expect(canReadFarmerNotifications(null)).toBe(false);
+  });
+
+  it('never grants it by role alone or to another role', () => {
+    expect(canReadFarmerNotifications({ ...base, role: 'field_reporter', capabilities: ['farmer:notification'] })).toBe(false);
+  });
+
+  it('asks a farmer without the capability for no feed, and leaves inspectors unchanged', () => {
+    expect(canUseNotificationFeed({ ...base, role: 'farmer', capabilities: [] })).toBe(false);
+    expect(canUseNotificationFeed({ ...base, role: 'farmer', capabilities: ['farmer:notification'] })).toBe(true);
+    expect(canUseNotificationFeed({ ...base, role: 'field_reporter' })).toBe(true);
+    expect(canUseNotificationFeed(undefined)).toBe(true);
   });
 });

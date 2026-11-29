@@ -11,6 +11,8 @@ export type NotificationDestination =
   | { kind: 'assignment'; assignmentId: string }
   | { kind: 'field_report'; scanRecordId: string }
   | { kind: 'field_survey'; surveyId: string }
+  /** A farmer's read-only advice page; there is no case screen for farmers. */
+  | { kind: 'farmer_advice'; notificationId: string }
   /** The add-details sheet itself, for a request whose report is no longer on this phone. */
   | { kind: 'detail_request'; requestUuid: string }
   | { kind: 'unavailable' };
@@ -38,9 +40,15 @@ export async function resolveNotificationDestination(
     MobileNotification,
     'assignmentUuid' | 'caseUuid' | 'referenceCode'
   > &
-    Partial<Pick<MobileNotification, 'eventType'>>,
-  options?: { fetchVisitsOnMiss?: () => Promise<void> },
+    Partial<Pick<MobileNotification, 'eventType' | 'id'>>,
+  options?: { fetchVisitsOnMiss?: () => Promise<void>; audience?: 'farmer' | 'inspector' },
 ): Promise<NotificationDestination> {
+  // A farmer's case targets always open the advice page, never an inspector screen.
+  if (options?.audience === 'farmer') {
+    return notification.id
+      ? { kind: 'farmer_advice', notificationId: notification.id }
+      : { kind: 'unavailable' };
+  }
   const destination = await lookupNotificationDestination(
     database,
     ownerIdentity,
@@ -127,14 +135,23 @@ async function lookupDetailRequestDestination(
   return { kind: 'unavailable' };
 }
 
+/** The farmer advice page for one notification. */
+export function farmerAdviceRoute(notificationId: string) {
+  return { pathname: '/farmer-advice' as const, params: { id: notificationId } };
+}
+
 export function notificationDestinationRoute(
   destination: NotificationDestination,
 ):
+  | { pathname: '/farmer-advice'; params: { id: string } }
   | { pathname: '/field-validation'; params: { assignmentId: string } }
   | { pathname: '/field-report'; params: { scanRecordId: string } }
   | { pathname: '/field-survey'; params: { surveyId: string } }
   | { pathname: '/field-report-detail-request'; params: { requestUuid: string } }
   | null {
+  if (destination.kind === 'farmer_advice') {
+    return farmerAdviceRoute(destination.notificationId);
+  }
   if (destination.kind === 'assignment') {
     return {
       pathname: '/field-validation',

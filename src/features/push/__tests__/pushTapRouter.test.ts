@@ -98,3 +98,29 @@ describe('routePushTap', () => {
     expect(deps.navigate).toHaveBeenCalledWith({ pathname: '/notifications' });
   });
 });
+
+describe('routePushTap for a farmer', () => {
+  it('opens the advice page and never resolves an inspector destination', async () => {
+    const deps = makeDeps({ audience: 'farmer' });
+    await expect(routePushTap({ kind: 'single', notificationId: ID }, deps)).resolves.toBe('item');
+    expect(deps.markRead).toHaveBeenCalledWith(ID);
+    expect(deps.resolveDestination).not.toHaveBeenCalled();
+    expect(deps.navigate).toHaveBeenCalledWith({ params: { id: ID }, pathname: '/farmer-advice' });
+  });
+
+  it('opens the advice page even when the item has advice text', async () => {
+    const deps = makeDeps({
+      audience: 'farmer',
+      findNotification: jest.fn(async () => ({ ...NOTIFICATION, content: 'Advice text' }) as MobileNotification),
+    });
+    await routePushTap({ kind: 'single', notificationId: ID }, deps);
+    expect(deps.navigate).toHaveBeenCalledWith({ params: { id: ID }, pathname: '/farmer-advice' });
+  });
+
+  it('falls back to the updates list with the not-on-phone message when the item is missing', async () => {
+    const deps = makeDeps({ audience: 'farmer', findNotification: jest.fn(async () => null) });
+    await expect(routePushTap({ kind: 'single', notificationId: ID }, deps)).resolves.toBe('updates-not-on-phone');
+    expect(deps.navigate).toHaveBeenCalledWith({ pathname: '/notifications' });
+    expect(deps.notifyNotOnPhone).toHaveBeenCalled();
+  });
+});

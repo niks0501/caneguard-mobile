@@ -36,6 +36,7 @@ export interface NotificationRowSupport {
 }
 
 export function NotificationInbox({
+  audience,
   destinations,
   errorMessage,
   notifications,
@@ -45,6 +46,7 @@ export function NotificationInbox({
   readActionError,
   rowSupport,
 }: {
+  audience?: 'farmer' | 'inspector';
   destinations: Map<string, NotificationDestination>;
   errorMessage: string | null;
   notifications: MobileNotification[];
@@ -158,7 +160,7 @@ export function NotificationInbox({
       ) : null}
 
       {items.length === 0 ? (
-        <Text style={[styles.empty, { color: theme.textSecondary }]}>{copy.empty}</Text>
+        <Text style={[styles.empty, { color: theme.textSecondary }]}>{audience === 'farmer' ? copy.farmerEmpty : copy.empty}</Text>
       ) : (
         <View>
           {items.map((item) =>

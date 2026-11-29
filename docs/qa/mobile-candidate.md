@@ -309,14 +309,40 @@ Production builds (`EAS_BUILD_PROFILE=production`) fail in `eas-build-pre-instal
 
 ### Releasing a new app version
 
-The `Mobile build` workflow is dispatched from `main` and has a `bump` input (`none`, `patch`, `minor`, `major`). Nothing in it pushes to `main`.
+A release is **one manual dispatch** of `Mobile build` from `main`. Choose a `lane` and a `bump` (`none`, `patch`, `minor`, `major`). There is no SHA to type and no second dispatch.
 
-1. **Prepare the release PR.** Run `Mobile build` with `bump` set to `patch`, `minor` or `major`. The `prepare-release` job runs `scripts/bump-version.js`, checks the result with `scripts/version-guard.js`, pushes `release/mobile-v<version>` and opens a version-only PR (only `app.json` `expo.version` and `package.json` `version` change). No build starts. Set the `RELEASE_PR_TOKEN` repository secret (fine-grained token with contents and pull-requests write); a PR opened with the default `GITHUB_TOKEN` does not start `Verify`, and the job summary warns when the secret is missing. You can instead run `node scripts/bump-version.js <patch|minor|major>` on a branch by hand.
-2. **Merge it** after `Fast verification` and `Protect app version` pass.
-3. **Wait for `Verify` on the merge commit on `main`.**
-4. **Build.** Run `Mobile build` with `bump` `none`, your lane and `expected_sha` set to that main commit. The `verify-revision` job requires the dispatch to be from `main`, `expected_sha` to match it and a green push `Verify` run. The `production` lane also requires `EXPO_PUBLIC_AUTH_LINK_HOST` in the `production` EAS environment (release builds register verified HTTPS App Links). The job summary records the source SHA, app version and EAS build ID, and `v<version>` is tagged only after the `production` build and APK smoke check succeed.
+**With `bump` = `patch`, `minor` or `major`** (the `release` job, then `verify-revision`, then `build`):
+
+1. `scripts/mobile-release.js prepare` computes the next version, pushes `release/mobile-v<version>` (only `app.json` `expo.version` and `package.json` `version` change, checked by `scripts/version-guard.js`) and opens a PR to `main` with `RELEASE_PR_TOKEN`, so `Fast verification` and `Protect app version` start on their own.
+2. The run then waits (up to 5.5 hours) for **a person to approve and merge the PR** under the normal branch protection. The workflow never approves, merges, enables auto-merge or pushes to `main`.
+3. After the merge it proves the merge commit is on `main`, is a clean version-only bump of the expected version, and then waits for the push `Verify` run on that exact commit to succeed (it waits for a run that is still going; a failed or cancelled run stops the release).
+4. `build` checks out that merge commit (never the dispatch ref), builds, proves the production APK, records the source SHA and EAS build ID, uploads the APK and, only after all that succeeds on the `production` lane, tags `v<version>` on that commit.
+
+**With `bump` = `none`** the same `verify-revision` and `build` jobs run for the `main` commit the dispatch started from (it must have a green push `Verify` run). Use this to rebuild the current version, for example after a failed build or a merge-wait timeout. A `production` tag that already points at a different commit stops the build.
+
+**Retrying.** Re-running the workflow is safe at every stage:
+
+| Situation | What happens on the next dispatch |
+| --- | --- |
+| The branch was pushed but opening the PR failed | The branch is checked (must be a clean version-only bump of the expected version) and reused; the PR is created. |
+| The PR is open | It is reused; no second PR or branch. |
+| The PR was closed without merging | The run stops and asks you to delete the branch or reopen the PR. |
+| The branch exists but is not a clean bump | The run stops; delete the branch. |
+| The merge wait timed out but the PR merged later | Dispatch with `bump` = `none`. |
+| `Verify` failed on the merge commit | Fix `main`, then dispatch with `bump` = `none`. |
+
+The `production` lane also requires `EXPO_PUBLIC_AUTH_LINK_HOST` in the `production` EAS environment (release builds register verified HTTPS App Links).
 
 `runtimeVersion` uses the `appVersion` policy, so every bump starts a new OTA runtime and earlier OTA updates do not reach it; plan a store/APK release alongside any bump. Build numbers stay under EAS remote version management (`appVersionSource: remote`, `autoIncrement` in `eas.json`); the release PR never edits them.
+
+#### Required GitHub permissions and credentials
+
+- **`RELEASE_PR_TOKEN` repository secret (required for any bump).** A fine-grained personal access token (or a GitHub App installation token) limited to this repository with **Contents: read and write** and **Pull requests: read and write** (Metadata: read is implied). It is needed because a branch or PR created with the default `GITHUB_TOKEN` does not trigger other workflows, so the required checks would never run. It does not need the Workflows permission. If the secret is missing the `release` job fails before pushing anything.
+- **Approvals.** GitHub does not let a PR author approve their own PR. Use a dedicated machine account for the token, or make sure a different maintainer approves. If the token belongs to a person who must also approve, branch protection will (correctly) block the merge.
+- **Branch protection on `main`** stays as configured: required checks (`Fast verification`, `Protect app version`), required approvals and no direct pushes. The token needs no bypass permission; do not grant it one.
+- **`EXPO_TOKEN` secret** (already required) for the EAS build and the production environment check.
+- **Workflow token permissions** are declared per job: `release` reads contents, actions and pull requests; `verify-revision` reads contents and actions; only `build` has `contents: write`, used to push the `v<version>` tag after the APK is proven. Repository setting "Allow GitHub Actions to create and approve pull requests" is not used.
+- **Tag protection.** If tag rulesets are enabled, allow `github-actions[bot]` to create `v*` tags.
 
 Crash reports carry the build profile (or `EXPO_PUBLIC_APP_ENVIRONMENT` for updates) as the Sentry `environment`. `npm run release:preflight` runs the same gate against the current shell environment, upload credentials included; the build and OTA preflights pass `--skip-upload`.
 

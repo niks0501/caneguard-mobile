@@ -21,6 +21,31 @@ jest.mock('expo-keep-awake', () => ({
   deactivateKeepAwake: jest.fn(async () => undefined),
 }));
 
+// Push notifications are native; tests drive the mocked module and its listeners.
+jest.mock('expo-notifications', () => {
+  const subscription = () => ({ remove: jest.fn() });
+  return {
+    AndroidImportance: { MIN: 3, LOW: 4, DEFAULT: 5, HIGH: 6, MAX: 7 },
+    IosAuthorizationStatus: {
+      NOT_DETERMINED: 0,
+      DENIED: 1,
+      AUTHORIZED: 2,
+      PROVISIONAL: 3,
+      EPHEMERAL: 4,
+    },
+    addNotificationReceivedListener: jest.fn(subscription),
+    addNotificationResponseReceivedListener: jest.fn(subscription),
+    addPushTokenListener: jest.fn(subscription),
+    clearLastNotificationResponse: jest.fn(),
+    getExpoPushTokenAsync: jest.fn(async () => ({ data: 'ExponentPushToken[test-token]', type: 'expo' })),
+    getLastNotificationResponse: jest.fn(() => null),
+    getPermissionsAsync: jest.fn(async () => ({ canAskAgain: true, granted: false, status: 'undetermined' })),
+    requestPermissionsAsync: jest.fn(async () => ({ canAskAgain: true, granted: true, status: 'granted' })),
+    setNotificationChannelAsync: jest.fn(async () => null),
+    setNotificationHandler: jest.fn(),
+  };
+});
+
 // FlashList v2 measures its own viewport and rows. Under Jest those measurements
 // never resolve, so the list falls back to rendering every row and no test can
 // observe windowing. Pin a 400x900 viewport with 100px rows instead: the window

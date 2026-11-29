@@ -54,6 +54,7 @@
       "expo-web-browser",
       "expo-sqlite",
       "expo-secure-store",
+      "expo-notifications",
       [
         "expo-local-authentication",
         {

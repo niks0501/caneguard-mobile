@@ -690,6 +690,23 @@ export type FarmerCopyBlock = {
     markedRead: string;
     caseActivity: string;
     recently: string;
+    screenTitle: string;
+    seeAll: string;
+    seeAllLabel: string;
+    undo: string;
+    undoLabel: string;
+    filtersLabel: string;
+    filters: { all: string; todo: string; advisories: string; unread: string };
+    filterLabel: (label: string, count: number) => string;
+    filterEmpty: { all: string; todo: string; advisories: string; unread: string };
+    groups: { today: string; yesterday: string; thisWeek: string; older: string };
+    relative: {
+      justNow: string;
+      minutes: (count: number) => string;
+      hours: (count: number) => string;
+      yesterday: string;
+      days: (count: number) => string;
+    };
   };
   record: {
     title: string;
@@ -1104,6 +1121,25 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       empty: 'Office review results and visits appear here after a refresh.',
       unreadLabel: 'Unread', notOnPhone: 'Not on this phone: open on the web',
       markedRead: 'Updates marked as read', caseActivity: 'Case activity', recently: 'Recently',
+      screenTitle: 'Updates', seeAll: 'See all updates', seeAllLabel: 'See all updates from the office',
+      undo: 'Undo', undoLabel: 'Undo marking all updates as read',
+      filtersLabel: 'Filter updates',
+      filters: { all: 'All', todo: 'To do', advisories: 'Advisories', unread: 'Unread' },
+      filterLabel: (label, count) => `${label}, ${count}`,
+      filterEmpty: {
+        all: 'Office review results and visits appear here after a refresh.',
+        todo: 'Nothing needs your action right now.',
+        advisories: 'No advisories from the office yet.',
+        unread: 'You have read every update.',
+      },
+      groups: { today: 'Today', yesterday: 'Yesterday', thisWeek: 'Earlier this week', older: 'Older' },
+      relative: {
+        justNow: 'Just now',
+        minutes: (count) => `${count}m ago`,
+        hours: (count) => `${count}h ago`,
+        yesterday: 'Yesterday',
+        days: (count) => `${count}d ago`,
+      },
     },
     record: {
       title: 'Saved scan',
@@ -1646,6 +1682,25 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       empty: 'Lalabas dito ang mga resulta ng pagsusuri ng opisina at mga pagbisita matapos mag-refresh.',
       unreadLabel: 'Hindi pa nababasa', notOnPhone: 'Wala sa teleponong ito: buksan sa web',
       markedRead: 'Namarkahang nabasa ang mga update', caseActivity: 'Aktibidad sa kaso', recently: 'Kamakailan',
+      screenTitle: 'Mga update', seeAll: 'Tingnan ang lahat ng update', seeAllLabel: 'Tingnan ang lahat ng update mula sa opisina',
+      undo: 'I-undo', undoLabel: 'I-undo ang pagmarka na nabasa ang lahat ng update',
+      filtersLabel: 'I-filter ang mga update',
+      filters: { all: 'Lahat', todo: 'Gagawin', advisories: 'Mga payo', unread: 'Hindi pa nabasa' },
+      filterLabel: (label, count) => `${label}, ${count}`,
+      filterEmpty: {
+        all: 'Lalabas dito ang mga resulta ng pagsusuri ng opisina at mga pagbisita matapos mag-refresh.',
+        todo: 'Walang kailangang gawin ngayon.',
+        advisories: 'Wala pang payo mula sa opisina.',
+        unread: 'Nabasa mo na ang lahat ng update.',
+      },
+      groups: { today: 'Ngayon', yesterday: 'Kahapon', thisWeek: 'Mas maaga ngayong linggo', older: 'Mas luma' },
+      relative: {
+        justNow: 'Ngayon lang',
+        minutes: (count) => `${count}m ang nakalipas`,
+        hours: (count) => `${count}h ang nakalipas`,
+        yesterday: 'Kahapon',
+        days: (count) => `${count}d ang nakalipas`,
+      },
     },
 
     record: {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import { Pressable, Text } from 'react-native';
 
@@ -176,19 +176,62 @@ describe('OfficeUpdatesProvider', () => {
     });
   });
 
-  it('marks every update read and confirms it without leaving the panel open', async () => {
-    mockNotificationsState = {
-      ...mockNotificationsState,
-      notifications: [NOTIFICATION],
-      unreadCount: 1,
-    };
+  it('marks every update read with Undo and sends the call after 5 seconds', async () => {
+    jest.useFakeTimers();
+    try {
+      mockNotificationsState = {
+        ...mockNotificationsState,
+        notifications: [NOTIFICATION],
+        unreadCount: 1,
+      };
 
+      await renderProvider();
+      await fireEvent.press(screen.getByTestId('consumer.open-button'));
+      await fireEvent.press(screen.getByLabelText('Mark all office updates as read'));
+
+      expect(screen.getByText('Updates marked as read')).toBeOnTheScreen();
+      expect(mockMarkAllRead).not.toHaveBeenCalled();
+
+      await act(async () => {
+        jest.advanceTimersByTime(5000);
+      });
+      expect(mockMarkAllRead).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('Undo keeps the mark-all call from ever being sent', async () => {
+    jest.useFakeTimers();
+    try {
+      mockNotificationsState = {
+        ...mockNotificationsState,
+        notifications: [NOTIFICATION],
+        unreadCount: 1,
+      };
+
+      await renderProvider();
+      await fireEvent.press(screen.getByTestId('consumer.open-button'));
+      await fireEvent.press(screen.getByLabelText('Mark all office updates as read'));
+      await fireEvent.press(screen.getByTestId('notifications.undo'));
+      await act(async () => {
+        jest.advanceTimersByTime(10_000);
+      });
+
+      expect(mockMarkAllRead).not.toHaveBeenCalled();
+      expect(screen.getByText('1 unread item from the office.')).toBeOnTheScreen();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('closes the panel and opens the Updates screen from See all updates', async () => {
     await renderProvider();
     await fireEvent.press(screen.getByTestId('consumer.open-button'));
-    await fireEvent.press(screen.getByLabelText('Mark all office updates as read'));
+    await fireEvent.press(screen.getByTestId('office-updates.see-all'));
 
-    expect(mockMarkAllRead).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('app-toast')).toHaveTextContent('Updates marked as read');
+    expect(screen.queryByTestId('office-updates.panel')).not.toBeOnTheScreen();
+    expect(mockPush).toHaveBeenCalledWith('/notifications');
   });
 
   it('leaves the shared cache read to the attention lifecycle', async () => {

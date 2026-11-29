@@ -1,20 +1,27 @@
 import { Feather } from '@expo/vector-icons';
-import { memo, useMemo } from 'react';
+import { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { MobileNotification } from '@/features/notifications/domain/notificationTypes';
 import type { NotificationDestination } from '@/features/notifications/services/resolveNotificationDestination';
 import { FARMER_COPY } from '@/constants/copy';
 import { Radius, Spacing, Typography } from '@/constants/theme';
+import {
+  NotificationDayHeader,
+  NotificationRow,
+} from '@/features/notifications/components/NotificationRow';
+import { UndoSnackbar } from '@/features/notifications/components/UndoSnackbar';
+import { buildInboxItems, sortNewestFirst } from '@/features/notifications/domain/notificationTime';
+import { useMarkAllReadUndo } from '@/features/notifications/hooks/useMarkAllReadUndo';
+import { useNow } from '@/features/notifications/hooks/useNow';
 import { useTheme } from '@/hooks/use-theme';
-import { formatDate } from '@/lib/formatters';
 import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
 
 /**
  * The panel is a content-sized card capped at 72% of the viewport, so its list
  * cannot own a virtualized viewport. Only this many newest updates are ever
  * drawn, which keeps the panel's first paint and scroll cost independent of the
- * cached notification history.
+ * cached notification history. The full history lives on the Updates screen.
  */
 export const RECENT_NOTIFICATION_COUNT = 10;
 
@@ -26,32 +33,32 @@ export function NotificationInbox({
   partial,
   onNotificationPress,
   readActionError,
-  unreadCount,
 }: {
   destinations: Map<string, NotificationDestination>;
   errorMessage: string | null;
   notifications: MobileNotification[];
-  onMarkAllRead: () => void;
+  onMarkAllRead: () => void | Promise<void>;
   partial: boolean;
   onNotificationPress: (notification: MobileNotification) => void;
   readActionError: string | null;
-  unreadCount: number;
 }) {
   const theme = useTheme();
   const copy = useFarmerCopy().officeUpdates;
   const isEnglish = copy === FARMER_COPY.en.officeUpdates;
+  const now = useNow();
+  const markAll = useMarkAllReadUndo({ markAllRead: onMarkAllRead, notifications });
+  const { unreadCount } = markAll;
   // Sorting the whole cached notification history on every parent render is
   // what scales with the cache size. The panel only ever shows the newest ten,
   // so the sort is derived once per notification change.
-  const recent = useMemo(
+  const items = useMemo(
     () =>
-      [...notifications]
-        .sort(
-          (first, second) =>
-            Date.parse(second.createdAt ?? '') - Date.parse(first.createdAt ?? ''),
-        )
-        .slice(0, RECENT_NOTIFICATION_COUNT),
-    [notifications],
+      buildInboxItems(
+        sortNewestFirst(markAll.notifications).slice(0, RECENT_NOTIFICATION_COUNT),
+        now,
+        copy,
+      ),
+    [copy, markAll.notifications, now],
   );
 
   return (
@@ -83,7 +90,7 @@ export function NotificationInbox({
           accessibilityLabel={copy.markAllReadLabel}
           accessibilityState={{ disabled: unreadCount === 0 }}
           disabled={unreadCount === 0}
-          onPress={onMarkAllRead}
+          onPress={markAll.start}
           style={({ pressed }) => [
             styles.markAll,
             {
@@ -98,96 +105,33 @@ export function NotificationInbox({
         </Pressable>
       </View>
 
-      {recent.length === 0 ? (
-        <Text style={[styles.empty, { color: theme.textSecondary }]}>
-          {copy.empty}
-        </Text>
+      {markAll.undoable ? (
+        <UndoSnackbar message={copy.markedRead} onUndo={markAll.undo} />
+      ) : null}
+
+      {items.length === 0 ? (
+        <Text style={[styles.empty, { color: theme.textSecondary }]}>{copy.empty}</Text>
       ) : (
         <View>
-          {recent.map((notification, index) => (
-            <NotificationRow
-              destination={destinations.get(notification.id)}
-              index={index}
-              key={notification.id}
-              notification={notification}
-              onPress={onNotificationPress}
-            />
-          ))}
+          {items.map((item) =>
+            item.type === 'header' ? (
+              <NotificationDayHeader key={item.key} label={item.label} />
+            ) : (
+              <NotificationRow
+                destination={destinations.get(item.notification.id)}
+                key={item.key}
+                notification={item.notification}
+                onPress={onNotificationPress}
+                showDivider={!item.first}
+                timeLabel={item.timeLabel}
+              />
+            ),
+          )}
         </View>
       )}
     </View>
   );
 }
-
-/**
- * One office-update row. Memoized so a panel re-render that does not change the
- * notification, its resolved destination, or the memoized press handler cannot
- * re-render every row in the list.
- */
-const NotificationRow = memo(function NotificationRow({
-  destination,
-  index,
-  notification,
-  onPress,
-}: {
-  destination: NotificationDestination | undefined;
-  index: number;
-  notification: MobileNotification;
-  onPress: (notification: MobileNotification) => void;
-}) {
-  const theme = useTheme();
-  const copy = useFarmerCopy().officeUpdates;
-  // Office-authored text is shown exactly as the office wrote it.
-  const { title, message } = notification;
-  const actionable =
-    Boolean(notification.content || notification.advisory) ||
-    (destination !== undefined && destination.kind !== 'unavailable');
-
-  return (
-    <Pressable
-      testID={`activity.notification.${notification.id}`}
-      accessibilityRole={actionable ? 'button' : 'text'}
-      accessibilityLabel={`${title}: ${message}`}
-      onPress={() => onPress(notification)}
-      style={({ pressed }) => [
-        styles.item,
-        {
-          borderTopColor: theme.divider,
-          borderTopWidth: index === 0 ? 0 : 1,
-        },
-        pressed && actionable ? styles.pressed : null,
-      ]}>
-      <View
-        style={[
-          styles.marker,
-          { backgroundColor: notification.isRead ? theme.border : theme.primary },
-        ]}
-      />
-      <View style={styles.itemCopy}>
-        <View style={styles.itemTitleRow}>
-          <Text style={[styles.itemTitle, { color: theme.primaryDark }]}>
-            {title}
-          </Text>
-          {!notification.isRead ? (
-            <Text style={[styles.unread, { color: theme.primary }]}>{copy.unreadLabel}</Text>
-          ) : null}
-        </View>
-        <Text style={[styles.itemMessage, { color: theme.textSecondary }]}>
-          {message}
-        </Text>
-        <Text style={[styles.meta, { color: theme.textSecondary }]}>
-          {destination?.kind === 'unavailable'
-            ? copy.notOnPhone
-            : `${notification.referenceCode ?? copy.caseActivity}${notification.createdAt ? ` · ${formatDate(notification.createdAt, copy.recently)}` : ''}`}
-        </Text>
-      </View>
-      {actionable ? (
-        <Feather name="chevron-right" size={18} color={theme.textSecondary} />
-      ) : null}
-    </Pressable>
-  );
-});
-
 
 const styles = StyleSheet.create({
   container: { gap: Spacing.md },
@@ -207,18 +151,5 @@ const styles = StyleSheet.create({
     gap: Spacing.xs,
   },
   markAllText: { ...Typography.caption, fontWeight: '800' },
-  item: {
-    paddingVertical: Spacing.sm,
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: Spacing.sm,
-  },
-  marker: { width: 7, height: 7, borderRadius: Radius.full, marginTop: 6 },
-  itemCopy: { flex: 1, gap: Spacing.xs },
-  itemTitleRow: { flexDirection: 'row', gap: Spacing.xs, alignItems: 'center' },
-  itemTitle: { ...Typography.caption, fontWeight: '800', flex: 1 },
-  unread: { ...Typography.caption, fontWeight: '800' },
-  itemMessage: { ...Typography.caption },
-  meta: { ...Typography.caption },
   pressed: { opacity: 0.72 },
 });

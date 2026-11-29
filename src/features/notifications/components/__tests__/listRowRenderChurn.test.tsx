@@ -10,7 +10,7 @@ import type { NotificationDestination } from '@/features/notifications/services/
 
 /**
  * Row memoization is measured through the row's own icon. Every listed row
- * renders exactly one `Feather`; the surrounding cards render none of their own
+ * renders a category-chip `Feather` (and a chevron when actionable); the surrounding cards render none of their own
  * (the Home card has no see-all line at these totals, and the office-updates
  * header has exactly one in its mark-all button). A parent re-render that
  * changes nothing must therefore add no row icons at all.
@@ -158,14 +158,13 @@ describe('listed row memoization', () => {
             onNotificationPress={noop}
             partial={false}
             readActionError={null}
-            unreadCount={1}
           />
         )}
       </RerenderHost>,
     );
 
-    // Sanity: one mark-all icon plus one chevron per actionable row.
-    expect(featherRenders).toBe(3);
+    // Sanity: one mark-all icon plus a category chip and a chevron per actionable row.
+    expect(featherRenders).toBe(5);
 
     featherRenders = 0;
     await pressHostTimes(RERENDERS);

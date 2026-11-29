@@ -71,6 +71,7 @@ async function renderScreen(overrides: Partial<OfficeUpdatesInboxValue> = {}) {
       ['visit', { kind: 'assignment', assignmentId: 'assignment-1' }],
     ]),
     errorMessage: null,
+    lastSuccessfulAt: null,
     markAllRead: jest.fn(async () => undefined),
     markRead: jest.fn(async () => undefined),
     notifications: NOTIFICATIONS,

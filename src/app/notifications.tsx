@@ -1,6 +1,6 @@
 import { Feather } from '@expo/vector-icons';
 import { FlashList, type ListRenderItemInfo } from '@shopify/flash-list';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { LayoutChangeEvent } from 'react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -8,6 +8,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BrandedScreenHeader } from '@/components/ui/BrandedScreenHeader';
 import { Layout, Radius, Spacing, Typography } from '@/constants/theme';
+import { NotificationFreshnessLine } from '@/features/notifications/components/NotificationFreshnessLine';
 import { NotificationFilterChips } from '@/features/notifications/components/NotificationFilterChips';
 import {
   NotificationDayHeader,
@@ -61,17 +62,19 @@ export default function NotificationsScreen() {
   });
   const archiveUndo = useArchiveUndo({ archive: inbox.archive, unarchive: inbox.unarchive });
   const { capable, setRead } = inbox;
+  const openSettings = useCallback(() => router.push('/notification-settings' as never), []);
   const rowActions = useMemo<NotificationRowActions | undefined>(
     () =>
       capable
         ? {
             archive: archiveUndo.archiveItems,
+            openSettings,
             setRead: (rows, isRead) => {
               for (const row of rows) void setRead(row.id, isRead);
             },
           }
         : undefined,
-    [archiveUndo.archiveItems, capable, setRead],
+    [archiveUndo.archiveItems, capable, openSettings, setRead],
   );
   const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(new Set());
   const toggleExpanded = useCallback((key: string) => {
@@ -108,6 +111,7 @@ export default function NotificationsScreen() {
         <NotificationDayHeader label={item.label} />
       ) : (
         <NotificationRow
+          audience={inbox.audience}
           backgroundColor={theme.background}
           destination={destinations.get(item.notification.id)}
           expanded={item.group ? expandedKeys.has(item.group.key) : false}
@@ -121,13 +125,21 @@ export default function NotificationsScreen() {
           timeLabel={item.timeLabel}
         />
       ),
-    [destinations, expandedKeys, onNotificationPress, rowActions, theme.background, toggleExpanded],
+    [destinations, expandedKeys, inbox.audience, onNotificationPress, rowActions, theme.background, toggleExpanded],
   );
 
   const unreadCount = markAll.unreadCount;
 
   const header = (
     <View style={styles.listHeader}>
+      <NotificationFreshnessLine
+        failed={Boolean(inbox.errorMessage)}
+        lastSuccessfulAt={inbox.lastSuccessfulAt}
+        onRetry={() => {
+          void inbox.refresh();
+        }}
+        refreshing={inbox.refreshing}
+      />
       <PushPrimerCard />
       <View style={styles.summaryRow}>
         <Text style={[styles.summary, { color: theme.textSecondary }]}>

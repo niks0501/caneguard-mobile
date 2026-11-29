@@ -213,6 +213,57 @@ describe('NotificationRow Phase 2', () => {
       expect(screen.getByTestId('notifications.action-sheet')).toBeOnTheScreen();
     });
 
+    describe('why am I seeing this', () => {
+      it('shows the reason and a settings link from the sheet item', async () => {
+        const openSettings = jest.fn();
+        await renderRow(item('a', { eventType: 'field_validation_assigned' }), {
+          rowActions: { ...ACTIONS(), openSettings },
+        });
+        await fireEvent.press(screen.getByTestId('activity.notification.a.menu'));
+        expect(screen.queryByTestId('notifications.action-sheet.why-reason')).not.toBeOnTheScreen();
+
+        await fireEvent.press(screen.getByTestId('notifications.action-sheet.why-item'));
+        expect(screen.getByTestId('notifications.action-sheet.why-reason')).toHaveTextContent(
+          "You're assigned to visit CG-2026-0142.",
+        );
+
+        await fireEvent.press(screen.getByTestId('notifications.action-sheet.settings'));
+        expect(openSettings).toHaveBeenCalledTimes(1);
+        expect(screen.queryByTestId('notifications.action-sheet')).not.toBeOnTheScreen();
+      });
+
+      it('words the reason for a farmer and falls back for an unknown event', async () => {
+        await renderRow(item('a', { eventType: 'advisory_available' }), {
+          audience: 'farmer',
+          rowActions: { ...ACTIONS(), openSettings: jest.fn() },
+        });
+        await fireEvent.press(screen.getByTestId('activity.notification.a.menu'));
+        await fireEvent.press(screen.getByTestId('notifications.action-sheet.why-item'));
+        expect(screen.getByTestId('notifications.action-sheet.why-reason')).toHaveTextContent(
+          "Advice for CG-2026-0142, a case you're linked to as the farmer.",
+        );
+      });
+
+      it('uses the generic reason for an unknown event type', async () => {
+        await renderRow(item('a', { eventType: 'brand_new_event' }), { rowActions: ACTIONS() });
+        await fireEvent.press(screen.getByTestId('activity.notification.a.menu'));
+        await fireEvent.press(screen.getByTestId('notifications.action-sheet.why-item'));
+        expect(screen.getByTestId('notifications.action-sheet.why-reason')).toHaveTextContent(
+          "You got this because it's about a case you're linked to.",
+        );
+        // No settings destination was given, so no link is offered.
+        expect(screen.queryByTestId('notifications.action-sheet.settings')).not.toBeOnTheScreen();
+      });
+
+      it('offers the same answer as an accessibility action on the row', async () => {
+        await renderRow(item('a'), { rowActions: ACTIONS() });
+        const row = screen.getByTestId('activity.notification.a');
+        expect(row.props.accessibilityActions).toContainEqual({ name: 'why', label: 'Why am I seeing this?' });
+        await fireEvent(row, 'accessibilityAction', { nativeEvent: { actionName: 'why' } });
+        expect(screen.getByTestId('notifications.action-sheet.why-reason')).toBeOnTheScreen();
+      });
+    });
+
     it('marks an unread item read from the sheet and an unread-again item unread', async () => {
       const unread = item('a');
       const actions = ACTIONS();
@@ -264,6 +315,7 @@ describe('NotificationRow Phase 2', () => {
       expect(row.props.accessibilityActions).toEqual([
         { name: 'toggleRead', label: 'Mark as read' },
         { name: 'archive', label: 'Archive' },
+        { name: 'why', label: 'Why am I seeing this?' },
       ]);
 
       await fireEvent(row, 'accessibilityAction', { nativeEvent: { actionName: 'toggleRead' } });

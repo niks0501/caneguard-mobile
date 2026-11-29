@@ -761,6 +761,32 @@ export type FarmerCopyBlock = {
       view_result: string;
       open_weekly_report: string;
     };
+    /** "Why am I seeing this?" in the row's action sheet. `{reference_code}` is the case code. */
+    why: {
+      item: string;
+      itemLabel: string;
+      title: string;
+      settings: string;
+      settingsLabel: string;
+      thisCase: string;
+      fallback: { farmer: string; inspector: string };
+      reasons: Record<string, { inspector: string; farmer?: string }>;
+    };
+    /** The quiet "Updated 5m ago" line above the inbox. */
+    freshness: {
+      justNow: string;
+      minutes: (count: number) => string;
+      hours: (count: number) => string;
+      days: (count: number) => string;
+      never: string;
+      offline: (time: string) => string;
+      offlineNoTime: string;
+      failed: (time: string) => string;
+      failedNoTime: string;
+      retry: string;
+      retryLabel: string;
+      refreshing: string;
+    };
     /** Localized wording for known event types; `{name}` is filled from the notification's params. */
     eventText: Record<string, { title: string; message?: string }>;
   };
@@ -1224,6 +1250,47 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         open_assignment: 'Open visit', answer_request: 'Answer request', review_case: 'Review case',
         finish_review: 'Finish review', read_answer: 'Read answer', read_advisory: 'Read advisory',
         view_result: 'View result', open_weekly_report: 'Open weekly report',
+      },
+      why: {
+        item: 'Why am I seeing this?', itemLabel: 'Why am I seeing this update?',
+        title: 'Why you got this', settings: 'Notification settings', settingsLabel: 'Open notification settings',
+        thisCase: 'this case',
+        fallback: {
+          inspector: "You got this because it's about a case you're linked to.",
+          farmer: "The office sent this about a case you're linked to as the farmer.",
+        },
+        reasons: {
+          follow_up_due: { inspector: 'A follow-up visit for {reference_code} is due.' },
+          field_validation_assigned: { inspector: "You're assigned to visit {reference_code}." },
+          details_requested: { inspector: 'The office asked you for more details on {reference_code}.' },
+          new_case_submitted: { inspector: 'A new case, {reference_code}, came in for review.' },
+          field_validation_completed: { inspector: 'The field visit for {reference_code} was finished.' },
+          details_received: { inspector: 'The details you asked for on {reference_code} came in.' },
+          advisory_available: {
+            inspector: 'The office sent advice for {reference_code}.',
+            farmer: "Advice for {reference_code}, a case you're linked to as the farmer.",
+          },
+          office_review_completed: {
+            inspector: 'The office finished reviewing {reference_code}.',
+            farmer: "The office finished reviewing {reference_code}, a case you're linked to as the farmer.",
+          },
+          field_validation_assignment_changed: { inspector: 'Your visit for {reference_code} was changed.' },
+          field_validation_assignment_reassigned: { inspector: 'The visit for {reference_code} was given to someone else.' },
+          details_request_withdrawn: { inspector: 'The office no longer needs details on {reference_code}.' },
+          weekly_report_reminder: { inspector: "It's time to send your weekly report." },
+        },
+      },
+      freshness: {
+        justNow: 'Updated just now',
+        minutes: (count) => `Updated ${count}m ago`,
+        hours: (count) => `Updated ${count}h ago`,
+        days: (count) => `Updated ${count}d ago`,
+        never: 'Not updated yet',
+        offline: (time) => `Offline · showing saved updates from ${time}`,
+        offlineNoTime: 'Offline · showing saved updates',
+        failed: (time) => `Couldn't refresh · showing saved updates from ${time}`,
+        failedNoTime: "Couldn't refresh · showing saved updates",
+        retry: 'Retry', retryLabel: 'Try refreshing updates again', refreshing: 'Updating…',
       },
       eventText: {
         follow_up_due: { title: 'Follow-up visit due: {reference_code}', message: 'Visit this field again by {target_visit_date}.' },
@@ -1831,6 +1898,47 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         open_assignment: 'Buksan ang pagbisita', answer_request: 'Sagutin ang hiling', review_case: 'Suriin ang kaso',
         finish_review: 'Tapusin ang pagsusuri', read_answer: 'Basahin ang sagot', read_advisory: 'Basahin ang payo',
         view_result: 'Tingnan ang resulta', open_weekly_report: 'Buksan ang lingguhang ulat',
+      },
+      why: {
+        item: 'Bakit ko ito nakikita?', itemLabel: 'Bakit ko nakikita ang update na ito?',
+        title: 'Bakit ito dumating', settings: 'Mga setting ng abiso', settingsLabel: 'Buksan ang mga setting ng abiso',
+        thisCase: 'kasong ito',
+        fallback: {
+          inspector: 'Dumating ito dahil tungkol ito sa kasong konektado sa iyo.',
+          farmer: 'Ipinadala ito ng opisina tungkol sa kasong konektado sa inyo bilang magsasaka.',
+        },
+        reasons: {
+          follow_up_due: { inspector: 'Kailangan nang balikan ang {reference_code}.' },
+          field_validation_assigned: { inspector: 'Nakatalaga ka na bumisita sa {reference_code}.' },
+          details_requested: { inspector: 'Humingi ang opisina ng dagdag na detalye mula sa iyo para sa {reference_code}.' },
+          new_case_submitted: { inspector: 'May bagong kaso, {reference_code}, na kailangang suriin.' },
+          field_validation_completed: { inspector: 'Tapos na ang pagbisita sa bukid para sa {reference_code}.' },
+          details_received: { inspector: 'Dumating na ang dagdag na detalye para sa {reference_code}.' },
+          advisory_available: {
+            inspector: 'Nagpadala ang opisina ng payo para sa {reference_code}.',
+            farmer: 'Payo para sa {reference_code}, kasong konektado sa inyo bilang magsasaka.',
+          },
+          office_review_completed: {
+            inspector: 'Natapos na ng opisina ang pagsusuri sa {reference_code}.',
+            farmer: 'Natapos na ng opisina ang pagsusuri sa {reference_code}, kasong konektado sa inyo bilang magsasaka.',
+          },
+          field_validation_assignment_changed: { inspector: 'May binago sa pagbisita mo sa {reference_code}.' },
+          field_validation_assignment_reassigned: { inspector: 'Ibinigay sa iba ang pagbisita sa {reference_code}.' },
+          details_request_withdrawn: { inspector: 'Hindi na kailangan ng opisina ang dagdag na detalye para sa {reference_code}.' },
+          weekly_report_reminder: { inspector: 'Oras na para ipadala ang lingguhang ulat mo.' },
+        },
+      },
+      freshness: {
+        justNow: 'Na-update ngayon lang',
+        minutes: (count) => `Na-update ${count}m ang nakalipas`,
+        hours: (count) => `Na-update ${count}h ang nakalipas`,
+        days: (count) => `Na-update ${count}d ang nakalipas`,
+        never: 'Wala pang update',
+        offline: (time) => `Walang internet · ipinapakita ang mga naka-save na update mula ${time}`,
+        offlineNoTime: 'Walang internet · ipinapakita ang mga naka-save na update',
+        failed: (time) => `Hindi ma-refresh · ipinapakita ang mga naka-save na update mula ${time}`,
+        failedNoTime: 'Hindi ma-refresh · ipinapakita ang mga naka-save na update',
+        retry: 'Subukan muli', retryLabel: 'Subukang i-refresh muli ang mga update', refreshing: 'Nag-a-update…',
       },
       eventText: {
         follow_up_due: { title: 'Kailangan nang balikan: {reference_code}', message: 'Bisitahin muli ang bukid bago ang {target_visit_date}.' },

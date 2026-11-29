@@ -13,7 +13,7 @@ on:
           - qa
           - production
       bump:
-        description: App-version bump. patch/minor/major open a version-only release PR and stop; none builds the verified main commit.
+        description: App-version bump. patch/minor/major open a release PR, wait for it to merge and pass Verify on main, then build that commit. none builds the current main commit.
         type: choice
         required: true
         default: none
@@ -22,10 +22,6 @@ on:
           - patch
           - minor
           - major
-      expected_sha:
-        description: Expected main commit SHA (40-character hex). Required when bump is none; ignored otherwise.
-        type: string
-        required: false
 
 permissions:
   contents: read
@@ -35,24 +31,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  prepare-release:
-    name: Open version-only release PR
+  release:
+    name: Open release PR and wait for merge
     if: inputs.bump != 'none'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Waits for a human merge (branch protection and approvals still apply).
+    timeout-minutes: 350
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      sha: ${{ steps.merged.outputs.sha }}
+      pr: ${{ steps.prepare.outputs.pr }}
     steps:
-      - name: Require dispatch from main
-        env:
-          DISPATCH_REF: ${{ github.ref }}
-        run: |
-          if [ "$DISPATCH_REF" != "refs/heads/main" ]; then
-            echo "Release PRs must be prepared from main; received $DISPATCH_REF." >&2
-            exit 1
-          fi
-
       - name: Check out main and tags
         uses: actions/checkout@v5
         with:
@@ -65,103 +57,67 @@ jobs:
         with:
           node-version: 24
 
-      - name: Bump version on a release branch
-        id: bump
+      # A PR opened with the default GITHUB_TOKEN does not start Verify, so the
+      # release uses RELEASE_PR_TOKEN (see docs/qa/mobile-candidate.md). The
+      # script fails before pushing anything when it is not set.
+      - name: Open or resume the version-only release PR
+        id: prepare
         env:
+          GH_TOKEN: ${{ secrets.RELEASE_PR_TOKEN }}
           BUMP: ${{ inputs.bump }}
+          DISPATCH_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
-          node scripts/bump-version.js "$BUMP"
-          VERSION="$(node -p "require('./app.json').expo.version")"
-          BRANCH="release/mobile-v$VERSION"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -b "$BRANCH"
-          git add app.json package.json
-          git commit -m "chore(release): $VERSION"
-          # Same guard the PR must pass: only app.json and package.json, a valid increment.
-          BASE_SHA="$GITHUB_SHA" node scripts/version-guard.js
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
-
-      - name: Push the branch and open the pull request
-        env:
-          # A PR opened with the default GITHUB_TOKEN does not start the Verify
-          # workflow, so branch protection would wait forever. Provide
-          # RELEASE_PR_TOKEN (a fine-grained token with contents and
-          # pull-requests write) so the required checks run.
-          GH_TOKEN: ${{ secrets.RELEASE_PR_TOKEN || github.token }}
-          HAS_RELEASE_PR_TOKEN: ${{ secrets.RELEASE_PR_TOKEN != '' }}
-          VERSION: ${{ steps.bump.outputs.version }}
-          BRANCH: ${{ steps.bump.outputs.branch }}
-        run: |
-          set -euo pipefail
-          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
-            echo "Branch $BRANCH already exists. Merge or delete the existing release PR first." >&2
-            exit 1
+          if [ -n "$GH_TOKEN" ]; then
+            git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           fi
-          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          git push origin "$BRANCH"
-          PR_URL="$(gh pr create --base main --head "$BRANCH" \
-            --title "chore(release): $VERSION" \
-            --body "Version-only release PR for $VERSION (\`${{ inputs.bump }}\` bump), prepared by the Mobile build workflow. Only \`app.json\` and \`package.json\` change. Merge it after Fast verification and Protect app version pass, wait for Verify on main, then dispatch Mobile build with bump \`none\` and the merge commit as expected_sha.")"
-          {
-            echo "### Release PR for $VERSION"
-            echo "- Pull request: $PR_URL"
-            echo "- Next: merge it, wait for Verify on the main merge commit, then run Mobile build with bump \`none\` and that commit as expected_sha."
-            if [ "$HAS_RELEASE_PR_TOKEN" != "true" ]; then
-              echo "- Warning: RELEASE_PR_TOKEN is not set, so required checks will not start automatically. Close and reopen the PR, or push to the branch, to run them."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
+          node scripts/mobile-release.js prepare
+
+      - name: Wait for the release PR to merge
+        id: merged
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PR_TOKEN }}
+          RELEASE_PR: ${{ steps.prepare.outputs.pr }}
+          RELEASE_VERSION: ${{ steps.prepare.outputs.version }}
+        run: node scripts/mobile-release.js await-merge
 
   verify-revision:
     name: Require verified main commit
-    if: inputs.bump == 'none'
+    needs: release
+    # Runs for bump none (release skipped) and after a merged release PR.
+    if: ${{ !cancelled() && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 45
     permissions:
+      contents: read
       actions: read
+    outputs:
+      sha: ${{ steps.gate.outputs.sha }}
     steps:
-      - name: Check expected SHA and main Verify run
+      - name: Check out scripts from the dispatch commit
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Check main commit and its Verify run
+        id: gate
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          TARGET_SHA: ${{ needs.release.outputs.sha || github.sha }}
           DISPATCH_REF: ${{ github.ref }}
-        run: |
-          if [ "$DISPATCH_REF" != "refs/heads/main" ]; then
-            echo "Mobile builds must be dispatched from main; received $DISPATCH_REF." >&2
-            exit 1
-          fi
-          EXPECTED_SHA_NORMALIZED="$(printf '%s' "$EXPECTED_SHA" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
-          if ! printf '%s' "$EXPECTED_SHA_NORMALIZED" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "Expected a 40-character hexadecimal main commit SHA; received \"$EXPECTED_SHA\"." >&2
-            exit 1
-          fi
-          if [ "$EXPECTED_SHA_NORMALIZED" != "$GITHUB_SHA" ]; then
-            echo "Expected SHA ($EXPECTED_SHA_NORMALIZED) does not match dispatch commit ($GITHUB_SHA). Dispatch from the exact verified main commit." >&2
-            exit 1
-          fi
-          response=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA&per_page=1")
-          CI_RUN_RESPONSE="$response" node <<'NODE'
-          const sha = process.env.GITHUB_SHA;
-          const [run] = JSON.parse(process.env.CI_RUN_RESPONSE).workflow_runs ?? [];
-          if (!run) {
-            console.error(`No main Verify run found for ${sha}. Wait for CI, then dispatch again.`);
-            process.exit(1);
-          }
-          if (run.head_sha !== sha || run.head_branch !== 'main' || run.event !== 'push') {
-            console.error('The Verify run does not match the requested main commit.');
-            process.exit(1);
-          }
-          if (run.status !== 'completed' || run.conclusion !== 'success') {
-            console.error(`Verify must succeed for ${sha}. See ${run.html_url}, then dispatch again.`);
-            process.exit(1);
-          }
-          console.log(`Verified ${sha} in ${run.html_url}`);
-          NODE
+        run: node scripts/mobile-release.js verify-revision
 
   build:
     needs: verify-revision
+    env:
+      # The exact main commit that passed Verify; never the dispatch ref.
+      BUILD_SHA: ${{ needs.verify-revision.outputs.sha }}
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -170,7 +126,7 @@ jobs:
       - name: Check out source and tags
         uses: actions/checkout@v5
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.verify-revision.outputs.sha }}
           fetch-depth: 0
 
       - name: Set up Node.js
@@ -203,8 +159,8 @@ jobs:
           if [ "$LANE" = "production" ]; then
             TAG="v$VERSION"
             REMOTE_TAG_SHA="$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}" | awk 'END { if ($1 != "") print $1 }')"
-            if [ -n "$REMOTE_TAG_SHA" ] && [ "$REMOTE_TAG_SHA" != "$GITHUB_SHA" ]; then
-              echo "Tag $TAG already points to $REMOTE_TAG_SHA, not $GITHUB_SHA. Bump the version in a release PR before running a new production build." >&2
+            if [ -n "$REMOTE_TAG_SHA" ] && [ "$REMOTE_TAG_SHA" != "$BUILD_SHA" ]; then
+              echo "Tag $TAG already points to $REMOTE_TAG_SHA, not $BUILD_SHA. Bump the version in a release PR before running a new production build." >&2
               exit 1
             fi
           fi
@@ -286,7 +242,7 @@ jobs:
           }
           const lines = [
             `### Mobile build (${process.env.LANE})`,
-            `- Source SHA: \`${process.env.GITHUB_SHA}\``,
+            `- Source SHA: \`${process.env.BUILD_SHA}\``,
             `- App version: \`${process.env.VERSION}\``,
             `- EAS Build ID: \`${buildId}\``,
           ];
@@ -320,15 +276,15 @@ jobs:
           TAG="v$VERSION"
           REMOTE_TAG_SHA="$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}" | awk 'END { if ($1 != "") print $1 }')"
           if [ -n "$REMOTE_TAG_SHA" ]; then
-            if [ "$REMOTE_TAG_SHA" != "$GITHUB_SHA" ]; then
-              echo "Tag $TAG already points to $REMOTE_TAG_SHA, not $GITHUB_SHA." >&2
+            if [ "$REMOTE_TAG_SHA" != "$BUILD_SHA" ]; then
+              echo "Tag $TAG already points to $REMOTE_TAG_SHA, not $BUILD_SHA." >&2
               exit 1
             fi
-            echo "Tag $TAG already points to verified commit $GITHUB_SHA."
+            echo "Tag $TAG already points to verified commit $BUILD_SHA."
           else
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git tag -a "$TAG" -m "$TAG" "$GITHUB_SHA"
+            git tag -a "$TAG" -m "$TAG" "$BUILD_SHA"
             git push origin "refs/tags/$TAG"
-            echo "Tagged verified production commit $GITHUB_SHA as $TAG."
+            echo "Tagged verified production commit $BUILD_SHA as $TAG."
           fi

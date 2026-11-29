@@ -1,8 +1,6 @@
 /* global describe, expect, it */
 
-const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 
 const workflowsDir = path.resolve(__dirname, "..", "..", ".github", "workflows");
@@ -18,25 +16,6 @@ function triggerBlock(source) {
     throw new Error("Could not locate top-level on: block");
   }
   return source.slice(start, end);
-}
-
-function extractVerifyRevisionRunScript(buildSource) {
-  const marker = "- name: Check expected SHA and main Verify run";
-  const stepStart = buildSource.indexOf(marker);
-  if (stepStart === -1) {
-    throw new Error("Could not locate verify-revision step in build.yml");
-  }
-  const runStart = buildSource.indexOf("        run: |\n", stepStart);
-  if (runStart === -1) {
-    throw new Error("Could not locate verify-revision run block in build.yml");
-  }
-  const bodyStart = runStart + "        run: |\n".length;
-  const nextJobStart = buildSource.indexOf("\n  build:", bodyStart);
-  const block = buildSource.slice(bodyStart, nextJobStart === -1 ? undefined : nextJobStart);
-  return block
-    .split("\n")
-    .map((line) => (line.startsWith("          ") ? line.slice(10) : line))
-    .join("\n");
 }
 
 describe("GitHub Actions workflow triggers and safety gates", () => {
@@ -97,70 +76,63 @@ describe("GitHub Actions workflow triggers and safety gates", () => {
     expect(readWorkflow("update.yml")).toContain("if: needs.classify.outputs.publish == 'true'");
   });
 
-  it("builds from a verified main SHA without pushing commits to main and tags production after success", () => {
+  it("runs a bump end to end from one dispatch: release PR, merge wait, verified build, tag after success", () => {
     const build = readWorkflow("build.yml");
     const onBlock = triggerBlock(build);
 
     expect(onBlock).toMatch(/\n\s+workflow_dispatch:/);
     expect(onBlock).not.toMatch(/\n\s+pull_request(_target)?:/);
     expect(onBlock).not.toMatch(/\n\s+push:/);
-    expect(onBlock).toContain("expected_sha:");
+    // No manual SHA and no second dispatch.
+    expect(onBlock).not.toContain("expected_sha");
     expect(onBlock).toMatch(
       /bump:[\s\S]*?default: none\s*\n\s+options:\s*\n\s+- none\s*\n\s+- patch\s*\n\s+- minor\s*\n\s+- major/,
     );
-
     expect(build).toMatch(/\npermissions:\s*\n  contents: read/);
     expect(build).toMatch(/cancel-in-progress: false/);
 
-    const verifyRevStart = build.indexOf("\n  verify-revision:");
-    const buildJobStart = build.indexOf("\n  build:");
-    expect(verifyRevStart).toBeGreaterThan(-1);
-    expect(buildJobStart).toBeGreaterThan(verifyRevStart);
+    const releaseStart = build.indexOf("\n  release:");
+    const verifyStart = build.indexOf("\n  verify-revision:");
+    const buildStart = build.indexOf("\n  build:");
+    expect(releaseStart).toBeGreaterThan(-1);
+    expect(verifyStart).toBeGreaterThan(releaseStart);
+    expect(buildStart).toBeGreaterThan(verifyStart);
+    const release = build.slice(releaseStart, verifyStart);
+    const verify = build.slice(verifyStart, buildStart);
+    const buildJob = build.slice(buildStart);
 
-    const verifyRevBlock = build.slice(verifyRevStart, buildJobStart);
-    // The only condition is the job-level one that routes bump runs to the release PR job.
-    expect(verifyRevBlock.match(/\n\s+if:.*/g)).toEqual(["\n    if: inputs.bump == 'none'"]);
-    expect(verifyRevBlock).not.toMatch(/\n\s+continue-on-error:/);
-    expect(verifyRevBlock).toMatch(/\n\s+permissions:\s*\n\s+actions: read/);
+    // release: only for bumps, read-only token for the workflow, PAT for PR creation, never merges or builds.
+    expect(release).toContain("if: inputs.bump != 'none'");
+    expect(release).toMatch(/permissions:\s*\n\s+contents: read\s*\n\s+actions: read\s*\n\s+pull-requests: read/);
+    expect(release).toContain("secrets.RELEASE_PR_TOKEN");
+    expect(release).not.toContain("github.token");
+    expect(release).toContain("node scripts/mobile-release.js prepare");
+    expect(release).toContain("node scripts/mobile-release.js await-merge");
+    expect(release.indexOf("prepare")).toBeLessThan(release.indexOf("await-merge"));
+    expect(release).not.toMatch(/gh pr merge|--auto|--admin|--approve|HEAD:main|origin main|eas build|git tag/);
 
-    const buildJobBlock = build.slice(buildJobStart);
-    expect(buildJobBlock).toMatch(/\n\s+needs: verify-revision/);
-    expect(buildJobBlock).toContain("ref: ${{ github.sha }}");
-    expect(buildJobBlock).not.toContain("bump-version.js");
-    expect(buildJobBlock).not.toContain("HEAD:main");
-    expect(buildJobBlock).toContain("Record source SHA and EAS build ID");
-    expect(buildJobBlock).toContain("Tag verified production commit");
-    expect(buildJobBlock.indexOf("Prove production APK is finished and installable")).toBeLessThan(
-      buildJobBlock.indexOf("Tag verified production commit"),
+    // verify-revision: runs after a skipped (none) or successful release, targets the merge commit or the dispatch commit.
+    expect(verify).toMatch(/needs: release/);
+    expect(verify).toContain("needs.release.result == 'success' || needs.release.result == 'skipped'");
+    expect(verify).toContain("TARGET_SHA: ${{ needs.release.outputs.sha || github.sha }}");
+    expect(verify).toContain("node scripts/mobile-release.js verify-revision");
+    expect(verify.match(/\n\s+continue-on-error:/)).toBeNull();
+    expect(verify).toMatch(/permissions:\s*\n\s+contents: read\s*\n\s+actions: read/);
+
+    // build: only the verified SHA, never the dispatch ref, and no pushes to main.
+    expect(buildJob).toMatch(/\n\s+needs: verify-revision/);
+    expect(buildJob).toContain("ref: ${{ needs.verify-revision.outputs.sha }}");
+    expect(buildJob).not.toContain("GITHUB_SHA");
+    expect(buildJob).not.toContain("github.sha");
+    expect(buildJob).not.toContain("bump-version.js");
+    expect(buildJob).not.toContain("HEAD:main");
+    expect(buildJob).toContain("Record source SHA and EAS build ID");
+    expect(buildJob.indexOf("Prove production APK is finished and installable")).toBeLessThan(
+      buildJob.indexOf("Tag verified production commit"),
     );
-    expect(buildJobBlock.indexOf("Upload production APK")).toBeLessThan(
-      buildJobBlock.indexOf("Tag verified production commit"),
+    expect(buildJob.indexOf("Upload production APK")).toBeLessThan(
+      buildJob.indexOf("Tag verified production commit"),
     );
-  });
-
-  it("prepares version bumps as a version-only release PR and never builds or pushes to main", () => {
-    const build = readWorkflow("build.yml");
-    const start = build.indexOf("\n  prepare-release:");
-    const end = build.indexOf("\n  verify-revision:");
-    expect(start).toBeGreaterThan(-1);
-    expect(end).toBeGreaterThan(start);
-    const prepare = build.slice(start, end);
-
-    expect(prepare).toContain("if: inputs.bump != 'none'");
-    expect(prepare).toMatch(/permissions:\s*\n\s+contents: write\s*\n\s+pull-requests: write/);
-    expect(prepare).toContain('node scripts/bump-version.js "$BUMP"');
-    expect(prepare).toContain('BASE_SHA="$GITHUB_SHA" node scripts/version-guard.js');
-    expect(prepare).toContain("release/mobile-v$VERSION");
-    expect(prepare).toContain("git add app.json package.json");
-    expect(prepare).toContain("gh pr create --base main");
-    expect(prepare).toContain("secrets.RELEASE_PR_TOKEN || github.token");
-    expect(prepare).toContain("refs/heads/main");
-    expect(prepare).not.toMatch(/HEAD:main|origin main|git push[^\n]*\bmain\b/);
-    expect(prepare).not.toMatch(/eas build|eas-cli|git tag|EXPO_TOKEN/);
-
-    // The build chain is skipped for bump runs and still needs the verified-SHA gate.
-    expect(build).toMatch(/\n  build:\s*\n    needs: verify-revision/);
-    expect(build.match(/^permissions:\s*\n  contents: read/m)).not.toBeNull();
   });
 
   it("keeps OTA runtime compatibility and EAS remote version management intact", () => {
@@ -172,105 +144,5 @@ describe("GitHub Actions workflow triggers and safety gates", () => {
     expect(app.expo.runtimeVersion).toEqual({ policy: "appVersion" });
     expect(eas.cli.appVersionSource).toBe("remote");
     expect(eas.build.production.autoIncrement).toBe(true);
-  });
-
-  describe("build.yml verify-revision admission gate", () => {
-    const build = readWorkflow("build.yml");
-    const gateScript = extractVerifyRevisionRunScript(build);
-    const requestedSha = "a".repeat(40);
-    const successfulRun = {
-      head_sha: requestedSha,
-      head_branch: "main",
-      event: "push",
-      status: "completed",
-      conclusion: "success",
-      html_url: "https://github.com/example/repo/actions/runs/1",
-    };
-
-    function runGate({
-      expectedSha = requestedSha,
-      dispatchRef = "refs/heads/main",
-      mockResponse = JSON.stringify({ workflow_runs: [successfulRun] }),
-    } = {}) {
-      const binDir = fs.mkdtempSync(path.join(os.tmpdir(), "mobile-build-gate-"));
-      try {
-        fs.writeFileSync(
-          path.join(binDir, "gh"),
-          `#!/bin/sh
-set -eu
-test "$1" = api
-test "$2" = "repos/example/repo/actions/workflows/verify.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA&per_page=1"
-if [ "$MOCK_RESPONSE" = unavailable ]; then
-  echo 'request failed' >&2
-  exit 1
-fi
-printf '%s\\n' "$MOCK_RESPONSE"
-`,
-          { mode: 0o755 },
-        );
-
-        return spawnSync("bash", ["-e", "-c", gateScript], {
-          encoding: "utf8",
-          env: {
-            PATH: `${binDir}:${process.env.PATH}`,
-            GITHUB_REPOSITORY: "example/repo",
-            GITHUB_SHA: requestedSha,
-            DISPATCH_REF: dispatchRef,
-            EXPECTED_SHA: expectedSha,
-            MOCK_RESPONSE: mockResponse,
-          },
-        });
-      } finally {
-        fs.rmSync(binDir, { recursive: true, force: true });
-      }
-    }
-
-    it("admits a dispatch from main when expected_sha matches and Verify passed", () => {
-      const result = runGate({ expectedSha: ` ${requestedSha.toUpperCase()} ` });
-      expect(result.status).toBe(0);
-      expect(result.stdout).toMatch(/Verified .* in https:/);
-    });
-
-    it.each([
-      ["non-main branch", { dispatchRef: "refs/heads/feature" }, /dispatched from main/],
-      ["short expected_sha", { expectedSha: "abc123" }, /40-character hexadecimal/],
-      ["mismatched expected_sha", { expectedSha: "b".repeat(40) }, /does not match dispatch commit/],
-      ["missing Verify run", { mockResponse: JSON.stringify({ workflow_runs: [] }) }, /No main Verify run/],
-      [
-        "pending Verify run",
-        { mockResponse: JSON.stringify({ workflow_runs: [{ ...successfulRun, status: "in_progress", conclusion: null }] }) },
-        /Verify must succeed/,
-      ],
-      [
-        "failed Verify run",
-        { mockResponse: JSON.stringify({ workflow_runs: [{ ...successfulRun, conclusion: "failure" }] }) },
-        /Verify must succeed/,
-      ],
-      [
-        "cancelled Verify run",
-        { mockResponse: JSON.stringify({ workflow_runs: [{ ...successfulRun, conclusion: "cancelled" }] }) },
-        /Verify must succeed/,
-      ],
-      [
-        "wrong run SHA",
-        { mockResponse: JSON.stringify({ workflow_runs: [{ ...successfulRun, head_sha: "b".repeat(40) }] }) },
-        /does not match/,
-      ],
-      [
-        "wrong run branch",
-        { mockResponse: JSON.stringify({ workflow_runs: [{ ...successfulRun, head_branch: "staging" }] }) },
-        /does not match/,
-      ],
-      [
-        "wrong run event",
-        { mockResponse: JSON.stringify({ workflow_runs: [{ ...successfulRun, event: "pull_request" }] }) },
-        /does not match/,
-      ],
-      ["unavailable API", { mockResponse: "unavailable" }, /request failed/],
-    ])("rejects %s", (_label, options, pattern) => {
-      const result = runGate(options);
-      expect(result.status).not.toBe(0);
-      expect(result.stderr).toMatch(pattern);
-    });
   });
 });

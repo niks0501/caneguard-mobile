@@ -49,6 +49,20 @@ describe('mobile-notifications-v1 producer contract', () => {
           status: MOBILE_NOTIFICATIONS_V1_FIXTURE.data[0].advisory.status,
           selectedAt: MOBILE_NOTIFICATIONS_V1_FIXTURE.data[0].advisory.selected_at,
         },
+        category: 'action_needed',
+        priority: 'high',
+        titleKey: 'field_validation_assigned',
+        params: { reference_code: 'CG-2026-0001', target_visit_date: '2026-08-20' },
+        actions: [
+          {
+            id: 'open_assignment',
+            primary: true,
+            target: { type: 'assignment', uuid: '3fbd7f77-7d6b-4eb0-a1c7-b673f5a2f39f' },
+          },
+        ],
+        groupKey: 'case:7e8c2e48-a2d4-4aca-9a50-9ca460fd7a7f',
+        archivedAt: null,
+        hasArchiveField: true,
       })],
     });
   });

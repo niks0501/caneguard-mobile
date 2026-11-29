@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { useLocalSearchParams } from 'expo-router';
 import { StyleSheet } from 'react-native';
 
 import NotificationsScreen from '@/app/notifications';
@@ -71,6 +72,7 @@ async function renderScreen(overrides: Partial<OfficeUpdatesInboxValue> = {}) {
     ]),
     errorMessage: null,
     markAllRead: jest.fn(async () => undefined),
+    markRead: jest.fn(async () => undefined),
     notifications: NOTIFICATIONS,
     onNotificationPress: jest.fn(),
     partial: false,
@@ -95,6 +97,16 @@ describe('NotificationsScreen', () => {
   beforeEach(() => {
     mockLanguage = 'en';
     mockCloneCopy = false;
+  });
+
+  it('opens already filtered to the category of a tapped group push', async () => {
+    (useLocalSearchParams as jest.Mock).mockReturnValue({ filter: 'todo' });
+    try {
+      await renderScreen();
+      expect(screen.getByLabelText('To do, 1').props.accessibilityState).toMatchObject({ selected: true });
+    } finally {
+      (useLocalSearchParams as jest.Mock).mockReturnValue({});
+    }
   });
 
   it('lists cached history with day headers, counts and the shared row design', async () => {

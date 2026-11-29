@@ -36,6 +36,8 @@ export interface OfficeUpdatesInboxValue {
   destinations: Map<string, NotificationDestination>;
   errorMessage: string | null;
   markAllRead: (options?: { before?: string | null }) => Promise<void>;
+  /** The open-an-item acknowledgment (also records an advisory as seen); a tapped push uses it. */
+  markRead: (notificationId: string) => Promise<void>;
   notifications: MobileNotification[];
   onNotificationPress: (notification: MobileNotification) => void | Promise<void>;
   partial: boolean;
@@ -58,6 +60,7 @@ const OfficeUpdatesInboxContext = createContext<OfficeUpdatesInboxValue>({
   destinations: EMPTY_DESTINATIONS,
   errorMessage: null,
   markAllRead: async () => {},
+  markRead: async () => {},
   notifications: [],
   onNotificationPress: () => {},
   partial: false,
@@ -155,6 +158,7 @@ export function OfficeUpdatesProvider({ children }: { children: ReactNode }) {
       destinations,
       errorMessage: notifications.errorMessage,
       markAllRead,
+      markRead,
       notifications: notifications.notifications,
       onNotificationPress: openNotification,
       partial: notifications.partial,
@@ -172,6 +176,7 @@ export function OfficeUpdatesProvider({ children }: { children: ReactNode }) {
       destinations,
       forceRefresh,
       markAllRead,
+      markRead,
       notifications.errorMessage,
       notifications.notifications,
       notifications.partial,

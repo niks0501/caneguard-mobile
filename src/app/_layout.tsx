@@ -16,6 +16,7 @@ import { useEffect, useRef } from 'react';
 import { StyleSheet } from 'react-native';
 
 import { MobileAttentionLifecycle } from '@/features/notifications/components/MobileAttentionLifecycle';
+import { PushProvider } from '@/features/push/providers/PushProvider';
 import { OfficeUpdatesProvider } from '@/features/notifications/providers/OfficeUpdatesProvider';
 import { ScanSessionProvider } from '@/features/detection/context/ScanSessionProvider';
 import { CaneGuardModelProvider } from '@/features/detection/model/useCaneGuardModel';
@@ -53,7 +54,9 @@ export default function RootLayout() {
                       <SyncProvider>
                         <OfficeUpdatesProvider>
                           <WebValidationSeed />
-                          <AppNavigator />
+                          <PushProvider>
+                            <AppNavigator />
+                          </PushProvider>
                         </OfficeUpdatesProvider>
                       </SyncProvider>
                     </GuardModelProvider>
@@ -123,6 +126,7 @@ export function AppNavigator() {
           <Stack.Screen name="notification-details" />
           <Stack.Screen name="notifications" />
           <Stack.Screen name="settings" />
+          <Stack.Screen name="notification-settings" />
           <Stack.Screen name="account-security" />
           <Stack.Screen
             name="account-password"

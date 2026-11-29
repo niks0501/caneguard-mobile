@@ -1,5 +1,6 @@
 import { Feather } from '@expo/vector-icons';
 import { FlashList, type ListRenderItemInfo } from '@shopify/flash-list';
+import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { LayoutChangeEvent } from 'react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -24,6 +25,7 @@ import { useArchiveUndo } from '@/features/notifications/hooks/useArchiveUndo';
 import { useMarkAllReadUndo } from '@/features/notifications/hooks/useMarkAllReadUndo';
 import { useNow } from '@/features/notifications/hooks/useNow';
 import { useOfficeUpdatesInbox } from '@/features/notifications/providers/OfficeUpdatesProvider';
+import { PushPrimerCard } from '@/features/push/components/PushPrimerCard';
 import { useTheme } from '@/hooks/use-theme';
 import { useFarmerCopy, useOptionalLanguage } from '@/providers/LanguagePreferenceProvider';
 
@@ -38,7 +40,16 @@ export default function NotificationsScreen() {
   const isEnglish = useOptionalLanguage() === 'en';
   const inbox = useOfficeUpdatesInbox();
   const { registerInboxScreen } = inbox;
-  const [filter, setFilter] = useState<NotificationFilter>('all');
+  // A tapped group or summary push opens the screen already filtered to its category.
+  const params = useLocalSearchParams<{ filter?: string }>();
+  const initialFilter: NotificationFilter =
+    params.filter === 'todo' || params.filter === 'advisories' ? params.filter : 'all';
+  const [chosen, setChosen] = useState<{ from: NotificationFilter; value: NotificationFilter } | null>(null);
+  const filter = chosen && chosen.from === initialFilter ? chosen.value : initialFilter;
+  const setFilter = useCallback(
+    (value: NotificationFilter) => setChosen({ from: initialFilter, value }),
+    [initialFilter],
+  );
   const now = useNow();
   const markAll = useMarkAllReadUndo({
     markAllRead: inbox.markAllRead,
@@ -114,6 +125,7 @@ export default function NotificationsScreen() {
 
   const header = (
     <View style={styles.listHeader}>
+      <PushPrimerCard />
       <View style={styles.summaryRow}>
         <Text style={[styles.summary, { color: theme.textSecondary }]}>
           {unreadCount > 0 ? copy.unread(unreadCount) : copy.allRead}

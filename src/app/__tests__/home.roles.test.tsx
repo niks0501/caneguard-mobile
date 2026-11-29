@@ -22,6 +22,9 @@ const mockMarkRead = jest.fn(async () => undefined);
 let mockUnreadCount = 0;
 const mockOpenOfficeUpdates = jest.fn();
 
+// The push primer has its own tests; Home only hosts it.
+jest.mock('@/features/push/components/PushPrimerCard', () => ({ PushPrimerCard: () => null }));
+
 jest.mock('@/features/notifications/providers/OfficeUpdatesProvider', () => ({
   useOfficeUpdates: () => ({
     close: jest.fn(),

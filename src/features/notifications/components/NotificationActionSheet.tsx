@@ -17,14 +17,24 @@ export function NotificationActionSheet({
   isRead,
   onArchive,
   onClose,
+  onOpenSettings,
+  onShowWhy,
   onToggleRead,
+  reason,
+  showWhy = false,
   title,
   visible,
 }: {
   isRead: boolean;
   onArchive: () => void;
   onClose: () => void;
+  /** Opens notification settings; the link is left out when absent. */
+  onOpenSettings?: () => void;
+  onShowWhy: () => void;
   onToggleRead: () => void;
+  /** The one-line "why am I seeing this" answer. */
+  reason: string;
+  showWhy?: boolean;
   title: string;
   visible: boolean;
 }) {
@@ -77,6 +87,36 @@ export function NotificationActionSheet({
               onPress={choose(onArchive)}
               testID="notifications.action-sheet.archive"
             />
+            {showWhy ? (
+              <View
+                accessibilityLiveRegion="polite"
+                style={[styles.why, { borderTopColor: theme.divider }]}
+                testID="notifications.action-sheet.why">
+                <Text style={[styles.whyTitle, { color: theme.textSecondary }]}>{copy.why.title}</Text>
+                <Text
+                  style={[styles.whyReason, { color: theme.primaryDark }]}
+                  testID="notifications.action-sheet.why-reason">
+                  {reason}
+                </Text>
+                {onOpenSettings ? (
+                  <SheetRow
+                    accessibilityLabel={copy.why.settingsLabel}
+                    icon="settings"
+                    label={copy.why.settings}
+                    onPress={choose(onOpenSettings)}
+                    testID="notifications.action-sheet.settings"
+                  />
+                ) : null}
+              </View>
+            ) : (
+              <SheetRow
+                accessibilityLabel={copy.why.itemLabel}
+                icon="help-circle"
+                label={copy.why.item}
+                onPress={onShowWhy}
+                testID="notifications.action-sheet.why-item"
+              />
+            )}
             <SheetRow
               icon="x"
               label={copy.cancel}
@@ -92,12 +132,14 @@ export function NotificationActionSheet({
 }
 
 function SheetRow({
+  accessibilityLabel,
   icon,
   label,
   muted = false,
   onPress,
   testID,
 }: {
+  accessibilityLabel?: string;
   icon: ComponentProps<typeof Feather>['name'];
   label: string;
   muted?: boolean;
@@ -107,7 +149,7 @@ function SheetRow({
   const theme = useTheme();
   return (
     <Pressable
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel ?? label}
       accessibilityRole="button"
       onPress={onPress}
       style={({ pressed }) => [
@@ -145,6 +187,9 @@ const styles = StyleSheet.create({
     gap: Spacing.md,
     minHeight: 52,
   },
-  rowText: { ...Typography.bodySmall, fontWeight: '700' },
+  why: { borderTopWidth: 1, gap: Spacing.xs, paddingTop: Spacing.sm },
+  whyTitle: { ...Typography.caption, fontWeight: '800' },
+  whyReason: { ...Typography.bodySmall },
+  rowText: { ...Typography.bodySmall, fontWeight: '700', flexShrink: 1 },
   pressed: { opacity: 0.72 },
 });

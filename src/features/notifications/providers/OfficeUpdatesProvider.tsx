@@ -38,6 +38,8 @@ export interface OfficeUpdatesInboxValue {
   capable: boolean;
   destinations: Map<string, NotificationDestination>;
   errorMessage: string | null;
+  /** When the feed last synced successfully (ISO), or null if never. */
+  lastSuccessfulAt: string | null;
   markAllRead: (options?: { before?: string | null }) => Promise<void>;
   /** The open-an-item acknowledgment (also records an advisory as seen); a tapped push uses it. */
   markRead: (notificationId: string) => Promise<void>;
@@ -62,6 +64,7 @@ const OfficeUpdatesInboxContext = createContext<OfficeUpdatesInboxValue>({
   capable: false,
   destinations: EMPTY_DESTINATIONS,
   errorMessage: null,
+  lastSuccessfulAt: null,
   markAllRead: async () => {},
   markRead: async () => {},
   notifications: [],
@@ -164,6 +167,10 @@ export function OfficeUpdatesProvider({ children }: { children: ReactNode }) {
     [close, isOpen, open, unreadCount],
   );
 
+  const rowSupport = useMemo(
+    () => ({ archive, capable, onNavigate: close, setRead, syncBefore, unarchive }),
+    [archive, capable, close, setRead, syncBefore, unarchive],
+  );
   const forceRefresh = useCallback(() => refresh(), [refresh]);
   const inbox = useMemo<OfficeUpdatesInboxValue>(
     () => ({
@@ -172,6 +179,7 @@ export function OfficeUpdatesProvider({ children }: { children: ReactNode }) {
       capable,
       destinations,
       errorMessage: notifications.errorMessage,
+      lastSuccessfulAt: notifications.lastSuccessfulAt ?? null,
       markAllRead,
       markRead,
       notifications: notifications.notifications,
@@ -194,6 +202,7 @@ export function OfficeUpdatesProvider({ children }: { children: ReactNode }) {
       markAllRead,
       markRead,
       notifications.errorMessage,
+      notifications.lastSuccessfulAt,
       notifications.notifications,
       notifications.partial,
       notifications.readActionError,
@@ -221,7 +230,7 @@ export function OfficeUpdatesProvider({ children }: { children: ReactNode }) {
         partial={notifications.partial}
         readActionError={notifications.readActionError}
         visible={isOpen}
-        rowSupport={{ archive, capable, setRead, syncBefore, unarchive }}
+        rowSupport={rowSupport}
       />
       </OfficeUpdatesInboxContext.Provider>
     </OfficeUpdatesContext.Provider>

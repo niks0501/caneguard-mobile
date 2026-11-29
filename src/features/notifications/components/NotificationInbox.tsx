@@ -1,5 +1,6 @@
 import { Feather } from '@expo/vector-icons';
 import { useCallback, useMemo, useState } from 'react';
+import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { MobileNotification } from '@/features/notifications/domain/notificationTypes';
@@ -31,6 +32,8 @@ export interface NotificationRowSupport {
   archive: (notificationId: string) => void | Promise<void>;
   capable: boolean;
   setRead: (notificationId: string, isRead: boolean) => void | Promise<void>;
+  /** Called before the panel navigates away (to settings) so it can close. */
+  onNavigate?: () => void;
   syncBefore: string | null;
   unarchive: (notificationId: string) => void | Promise<void>;
 }
@@ -71,17 +74,23 @@ export function NotificationInbox({
     unarchive: rowSupport?.unarchive ?? noop,
   });
   const setRead = rowSupport?.setRead;
+  const onNavigate = rowSupport?.onNavigate;
+  const openSettings = useCallback(() => {
+    onNavigate?.();
+    router.push('/notification-settings' as never);
+  }, [onNavigate]);
   const rowActions = useMemo<NotificationRowActions | undefined>(
     () =>
       rowSupport?.capable && setRead
         ? {
             archive: archiveUndo.archiveItems,
+            openSettings,
             setRead: (items, isRead) => {
               for (const item of items) void setRead(item.id, isRead);
             },
           }
         : undefined,
-    [archiveUndo.archiveItems, rowSupport?.capable, setRead],
+    [archiveUndo.archiveItems, openSettings, rowSupport?.capable, setRead],
   );
   const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(new Set());
   const toggleExpanded = useCallback((key: string) => {
@@ -168,6 +177,7 @@ export function NotificationInbox({
               <NotificationDayHeader key={item.key} label={item.label} />
             ) : (
               <NotificationRow
+                audience={audience}
                 backgroundColor={theme.surfaceElevated}
                 destination={destinations.get(item.notification.id)}
                 expanded={item.group ? expandedKeys.has(item.group.key) : false}

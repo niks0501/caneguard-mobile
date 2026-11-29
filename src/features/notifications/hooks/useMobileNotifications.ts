@@ -151,7 +151,12 @@ export function useMobileNotifications(enabledRequest = true, refreshOnFocus = t
         try {
           const held = await readSyncCheckpoint(database, requestedSession.user.uuid, 'notifications');
           if (held?.syncBefore && isCurrentSession(requestedSession) && isCurrentStore()) {
-            setState((current) => ({ ...current, syncBefore: current.syncBefore ?? held.syncBefore }));
+            // The checkpoint also remembers when the last good sync finished, so the "Updated" line survives a restart.
+            setState((current) => ({
+              ...current,
+              lastSuccessfulAt: current.lastSuccessfulAt ?? held.fetchedAt,
+              syncBefore: current.syncBefore ?? held.syncBefore,
+            }));
           }
         } catch {
           // Without a held checkpoint, mark-all simply waits for the first refresh to learn one.

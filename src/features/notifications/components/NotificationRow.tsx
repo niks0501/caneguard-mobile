@@ -14,6 +14,10 @@ import {
   presentationOf,
   type NotificationCategory,
 } from '@/features/notifications/domain/notificationPresentation';
+import {
+  notificationReason,
+  type NotificationAudience,
+} from '@/features/notifications/domain/notificationReason';
 import { notificationText } from '@/features/notifications/domain/notificationText';
 import type { MobileNotification } from '@/features/notifications/domain/notificationTypes';
 import type { NotificationDestination } from '@/features/notifications/services/resolveNotificationDestination';
@@ -53,6 +57,8 @@ export function NotificationDayHeader({ label }: { label: string }) {
  */
 export interface NotificationRowActions {
   archive: (items: MobileNotification[]) => void;
+  /** Opens notification settings from "Why am I seeing this?"; the link is hidden when absent. */
+  openSettings?: () => void;
   setRead: (items: MobileNotification[], isRead: boolean) => void;
 }
 
@@ -69,6 +75,7 @@ const SWIPE_PANEL_WIDTH = 96;
  * newest, "+N more" expands the rest, and unread is the OR of the group.
  */
 export const NotificationRow = memo(function NotificationRow({
+  audience = 'inspector',
   backgroundColor,
   destination,
   expanded = false,
@@ -81,6 +88,8 @@ export const NotificationRow = memo(function NotificationRow({
   showDivider,
   timeLabel,
 }: {
+  /** Who is reading; it words "Why am I seeing this?". */
+  audience?: NotificationAudience;
   /** The surface the row sits on; a swiped row slides over its action panel, so it needs an opaque one. */
   backgroundColor?: string;
   destination: NotificationDestination | undefined;
@@ -96,7 +105,8 @@ export const NotificationRow = memo(function NotificationRow({
 }) {
   const theme = useTheme();
   const copy = useFarmerCopy().officeUpdates;
-  const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheet, setSheet] = useState<'closed' | 'menu' | 'why'>('closed');
+  const reason = notificationReason(notification, audience, copy.why);
   const swipeable = useRef<SwipeableMethods>(null);
   // Office-authored text is shown as the office wrote it unless the server named
   // a known event with everything its wording needs.
@@ -161,14 +171,16 @@ export const NotificationRow = memo(function NotificationRow({
               ? [
                   { name: 'toggleRead', label: readActionLabel },
                   { name: 'archive', label: copy.archive },
+                  { name: 'why', label: copy.why.item },
                 ]
               : undefined
           }
           onAccessibilityAction={(event) => {
             if (event.nativeEvent.actionName === 'toggleRead') toggleRead();
             else if (event.nativeEvent.actionName === 'archive') archive();
+            else if (event.nativeEvent.actionName === 'why') setSheet('why');
           }}
-          onLongPress={rowActions ? () => setSheetOpen(true) : undefined}
+          onLongPress={rowActions ? () => setSheet('menu') : undefined}
           onPress={() => onPress(notification)}
           style={({ pressed }) => [styles.itemPress, pressed && actionable ? styles.pressed : null]}>
           <View style={[styles.chip, { backgroundColor: chip.background }]}>
@@ -197,7 +209,7 @@ export const NotificationRow = memo(function NotificationRow({
             accessibilityHint={copy.rowMenuHint}
             accessibilityLabel={copy.rowMenuLabel(title)}
             accessibilityRole="button"
-            onPress={() => setSheetOpen(true)}
+            onPress={() => setSheet('menu')}
             style={({ pressed }) => [styles.menu, pressed && styles.pressed]}
             testID={`activity.notification.${notification.id}.menu`}>
             <Feather name="more-horizontal" size={20} color={theme.textSecondary} />
@@ -319,10 +331,14 @@ export const NotificationRow = memo(function NotificationRow({
         <NotificationActionSheet
           isRead={!unread}
           onArchive={archive}
-          onClose={() => setSheetOpen(false)}
+          onClose={() => setSheet('closed')}
+          onOpenSettings={rowActions.openSettings}
+          onShowWhy={() => setSheet('why')}
           onToggleRead={toggleRead}
+          reason={reason}
+          showWhy={sheet === 'why'}
           title={title}
-          visible={sheetOpen}
+          visible={sheet !== 'closed'}
         />
       ) : null}
     </>

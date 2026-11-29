@@ -114,6 +114,7 @@ function openTestDatabase(): {
     '0037_net3_survey_provenance.sql',
     '0039_field_map_label_outline.sql',
     '0043_measured_zero_plot_area.sql',
+    '0046_farmer_user_link.sql',
   ]) {
     native.exec(readMigration(migration));
   }
@@ -2442,4 +2443,135 @@ describe('findScanRecordIdForCase', () => {
       native.close();
     });
   });
+
+describe('registered farmer link on a Field Report', () => {
+  const FARMER = {
+    farmerUserUuid: '0b6f5a3e-4d6a-4a83-9f1e-3f6d2c1a9b10',
+    farmerUserName: '  Ana Reyes ',
+    farmerUserBarangay: 'Lumbangan',
+  };
+
+  async function draftWithFarmer() {
+    const opened = openTestDatabase();
+    await createOrGetFieldReportDraft(opened.database, createDraftInput());
+    await saveFieldReportDraft(opened.database, REPORT_ID, SUBMITTER_ID, {
+      farmerOrFarmOwnerName: 'Maria Santos',
+      ...FARMER,
+      updatedAt: '2026-08-10T01:05:00.000Z',
+    });
+    return opened;
+  }
+
+  it('persists the chosen farmer in the draft beside the untouched free-text name', async () => {
+    const { database, native } = await draftWithFarmer();
+    const reopened = await findFieldReportById(database, REPORT_ID, SUBMITTER_ID);
+    expect(reopened).toMatchObject({
+      farmerOrFarmOwnerName: 'Maria Santos',
+      farmerUserUuid: FARMER.farmerUserUuid,
+      farmerUserName: 'Ana Reyes',
+      farmerUserBarangay: 'Lumbangan',
+      farmerLinkRejectedAt: null,
+    });
+    native.close();
+  });
+
+  it('keeps the link when a later save does not mention it, and removes it with null', async () => {
+    const { database, native } = await draftWithFarmer();
+    await saveFieldReportDraft(database, REPORT_ID, SUBMITTER_ID, {
+      fieldNotes: 'Near the river',
+      updatedAt: '2026-08-10T01:06:00.000Z',
+    });
+    await expect(findFieldReportById(database, REPORT_ID, SUBMITTER_ID)).resolves.toMatchObject({
+      farmerUserUuid: FARMER.farmerUserUuid,
+    });
+
+    await saveFieldReportDraft(database, REPORT_ID, SUBMITTER_ID, {
+      farmerUserUuid: null,
+      updatedAt: '2026-08-10T01:07:00.000Z',
+    });
+    await expect(findFieldReportById(database, REPORT_ID, SUBMITTER_ID)).resolves.toMatchObject({
+      farmerOrFarmOwnerName: 'Maria Santos',
+      farmerUserUuid: null,
+      farmerUserName: null,
+      farmerUserBarangay: null,
+    });
+    native.close();
+  });
+
+  it('rejects a malformed farmer uuid', async () => {
+    const { database, native } = openTestDatabase();
+    await createOrGetFieldReportDraft(database, createDraftInput());
+    await expect(
+      saveFieldReportDraft(database, REPORT_ID, SUBMITTER_ID, {
+        farmerUserUuid: 'not-a-uuid',
+        farmerUserName: 'Ana Reyes',
+        updatedAt: '2026-08-10T01:05:00.000Z',
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_FIELD_REPORT' });
+    await expect(
+      saveFieldReportDraft(database, REPORT_ID, SUBMITTER_ID, {
+        farmerUserUuid: FARMER.farmerUserUuid,
+        farmerUserName: '',
+        updatedAt: '2026-08-10T01:05:00.000Z',
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_FIELD_REPORT' });
+    native.close();
+  });
+
+  it('carries the link through finalize and records a rejected link on the synced report', async () => {
+    const { database, native } = openTestDatabase();
+    insertCompleteClassScores(native);
+    await createOrGetFieldReportDraft(database, createDraftInput());
+    await saveManualMapLocation(database, REPORT_ID, SUBMITTER_ID, {
+      latitude: 14.071,
+      longitude: 120.635,
+      selectedAt: '2026-08-10T02:00:00.000Z',
+      updatedAt: '2026-08-10T02:00:01.000Z',
+    });
+    const result = await finalizeFieldReport(
+      database,
+      REPORT_ID,
+      SUBMITTER_ID,
+      {
+        farmerOrFarmOwnerName: 'Maria Santos',
+        ...FARMER,
+        affectedAreaHectares: 0.5,
+        affectedPortionPercent: 30,
+        barangay: 'Lumbangan',
+        submittedAt: '2026-08-10T03:00:00.000Z',
+        updatedAt: '2026-08-10T03:00:00.000Z',
+      },
+      IMAGE_EXISTS,
+    );
+    expect(result).toMatchObject({
+      status: 'finalized',
+      report: { farmerUserUuid: FARMER.farmerUserUuid, farmerUserName: 'Ana Reyes' },
+    });
+
+    await markFieldReportSyncing(database, REPORT_ID, SUBMITTER_ID, '2026-08-10T04:00:01.000Z');
+    await markFieldReportSynced(database, REPORT_ID, SUBMITTER_ID, 'remote', '2026-08-10T04:00:02.000Z', {
+      farmerLinkRejected: true,
+    });
+    await expect(findFieldReportById(database, REPORT_ID, SUBMITTER_ID)).resolves.toMatchObject({
+      syncStatus: 'synced',
+      farmerUserUuid: FARMER.farmerUserUuid,
+      farmerLinkRejectedAt: '2026-08-10T04:00:02.000Z',
+    });
+    native.close();
+  });
+
+  it('adds only nullable columns, so reports saved before the migration keep working', async () => {
+    const { native } = openTestDatabase();
+    const columns = native.prepare("SELECT name, \"notnull\" AS required FROM pragma_table_info('field_reports') WHERE name LIKE 'farmer_%'").all() as { name: string; required: number }[];
+    expect(columns.map((column) => column.name).sort()).toEqual([
+      'farmer_link_rejected_at',
+      'farmer_or_farm_owner_name',
+      'farmer_user_barangay',
+      'farmer_user_name',
+      'farmer_user_uuid',
+    ]);
+    expect(columns.every((column) => column.required === 0)).toBe(true);
+    native.close();
+  });
+});
 });

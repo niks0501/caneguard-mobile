@@ -67,6 +67,12 @@ export interface FieldReport {
   fieldNotes: string | null;
   /** Client UUID of the boundary survey measured on this phone; sent with the upload (v3). */
   fieldSurveyClientUuid?: string | null;
+  /** The registered farmer the inspector chose to link, with the name and barangay the lookup showed. */
+  farmerUserUuid?: string | null;
+  farmerUserName?: string | null;
+  farmerUserBarangay?: string | null;
+  /** Set when the office accepted the report but could not save the farmer link. */
+  farmerLinkRejectedAt?: string | null;
   mismatchReported: boolean | null;
   reporterObservationText: string | null;
   reporterSuspectedCondition: string | null;
@@ -126,6 +132,10 @@ export interface SaveFieldReportDraftInput {
   fieldNotes?: string | null;
   /** Client UUID of the saved boundary survey attached to this report; null detaches. */
   fieldSurveyClientUuid?: string | null;
+  /** Omitted keeps the saved link; null removes it. Name and barangay travel with the uuid. */
+  farmerUserUuid?: string | null;
+  farmerUserName?: string | null;
+  farmerUserBarangay?: string | null;
   mismatchReported?: boolean | null;
   reporterObservationText?: string | null;
   reporterSuspectedCondition?: string | null;
@@ -167,6 +177,9 @@ export interface FinalizeFieldReportInput {
   fieldNotes?: string | null;
   /** Client UUID of the saved boundary survey attached to this report; null detaches. */
   fieldSurveyClientUuid?: string | null;
+  farmerUserUuid?: string | null;
+  farmerUserName?: string | null;
+  farmerUserBarangay?: string | null;
   mismatchReported?: boolean | null;
   reporterObservationText?: string | null;
   reporterSuspectedCondition?: string | null;

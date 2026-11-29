@@ -639,6 +639,13 @@ export async function finalizeFieldReport(
           farmerOrFarmOwnerName: values.farmerOrFarmOwnerName,
           fieldNotes: values.fieldNotes,
           ...(values.fieldSurveyClientUuid === undefined ? {} : { fieldSurveyClientUuid: values.fieldSurveyClientUuid }),
+          ...(values.farmerUserUuid === undefined
+            ? {}
+            : {
+                farmerUserUuid: values.farmerUserUuid,
+                farmerUserName: values.farmerUserName,
+                farmerUserBarangay: values.farmerUserBarangay,
+              }),
           mismatchReported: values.mismatchReported,
           reporterObservationText: values.reporterObservationText,
           reporterSuspectedCondition: values.reporterSuspectedCondition,
@@ -1281,6 +1288,10 @@ function toFieldReport(row: typeof fieldReports.$inferSelect): FieldReport {
     id: row.id,
     scanRecordId: row.scanRecordId,
     fieldSurveyClientUuid: row.fieldSurveyClientUuid,
+    farmerUserUuid: row.farmerUserUuid,
+    farmerUserName: row.farmerUserName,
+    farmerUserBarangay: row.farmerUserBarangay,
+    farmerLinkRejectedAt: row.farmerLinkRejectedAt,
     authorityReview: row.authorityStatusRaw
       ? toAuthorityReviewSnapshot(
           {

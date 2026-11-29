@@ -585,6 +585,16 @@ export const fieldReports = sqliteTable(
       .$type<MeasurementProvenance>(),
     fieldNotes: text('field_notes'),
     fieldSurveyClientUuid: text('field_survey_client_uuid'),
+    /**
+     * Optional registered farmer the inspector chose to link (server `users.uuid`). The name and
+     * barangay are display copies of what the lookup showed; the free-text farmer name above is
+     * never overwritten by them.
+     */
+    farmerUserUuid: text('farmer_user_uuid'),
+    farmerUserName: text('farmer_user_name'),
+    farmerUserBarangay: text('farmer_user_barangay'),
+    /** Set when the server accepted the report but did not save the farmer link (FARMER_LINK_REJECTED). */
+    farmerLinkRejectedAt: text('farmer_link_rejected_at'),
     mismatchReported: integer('mismatch_reported', { mode: 'boolean' }),
     reporterSuspectedCondition: text('reporter_suspected_condition'),
     reporterObservationText: text('reporter_observation_text'),

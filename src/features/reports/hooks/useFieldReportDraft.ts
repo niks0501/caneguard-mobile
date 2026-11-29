@@ -55,6 +55,9 @@ export type FinalizeValues = {
   farmerOrFarmOwnerName: string;
   fieldNotes?: string | null;
   fieldSurveyClientUuid?: string | null;
+  farmerUserUuid?: string | null;
+  farmerUserName?: string | null;
+  farmerUserBarangay?: string | null;
   mismatchReported?: boolean | null;
   reporterObservationText?: string | null;
   reporterSuspectedCondition?: string | null;

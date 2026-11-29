@@ -9,6 +9,7 @@ import {
   type FieldReportDetailResponseRow,
   type SyncStatus,
 } from '@/database/schema';
+import { retireOpenDetailRequest } from '@/features/reports/data/fieldReportDetailRequestRepository';
 import { buildDetailAnswers, isUnknownAnswer } from '@/features/reports/domain/detailAnswerValidation';
 import {
   DETAIL_REQUEST_LOCAL_FIELD,
@@ -292,6 +293,10 @@ export function createDetailResponseSyncRepository(
         { syncStatus: 'synced', lastSyncedAt: closedAt, lastSyncErrorCode: REQUEST_CLOSED_CODE, updatedAt: closedAt },
         SYNC_TRANSITIONS.synced,
       );
+      // The request is over too: retire it from attention, keep the saved answer.
+      const row = await database.select({ requestUuid: table.requestUuid }).from(table).where(ownedBy(id)).get();
+      if (row) await retireOpenDetailRequest(database, owner, row.requestUuid, closedAt);
+      emitSyncRecordsChanged();
     },
     markFailed: async (id, errorCode, attemptedAt) => {
       await update(

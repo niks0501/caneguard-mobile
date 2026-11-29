@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, ne } from 'drizzle-orm';
 
 import type { CaneGuardDatabase } from '@/database/database';
 import { toStorageError } from '@/database/errors';
@@ -74,9 +74,52 @@ export function upsertDetailRequestsFromFeed(
       .values({ id: request.uuid, ownerIdentity: owner, ...values })
       .onConflictDoUpdate({ target: fieldReportDetailRequests.id, set: values })
       .run();
+    // The feed projects one request per report, so an open one here supersedes
+    // any other open request cached for that report (the office withdrew it
+    // while the phone was offline). Its saved answer, if any, stays on the phone.
+    if (request.status === 'open') {
+      transaction
+        .update(fieldReportDetailRequests)
+        .set({ status: 'withdrawn', cachedAt })
+        .where(
+          and(
+            eq(fieldReportDetailRequests.ownerIdentity, owner),
+            eq(fieldReportDetailRequests.reportClientId, update.clientUuid),
+            eq(fieldReportDetailRequests.status, 'open'),
+            ne(fieldReportDetailRequests.id, request.uuid),
+          ),
+        )
+        .run();
+    }
     written += 1;
   }
   return written;
+}
+
+/**
+ * Ends a cached request the API says is no longer open (a REQUEST_CLOSED reply
+ * to an answer). Only an open request moves; the saved answer is left alone.
+ */
+export async function retireOpenDetailRequest(
+  database: Pick<CaneGuardDatabase, 'update'>,
+  ownerIdentity: string,
+  requestUuid: string,
+  retiredAt: string,
+): Promise<void> {
+  try {
+    await database
+      .update(fieldReportDetailRequests)
+      .set({ status: 'withdrawn', cachedAt: retiredAt })
+      .where(
+        and(
+          eq(fieldReportDetailRequests.id, requestUuid),
+          eq(fieldReportDetailRequests.ownerIdentity, ownerIdentity.trim()),
+          eq(fieldReportDetailRequests.status, 'open'),
+        ),
+      );
+  } catch (error: unknown) {
+    throw toStorageError(error, 'UPDATE_FAILED', 'Retiring the office detail request failed.');
+  }
 }
 
 export async function listCachedDetailRequests(

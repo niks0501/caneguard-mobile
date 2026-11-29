@@ -21,7 +21,17 @@ jest.mock('@/features/shared/api/apiClient', () => ({
 const request = jest.mocked(apiRequest);
 const CHECKPOINT = '2026-08-13T12:05:00.000Z';
 const ASSIGNMENT = '3fbd7f77-7d6b-4eb0-a1c7-b673f5a2f39f';
-const BASE = MOBILE_NOTIFICATIONS_V1_FIXTURE.data[0];
+// A server that predates Phase 2: the contract fixture without the additive fields.
+const {
+  category: _category,
+  priority: _priority,
+  title_key: _titleKey,
+  params: _params,
+  actions: _actions,
+  group_key: _groupKey,
+  archived_at: _archivedAt,
+  ...BASE
+} = MOBILE_NOTIFICATIONS_V1_FIXTURE.data[0];
 
 function page(data: readonly unknown[]) {
   return { data, links: { next: null }, meta: { per_page: 100 }, sync: { before: CHECKPOINT } };

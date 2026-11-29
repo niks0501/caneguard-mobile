@@ -4,16 +4,24 @@ import type { CachedDetailRequest } from '@/features/reports/domain/detailReques
 
 /**
  * The requests the inspector still has to answer: open on the office side and
- * with no answer saved on this phone yet. Newest first.
+ * with no answer saved on this phone yet. Newest first, one per report.
  */
 export function selectUnansweredDetailRequests(
   requests: readonly CachedDetailRequest[],
   responses: readonly Pick<DetailResponse, 'requestUuid'>[],
 ): CachedDetailRequest[] {
   const answered = new Set(responses.map((response) => response.requestUuid));
-  return requests
-    .filter((request) => request.status === 'open' && !answered.has(request.uuid))
+  const newestFirst = requests
+    .filter((request) => request.status === 'open')
     .sort((first, second) => Date.parse(second.requestedAt) - Date.parse(first.requestedAt));
+  // One active request per report: an older open one is superseded, even when
+  // its row has not been retired yet.
+  const seenReports = new Set<string>();
+  return newestFirst.filter((request) => {
+    if (seenReports.has(request.reportClientId)) return false;
+    seenReports.add(request.reportClientId);
+    return !answered.has(request.uuid);
+  });
 }
 
 /** "crop age, variety" in the order the office listed them. */

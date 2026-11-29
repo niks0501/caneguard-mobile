@@ -16,6 +16,7 @@ import {
   saveDetailResponse,
 } from '@/features/reports/data/fieldReportDetailResponseRepository';
 import { applyAuthorityReviewUpdates } from '@/features/reports/data/fieldReportReviewRepository';
+import { selectUnansweredDetailRequests } from '@/features/reports/domain/detailRequestAttention';
 import type { MobileDetailRequest } from '@/features/reports/domain/detailRequestTypes';
 import type { AuthorityReviewStatusUpdate } from '@/features/reports/domain/reportReviewTypes';
 
@@ -215,5 +216,91 @@ describe('retention', () => {
     const { database, native } = await seed();
     await clearLocalDataForOwner(database, OWNER);
     expect(native.prepare('SELECT count(*) AS n FROM field_report_detail_requests').get()).toEqual({ n: 0 });
+  });
+});
+
+describe('a request superseded while the phone was offline', () => {
+  const NEW_UUID = 'request-2';
+  const newer = () =>
+    openRequest({ requestedAt: '2026-09-20T11:00:00.000Z', uuid: NEW_UUID, fields: ['cane_class'] });
+
+  it('offers only the new request after the feed carries it', async () => {
+    const { database } = openDetailRequestTestDatabase();
+    await cacheRequest(database);
+    await applyAuthorityReviewUpdates(database, OWNER, [update(newer())], FETCHED_AT);
+
+    const open = await listCachedDetailRequests(database, OWNER, { openOnly: true });
+    expect(open.map((request) => request.uuid)).toEqual([NEW_UUID]);
+    expect((await findCachedDetailRequest(database, OWNER, REQUEST_UUID))?.status).toBe('withdrawn');
+    const forCase = await findOpenDetailRequestForCase(database, OWNER, { reportClientId: REPORT_ID });
+    expect(forCase?.uuid).toBe(NEW_UUID);
+    expect(selectUnansweredDetailRequests(await listCachedDetailRequests(database, OWNER), []).map((r) => r.uuid)).toEqual([
+      NEW_UUID,
+    ]);
+  });
+
+  it('keeps a draft saved for the superseded request', async () => {
+    const { database } = openDetailRequestTestDatabase();
+    const request = await cacheRequest(database);
+    await saveDetailResponse(database, {
+      answers: { crop_age: { value: '7 months' }, sugarcane_variety: { unknown: true } },
+      id: 'client-1',
+      ownerIdentity: OWNER,
+      request,
+    });
+    await applyAuthorityReviewUpdates(database, OWNER, [update(newer())], FETCHED_AT);
+    expect(await findDetailResponseForRequest(database, OWNER, REQUEST_UUID)).toMatchObject({ id: 'client-1' });
+    expect((await findCachedDetailRequest(database, OWNER, NEW_UUID))?.status).toBe('open');
+  });
+
+  it('does not retire open requests on other reports', async () => {
+    const { database } = openDetailRequestTestDatabase();
+    await cacheRequest(database);
+    await applyAuthorityReviewUpdates(
+      database,
+      OWNER,
+      [{ ...update(newer()), clientUuid: 'other-report', remoteUuid: 'other-remote' }],
+      FETCHED_AT,
+    );
+    expect((await findCachedDetailRequest(database, OWNER, REQUEST_UUID))?.status).toBe('open');
+  });
+
+  it('hides an older open request in the attention list even if its row is stale', () => {
+    const base = {
+      answeredAt: null,
+      barangay: null,
+      fields: ['crop_age' as const],
+      message: null,
+      referenceCode: null,
+      reportClientId: REPORT_ID,
+      reportRemoteId: REMOTE_ID,
+      status: 'open' as const,
+    };
+    const list = selectUnansweredDetailRequests(
+      [
+        { ...base, requestedAt: '2026-09-20T10:04:00.000Z', uuid: REQUEST_UUID },
+        { ...base, requestedAt: '2026-09-20T11:00:00.000Z', uuid: NEW_UUID },
+      ],
+      [],
+    );
+    expect(list.map((request) => request.uuid)).toEqual([NEW_UUID]);
+  });
+
+  it('retires the request and keeps the draft when the answer gets REQUEST_CLOSED', async () => {
+    const { database } = openDetailRequestTestDatabase();
+    const request = await cacheRequest(database);
+    await saveDetailResponse(database, {
+      answers: { crop_age: { value: '7 months' }, sugarcane_variety: { unknown: true } },
+      id: 'client-1',
+      ownerIdentity: OWNER,
+      request,
+    });
+    const repo = createDetailResponseSyncRepository(database, OWNER);
+    await repo.markSyncing('client-1', FETCHED_AT);
+    await repo.markClosed('client-1', FETCHED_AT);
+    expect((await findCachedDetailRequest(database, OWNER, REQUEST_UUID))?.status).toBe('withdrawn');
+    expect(await findDetailResponseForRequest(database, OWNER, REQUEST_UUID)).toMatchObject({
+      lastSyncErrorCode: 'REQUEST_CLOSED',
+    });
   });
 });

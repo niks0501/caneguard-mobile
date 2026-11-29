@@ -47,6 +47,27 @@ function readSentryExpoPluginConfig() {
 }
 
 /**
+ * Firebase (FCM) client config for Android push. EAS supplies it as a file
+ * variable: GOOGLE_SERVICES_JSON holds the path of a file written for the
+ * build, never the file contents. It is optional so local development, CI and
+ * builds whose EAS environment has no such variable keep working unchanged
+ * (push token registration then simply has no FCM config). The value is never
+ * echoed, so a misconfigured variable cannot leak credentials into logs.
+ */
+function readGoogleServicesFile() {
+  const value = process.env.GOOGLE_SERVICES_JSON?.trim();
+  if (!value) {
+    return undefined;
+  }
+  if (value.startsWith('{')) {
+    throw new Error(
+      'GOOGLE_SERVICES_JSON must be an EAS file variable (a path to google-services.json), not inline JSON.',
+    );
+  }
+  return value;
+}
+
+/**
  * The deployment environment that crash reports are tagged with. Build
  * profiles name it through EAS_BUILD_PROFILE; `eas update` has no build
  * profile, so the update workflow names it through EXPO_PUBLIC_APP_ENVIRONMENT.
@@ -72,6 +93,7 @@ module.exports = ({ config }) => {
   const authLinkHost = readAuthLinkHost();
   const sentryPluginConfig = readSentryExpoPluginConfig();
   const appEnvironment = readAppEnvironment();
+  const googleServicesFile = readGoogleServicesFile();
   if (easBuildProfile === 'production' && !sentryPluginConfig) {
     throw new Error(
       'Production builds require SENTRY_ORG, SENTRY_PROJECT, and SENTRY_AUTH_TOKEN so source maps and native symbols are uploaded.',
@@ -97,6 +119,7 @@ module.exports = ({ config }) => {
     extra: { ...config.extra, appEnvironment },
     android: {
       ...config.android,
+      ...(googleServicesFile ? { googleServicesFile } : {}),
       intentFilters: authLinkHost
         ? [
             {

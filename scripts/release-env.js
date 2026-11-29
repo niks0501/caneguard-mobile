@@ -3,9 +3,16 @@
  * profile is `production` (or with `--require-production`) and fails the build
  * before any dependency is installed when the release environment is unsafe:
  * a missing or malformed API URL, or missing crash reporting and symbol upload.
+ *
+ * On the remote EAS production Android build it also requires the Firebase
+ * client config (the GOOGLE_SERVICES_JSON file variable) that FCM push needs.
+ * That check never runs for local EAS CLI config resolution, GitHub Actions
+ * preflights or OTA updates, where the file variable is not written to disk.
  */
 
+const fs = require('node:fs');
 const net = require('node:net');
+const path = require('node:path');
 
 const API_BASE_URL_KEY = 'EXPO_PUBLIC_API_BASE_URL';
 const SENTRY_DSN_KEY = 'EXPO_PUBLIC_SENTRY_DSN';
@@ -243,6 +250,108 @@ function validateSentryUpload(env) {
   );
 }
 
+const GOOGLE_SERVICES_KEY = 'GOOGLE_SERVICES_JSON';
+const GOOGLE_SERVICES_MAX_BYTES = 1024 * 1024;
+const SERVICE_ACCOUNT_KEYS = ['private_key', 'private_key_id', 'client_email'];
+
+function readExpectedAndroidPackage() {
+  const app = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'app.json'), 'utf8'));
+  return app.expo.android.package;
+}
+
+function containsServiceAccountKey(value) {
+  if (Array.isArray(value)) {
+    return value.some(containsServiceAccountKey);
+  }
+  if (value && typeof value === 'object') {
+    return Object.entries(value).some(
+      ([key, child]) => SERVICE_ACCOUNT_KEYS.includes(key) || containsServiceAccountKey(child),
+    );
+  }
+  return false;
+}
+
+/**
+ * Returns a list of problems with the Firebase client config referenced by the
+ * GOOGLE_SERVICES_JSON file variable (empty when valid). Messages are fixed
+ * text: the file path, its contents and any parser error are never included,
+ * so a wrong or sensitive file cannot leak into build logs.
+ */
+function validateFirebaseConfig(env, options = {}) {
+  const value = env[GOOGLE_SERVICES_KEY]?.trim();
+  if (!value) {
+    return [
+      `${GOOGLE_SERVICES_KEY} is required for a production Android build so push notifications can register with Firebase. Configure it as an EAS file variable in the production environment.`,
+    ];
+  }
+  if (value.startsWith('{')) {
+    return [`${GOOGLE_SERVICES_KEY} must be an EAS file variable (a file path), not inline JSON.`];
+  }
+
+  const expectedPackage = options.expectedPackage ?? readExpectedAndroidPackage();
+  let raw;
+  try {
+    const stat = fs.statSync(value);
+    if (!stat.isFile() || stat.size > GOOGLE_SERVICES_MAX_BYTES) {
+      return [`${GOOGLE_SERVICES_KEY} must reference a google-services.json file under 1 MB.`];
+    }
+    raw = fs.readFileSync(value, 'utf8');
+  } catch {
+    return [`${GOOGLE_SERVICES_KEY} does not reference a readable file.`];
+  }
+
+  let config;
+  try {
+    config = JSON.parse(raw);
+  } catch {
+    return [`The ${GOOGLE_SERVICES_KEY} file is not valid JSON.`];
+  }
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    return [`The ${GOOGLE_SERVICES_KEY} file is not a Firebase client configuration.`];
+  }
+
+  if (config.type === 'service_account' || containsServiceAccountKey(config)) {
+    return [
+      `The ${GOOGLE_SERVICES_KEY} file looks like a service account key. Use the Firebase client google-services.json for the Android app; never ship a private key in the app.`,
+    ];
+  }
+
+  const clients = Array.isArray(config.client) ? config.client : [];
+  const hasString = (v) => typeof v === 'string' && v.trim() !== '';
+  const wellFormed =
+    hasString(config.project_info?.project_id) &&
+    clients.length > 0 &&
+    clients.every(
+      (client) =>
+        hasString(client?.client_info?.mobilesdk_app_id) &&
+        hasString(client?.client_info?.android_client_info?.package_name) &&
+        Array.isArray(client?.api_key) &&
+        client.api_key.some((key) => hasString(key?.current_key)),
+    );
+  if (!wellFormed) {
+    return [
+      `The ${GOOGLE_SERVICES_KEY} file is not a valid Firebase client configuration (needs project_info.project_id and, per client, an app id, Android package name and API key).`,
+    ];
+  }
+
+  const packages = clients.map((client) => client.client_info.android_client_info.package_name);
+  if (!packages.includes(expectedPackage)) {
+    return [
+      `The ${GOOGLE_SERVICES_KEY} file has no Firebase client for the Android package "${expectedPackage}". Download google-services.json for that app.`,
+    ];
+  }
+  return [];
+}
+
+/** True only on the remote EAS production Android build worker. */
+function isRemoteProductionAndroidBuild(env) {
+  return (
+    env.EAS_BUILD === 'true' &&
+    env.EAS_BUILD_PROFILE === 'production' &&
+    env.EAS_BUILD_PLATFORM === 'android'
+  );
+}
+
 function validateProductionEnvironment(env, options = {}) {
   return [
     ...validateProductionApiBaseUrl(env[API_BASE_URL_KEY]),
@@ -250,6 +359,7 @@ function validateProductionEnvironment(env, options = {}) {
     // Over-the-air updates ship no native symbols, and the upload token is an
     // EAS secret that `eas env:exec` does not expose, so updates skip it.
     ...(options.skipUpload ? [] : validateSentryUpload(env)),
+    ...(options.requireFirebase ? validateFirebaseConfig(env, options) : []),
   ];
 }
 
@@ -263,6 +373,11 @@ function main(args = process.argv.slice(2), env = process.env) {
 
   const problems = validateProductionEnvironment(env, {
     skipUpload: args.includes('--skip-upload'),
+    // Opt-in with --require-firebase, or implied on the remote EAS production
+    // Android build. GitHub Actions preflights and OTA updates run this script
+    // under `eas env:exec`, where file variables are not materialised.
+    requireFirebase:
+      args.includes('--require-firebase') || isRemoteProductionAndroidBuild(env),
   });
   if (problems.length > 0) {
     console.error(
@@ -280,6 +395,8 @@ if (require.main === module) {
 module.exports = {
   isPublicHostname,
   main,
+  isRemoteProductionAndroidBuild,
+  validateFirebaseConfig,
   validateProductionApiBaseUrl,
   validateProductionEnvironment,
   validateSentryDsn,

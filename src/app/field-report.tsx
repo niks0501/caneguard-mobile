@@ -39,6 +39,7 @@ import {
   Typography,
 } from '@/constants/theme';
 import {
+  FARMER_LINK_COPY,
   FIELD_REPORT_COPY,
   FIELD_REPORT_STEP_TITLES,
   FIELD_SURVEY_COPY,
@@ -67,6 +68,8 @@ import {
 import { returnToTab } from '@/features/navigation/returnToTab';
 import { BarangayPicker } from '@/features/reports/components/BarangayPicker';
 import { ReportSurveyCard } from '@/features/reports/components/ReportSurveyCard';
+import { FarmerLinkPicker } from '@/features/reports/components/FarmerLinkPicker';
+import { linkedFarmerOf, type LinkedFarmer } from '@/features/reports/domain/linkedFarmer';
 import { PossibleRecentMatchWarning } from '@/features/reports/components/PossibleRecentMatchWarning';
 import { RegionPicker } from '@/features/reports/components/RegionPicker';
 import { formatDecimalInput, parseDecimalInput } from '@/features/reports/domain/decimalInput';
@@ -217,6 +220,9 @@ interface FieldReportFormValues {
   farmerOrFarmOwnerName: string;
   fieldNotes?: string;
   fieldSurveyClientUuid?: string | null;
+  farmerUserUuid?: string | null;
+  farmerUserName?: string | null;
+  farmerUserBarangay?: string | null;
   mismatchReported: boolean | null;
   reporterObservationText: string;
   reporterSuspectedCondition: string;
@@ -269,7 +275,7 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
 
   const report = useFieldReportDraft(scanRecordId, true, defaultRegion);
   const record = useScanRecordDetails(scanRecordId);
-  const { user } = useAuth();
+  const { session, user } = useAuth();
   const sync = useSync();
   const authorityStatus = useAuthorityReviewStatus(
     report.data?.authoringState === 'finalized' &&
@@ -292,6 +298,8 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
   // Form values in component state so they survive step transitions
   const [loadedReportId, setLoadedReportId] = useState<string | null>(null);
   const [farmerName, setFarmerName] = useState(report.data?.farmerOrFarmOwnerName ?? '');
+  // The optional registered farmer; the free-text name above is never overwritten by it.
+  const [farmerUser, setFarmerUser] = useState<LinkedFarmer | null>(linkedFarmerOf(report.data));
   // '' stored on the report is the explicit "Owner not known" answer (sent as null).
   const [ownerUnknown, setOwnerUnknown] = useState(report.data?.farmerOrFarmOwnerName === '');
   const [barangay, setBarangay] = useState(report.data?.barangay ?? '');
@@ -425,6 +433,7 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
       caneClass: report.data.caneClass ?? '',
       cropAge: report.data.cropAge ?? '',
       farmerName: report.data.farmerOrFarmOwnerName ?? '',
+      farmerUser: linkedFarmerOf(report.data),
       ownerUnknown: report.data.farmerOrFarmOwnerName === '',
       mismatchReported: report.data.mismatchReported,
       municipality: report.data.municipality ?? defaultRegion?.municipality ?? '',
@@ -436,6 +445,7 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
       variety: report.data.sugarcaneVariety ?? '',
     };
     setFarmerName(persistedValues.farmerName);
+    setFarmerUser(persistedValues.farmerUser ?? null);
     setOwnerUnknown(persistedValues.ownerUnknown === true);
     setBarangay(persistedValues.barangay);
     setProvince(persistedValues.province);
@@ -496,6 +506,8 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
         if (currentSurvey) setMeasurementSource({ revision: currentRevision, uuid: currentSurvey.clientUuid });
       }
       setFarmerName(saved.farmerName);
+      // A checkpoint from before the picker has no farmer; keep what the draft row holds.
+      setFarmerUser(saved.farmerUser === undefined ? linkedFarmerOf(report.data) : saved.farmerUser);
       setOwnerUnknown(saved.ownerUnknown === true);
       setBarangay(saved.barangay);
       setProvince(saved.province || defaultRegion?.province || '');
@@ -539,6 +551,7 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
       caneClass,
       cropAge,
       farmerName: farmerName,
+      farmerUser,
       ownerUnknown,
       mismatchReported: mismatchDraft.mismatchReported,
       municipality,
@@ -562,6 +575,7 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
       cropAge,
       currentStep,
       farmerName,
+      farmerUser,
       ownerUnknown,
       mismatchDraft.mismatchReported,
       mismatchDraft.reporterObservationText,
@@ -778,6 +792,14 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
       caneClass,
       fieldNotes: notes,
       fieldSurveyClientUuid: attachedSurveyUuid,
+      // Only sent when a farmer is chosen, or to remove one the draft already holds.
+      ...(farmerUser || report.data?.farmerUserUuid
+        ? {
+            farmerUserUuid: farmerUser?.uuid ?? null,
+            farmerUserName: farmerUser?.name ?? null,
+            farmerUserBarangay: farmerUser?.barangay ?? null,
+          }
+        : {}),
       mismatchReported: mismatchDraft.mismatchReported,
       reporterObservationText: mismatchDraft.reporterObservationText,
       reporterSuspectedCondition: mismatchDraft.reporterSuspectedCondition,
@@ -1710,6 +1732,15 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
                             }}>
                             Owner not known
                           </AppButton>
+                          <FarmerLinkPicker
+                            barangay={barangay}
+                            chosen={farmerUser}
+                            disabled={isFinalized || report.saving || report.finalizing}
+                            isOnline={sync.isOnline}
+                            onChoose={setFarmerUser}
+                            onRemove={() => setFarmerUser(null)}
+                            token={session?.token ?? null}
+                          />
                           </View>
                           <ReportSurveyCard
                             attachedSurvey={attachedSurvey}
@@ -3118,11 +3149,26 @@ function NeedsAttentionCard({
 
 function FinalizedReportSummary({ fieldReport }: { fieldReport: FieldReport }) {
   const theme = useTheme();
+  const linkedFarmer = linkedFarmerOf(fieldReport);
   return (
     <View
       testID="field-report.submission-section"
       style={[styles.formCard, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}>
       <EvidenceRow label="Farmer or farm reference" value={fieldReport.farmerOrFarmOwnerName === '' ? 'Owner not known' : (fieldReport.farmerOrFarmOwnerName ?? 'Not provided')} />
+      {linkedFarmer ? (
+        <EvidenceRow
+          label={FARMER_LINK_COPY.reviewLabel}
+          value={linkedFarmer.barangay ? `${linkedFarmer.name}, ${linkedFarmer.barangay}` : linkedFarmer.name}
+        />
+      ) : null}
+      {linkedFarmer && fieldReport.farmerLinkRejectedAt ? (
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[styles.helpText, { color: theme.warning }]}
+          testID="field-report.farmer-link-rejected">
+          {FARMER_LINK_COPY.rejectedNote}
+        </Text>
+      ) : null}
       <EvidenceRow label="Area" value={`${fieldReport.barangay ?? 'Not provided'}, ${fieldReport.municipality}, ${fieldReport.province}`} />
       <EvidenceRow
         label="Total plot"
@@ -3459,6 +3505,7 @@ function checkpointSignature(
     checkpoint.caneClass,
     checkpoint.cropAge,
     checkpoint.farmerName,
+    checkpoint.farmerUser ? [checkpoint.farmerUser.uuid, checkpoint.farmerUser.name, checkpoint.farmerUser.barangay] : null,
     checkpoint.ownerUnknown ?? false,
     checkpoint.mismatchReported,
     checkpoint.municipality,

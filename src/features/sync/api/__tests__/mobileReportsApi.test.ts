@@ -59,4 +59,33 @@ describe('mobile Field Report API', () => {
     jest.mocked(apiRequest).mockRejectedValueOnce(conflict);
     await expect(uploadMobileReport(form, 'secure-token')).rejects.toBe(conflict);
   });
+
+  describe('FARMER_LINK_REJECTED warning', () => {
+    const body = (warnings: unknown) => ({
+      data: { identity: { uuid: 'server-report-uuid' } },
+      meta: { warnings },
+    });
+
+    it('still succeeds and reports that the farmer link was not saved', async () => {
+      jest.mocked(apiRequest).mockResolvedValueOnce(
+        body([{ code: 'FARMER_LINK_REJECTED', message: 'Not linked.' }]),
+      );
+      await expect(uploadMobileReport(new FormData(), 'secure-token')).resolves.toEqual({
+        remoteId: 'server-report-uuid',
+        farmerLinkRejected: true,
+      });
+    });
+
+    it.each([
+      ['no warnings', undefined],
+      ['an unrelated warning', [{ code: 'SOMETHING_ELSE' }]],
+      ['a malformed warnings value', 'FARMER_LINK_REJECTED'],
+      ['null entries', [null, 4]],
+    ])('adds no flag for %s', async (_name, warnings) => {
+      jest.mocked(apiRequest).mockResolvedValueOnce(body(warnings));
+      await expect(uploadMobileReport(new FormData(), 'secure-token')).resolves.toEqual({
+        remoteId: 'server-report-uuid',
+      });
+    });
+  });
 });

@@ -96,6 +96,30 @@ export const UNFINISHED_COPY = {
   plotLead: 'Finish your plot boundary',
 } as const;
 
+/**
+ * Linking a registered farmer to a report (inspector screens are English only). The farmer's
+ * name and barangay are the only things ever shown; the free-text farmer field is separate.
+ */
+export const FARMER_LINK_COPY = {
+  title: 'Link a registered farmer (optional)',
+  hint: 'Search by name. The farmer then gets the office advice for this visit.',
+  searchLabel: 'Search registered farmers',
+  searchPlaceholder: 'Type at least 3 letters of the name',
+  needBarangay: 'Choose the barangay first. The search only looks in that barangay.',
+  keepTyping: 'Type at least 3 letters to search.',
+  searching: 'Searching…',
+  noResults: 'No registered farmer found in this barangay. You can still type the name above.',
+  offline: 'You can link a farmer later; the office can also do it.',
+  throttled: 'Too many searches. Wait a moment and try again.',
+  unavailable: 'The search is not available right now. You can link a farmer later; the office can also do it.',
+  resultLabel: (name: string, barangay: string) => `${name}, ${barangay}. Link this farmer`,
+  chipLabel: (name: string, barangay: string) => `Linked farmer: ${name}, ${barangay}`,
+  removeLabel: (name: string) => `Remove linked farmer ${name}`,
+  linkedHeading: 'Linked farmer',
+  reviewLabel: 'Registered farmer',
+  rejectedNote: 'The farmer link was not saved; the office can link it.',
+} as const;
+
 /** Office requests for details the inspector skipped on a sent report. */
 export const DETAIL_REQUEST_COPY = {
   cardTitle: 'The office asked for details',

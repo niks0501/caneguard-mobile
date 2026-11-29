@@ -8,6 +8,7 @@ import {
   MODEL_LABELS,
   MODEL_V2_LABELS,
 } from '@/features/detection/constants/modelContract';
+import { parseLinkedFarmer } from '@/features/reports/domain/linkedFarmer';
 import { isValidSubmissionImageMetadata } from '@/features/sync/constants/mobileReportUploadContract';
 import type {
   CreateFieldReportDraftInput,
@@ -108,6 +109,38 @@ export function validateManualMapLocationInput(
   validateUtcTimestamp(input.updatedAt);
 }
 
+/**
+ * The linked farmer is all-or-nothing: a valid uuid keeps its display name and barangay;
+ * null (or no uuid) clears all three. An omitted uuid leaves the saved link alone.
+ */
+function normalizeFarmerUserLink(input: {
+  farmerUserUuid?: string | null;
+  farmerUserName?: string | null;
+  farmerUserBarangay?: string | null;
+}): {
+  farmerUserUuid?: string | null;
+  farmerUserName?: string | null;
+  farmerUserBarangay?: string | null;
+} {
+  if (input.farmerUserUuid === undefined) return {};
+  if (input.farmerUserUuid === null) {
+    return { farmerUserUuid: null, farmerUserName: null, farmerUserBarangay: null };
+  }
+  const farmer = parseLinkedFarmer({
+    uuid: input.farmerUserUuid,
+    name: input.farmerUserName,
+    barangay: input.farmerUserBarangay ?? '',
+  });
+  if (!farmer) {
+    throw new StorageError('INVALID_FIELD_REPORT', 'The linked farmer is not valid.');
+  }
+  return {
+    farmerUserUuid: farmer.uuid,
+    farmerUserName: farmer.name,
+    farmerUserBarangay: farmer.barangay || null,
+  };
+}
+
 export function normalizeFinalizeFieldReportInput(
   input: FinalizeFieldReportInput,
 ): {
@@ -124,6 +157,9 @@ export function normalizeFinalizeFieldReportInput(
   fieldNotes: string | null;
   /** Omitted keeps the saved link; null detaches it. */
   fieldSurveyClientUuid?: string | null;
+  farmerUserUuid?: string | null;
+  farmerUserName?: string | null;
+  farmerUserBarangay?: string | null;
   mismatchReported: boolean | null;
   reporterObservationText: string | null;
   reporterSuspectedCondition: string | null;
@@ -166,6 +202,13 @@ export function normalizeFinalizeFieldReportInput(
     ...(values.fieldSurveyClientUuid === undefined
       ? {}
       : { fieldSurveyClientUuid: values.fieldSurveyClientUuid }),
+    ...(values.farmerUserUuid === undefined
+      ? {}
+      : {
+          farmerUserUuid: values.farmerUserUuid,
+          farmerUserName: values.farmerUserName ?? null,
+          farmerUserBarangay: values.farmerUserBarangay ?? null,
+        }),
     mismatchReported: values.mismatchReported ?? null,
     reporterObservationText: values.reporterObservationText ?? null,
     reporterSuspectedCondition: values.reporterSuspectedCondition ?? null,
@@ -342,6 +385,9 @@ export function normalizeFieldReportDraftInput(
   farmerOrFarmOwnerName?: string | null;
   fieldNotes?: string | null;
   fieldSurveyClientUuid?: string | null;
+  farmerUserUuid?: string | null;
+  farmerUserName?: string | null;
+  farmerUserBarangay?: string | null;
   mismatchReported?: boolean | null;
   reporterObservationText?: string | null;
   reporterSuspectedCondition?: string | null;
@@ -412,6 +458,7 @@ export function normalizeFieldReportDraftInput(
     ...(input.fieldSurveyClientUuid === undefined
       ? {}
       : { fieldSurveyClientUuid: normalizeOptionalText(input.fieldSurveyClientUuid, 64) }),
+    ...normalizeFarmerUserLink(input),
     ...(input.mismatchReported === undefined
       ? {}
       : { mismatchReported: normalizeMismatchReported(input.mismatchReported) }),

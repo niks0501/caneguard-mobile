@@ -465,4 +465,29 @@ describe('Field Report multipart mapper', () => {
     ).toThrow(expect.objectContaining({ code: 'INVALID_LOCAL_RECORD' }));
   });
 
+
+  describe('registered farmer link (v3 farmer_user_uuid)', () => {
+    const FARMER_UUID = '0b6f5a3e-4d6a-4a83-9f1e-3f6d2c1a9b10';
+    const values = (report: FieldReport) =>
+      new Map((map(report) as unknown as { _parts: [string, unknown][] })._parts);
+
+    it('sends farmer_user_uuid only when a farmer was chosen', () => {
+      expect(values(REPORT).has('farmer_user_uuid')).toBe(false);
+      expect(values({ ...REPORT, farmerUserUuid: null }).has('farmer_user_uuid')).toBe(false);
+      expect(
+        values({ ...REPORT, farmerUserUuid: FARMER_UUID, farmerUserName: 'Ana Reyes', farmerUserBarangay: 'Wawa' })
+          .get('farmer_user_uuid'),
+      ).toBe(FARMER_UUID);
+    });
+
+    it('keeps the free-text farmer name as typed and never sends the linked name or barangay', () => {
+      const form = values({ ...REPORT, farmerUserUuid: FARMER_UUID, farmerUserName: 'Ana Reyes', farmerUserBarangay: 'Wawa' });
+      expect(form.get('farmer_or_farm_owner_name')).toBe('Maria Santos');
+      expect([...form.values()]).not.toContain('Ana Reyes');
+    });
+
+    it('does not send a malformed stored uuid', () => {
+      expect(values({ ...REPORT, farmerUserUuid: 'not-a-uuid' }).has('farmer_user_uuid')).toBe(false);
+    });
+  });
 });

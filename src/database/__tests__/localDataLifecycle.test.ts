@@ -155,6 +155,7 @@ const MIGRATIONS = [
   '0043_measured_zero_plot_area.sql',
   '0044_detail_requests.sql',
   '0045_notification_phase2_state.sql',
+  '0046_farmer_user_link.sql',
 ] as const;
 
 function readMigration(filename: string): string {

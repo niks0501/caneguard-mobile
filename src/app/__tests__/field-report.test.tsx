@@ -36,6 +36,9 @@ interface FormValues {
   farmerOrFarmOwnerName: string;
   fieldNotes?: string;
   fieldSurveyClientUuid?: string | null;
+  farmerUserUuid?: string | null;
+  farmerUserName?: string | null;
+  farmerUserBarangay?: string | null;
   mismatchReported: boolean | null;
   reporterObservationText: string;
   reporterSuspectedCondition: string;
@@ -222,8 +225,14 @@ jest.mock('@/features/sync/hooks/useSync', () => ({
     syncNow: mockSyncNow,
   }),
 }));
+const mockLookup = jest.fn();
+jest.mock('@/features/reports/api/farmerLookupApi', () => ({
+  ...jest.requireActual('@/features/reports/api/farmerLookupApi'),
+  lookupFarmers: (...args: unknown[]) => mockLookup(...args),
+}));
 jest.mock('@/features/auth/hooks/useAuth', () => ({
   useAuth: () => ({
+    session: { token: 'inspector-token' },
     user: {
       uuid: 'a66e3cc9-6c21-4c66-98e2-f63eb0b2ff17',
       name: 'Ana Reyes',
@@ -3818,6 +3827,150 @@ describe('FieldReportScreen', () => {
       } finally {
         jest.useRealTimers();
       }
+    });
+  });
+
+  describe('Link a registered farmer', () => {
+    const ANA = { uuid: '0b6f5a3e-4d6a-4a83-9f1e-3f6d2c1a9b10', name: 'Ana Reyes', barangay: 'Wawa' };
+    const LINKED = {
+      farmerUserUuid: ANA.uuid,
+      farmerUserName: ANA.name,
+      farmerUserBarangay: ANA.barangay,
+    };
+
+    beforeEach(() => {
+      mockLookup.mockReset();
+      mockLookup.mockResolvedValue([ANA]);
+    });
+
+    async function searchAndChoose(): Promise<void> {
+      jest.useFakeTimers();
+      try {
+        await act(async () => {
+          fireEvent.changeText(screen.getByTestId('field-report.farmer-link.search'), 'Ana');
+        });
+        await act(async () => {
+          jest.advanceTimersByTime(500);
+        });
+      } finally {
+        jest.useRealTimers();
+      }
+      await act(async () => {
+        fireEvent.press(screen.getByTestId(`field-report.farmer-link.result.${ANA.uuid}`));
+      });
+    }
+
+    it('sits beside the free-text farmer field and searches only the report barangay', async () => {
+      mockDraftState = { ...mockDraftState, data: draft({ barangay: 'Wawa' }) };
+      await render(<FieldReportScreen />);
+      await goToStep(1);
+      expect(screen.getByTestId('field-report.farmer-name-input')).toBeOnTheScreen();
+      expect(screen.getByTestId('field-report.farmer-link')).toBeOnTheScreen();
+
+      await searchAndChoose();
+      expect(mockLookup).toHaveBeenCalledWith(
+        expect.objectContaining({ barangay: 'Wawa', query: 'Ana', token: 'inspector-token' }),
+      );
+      expect(screen.getByTestId('field-report.farmer-link.chip')).toBeOnTheScreen();
+    });
+
+    it('saves the chosen farmer and never overwrites the typed farmer name', async () => {
+      mockDraftState = { ...mockDraftState, data: draft({ barangay: 'Wawa' }) };
+      await render(<FieldReportScreen />);
+      await goToStep(1);
+      await act(async () => {
+        fireEvent.changeText(screen.getByTestId('field-report.farmer-name-input'), 'Maria Santos');
+      });
+      await searchAndChoose();
+      expect(screen.getByTestId('field-report.farmer-name-input')).toHaveProp('value', 'Maria Santos');
+      await keepDraft();
+
+      expect(mockSave).toHaveBeenCalledWith(
+        expectFormValues({ barangay: 'Wawa', farmerOrFarmOwnerName: 'Maria Santos', ...LINKED }),
+      );
+    });
+
+    it('sends no farmer fields when none was chosen', async () => {
+      mockDraftState = { ...mockDraftState, data: draft({ barangay: 'Wawa' }) };
+      await render(<FieldReportScreen />);
+      await goToStep(1);
+      await keepDraft();
+      const saved = (mockSave.mock.calls[0] as unknown as [Record<string, unknown>])[0];
+      expect(saved).not.toHaveProperty('farmerUserUuid');
+    });
+
+    it('restores a farmer kept in the draft and removes it with the chip', async () => {
+      mockDraftState = {
+        ...mockDraftState,
+        data: draft({ barangay: 'Wawa', farmerOrFarmOwnerName: 'Maria Santos', ...LINKED }),
+      };
+      await render(<FieldReportScreen />);
+      await goToStep(1);
+      expect(screen.getByLabelText('Linked farmer: Ana Reyes, Wawa')).toBeOnTheScreen();
+
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('field-report.farmer-link.remove'));
+      });
+      await keepDraft();
+      expect(mockSave).toHaveBeenCalledWith(
+        expectFormValues({
+          barangay: 'Wawa',
+          farmerOrFarmOwnerName: 'Maria Santos',
+          farmerUserUuid: null,
+          farmerUserName: null,
+          farmerUserBarangay: null,
+        }),
+      );
+    });
+
+    it('does not block finishing offline and keeps a farmer chosen while online', async () => {
+      mockIsOnline = false;
+      mockDraftState = { ...mockDraftState, data: draft({ barangay: 'Wawa', ...LINKED }) };
+      await render(<FieldReportScreen />);
+      await goToStep(1);
+      expect(screen.getByTestId('field-report.farmer-link.chip')).toBeOnTheScreen();
+      await keepDraft();
+      expect(mockSave).toHaveBeenCalledWith(expect.objectContaining(LINKED));
+    });
+
+    it('sends the farmer with finalize', async () => {
+      mockFinalize.mockResolvedValueOnce(draft({ authoringState: 'finalized', syncStatus: 'pending' }));
+      mockDraftState = { ...mockDraftState, data: draft({ barangay: 'Wawa', ...LINKED }) };
+      await render(<FieldReportScreen />);
+      await goToStep(3);
+      await act(async () => {
+        fireEvent.press(screen.getByLabelText('Finalize Field Report'));
+      });
+      await fireEvent.press(screen.getByTestId('field-report.confirm-finalize'));
+      expect(mockFinalize).toHaveBeenCalledWith(expect.objectContaining(LINKED));
+    });
+
+    it('shows the chosen farmer on the review of a finished report', async () => {
+      mockDraftState = {
+        ...mockDraftState,
+        data: draft({ authoringState: 'finalized', syncStatus: 'pending', barangay: 'Wawa', ...LINKED }),
+      };
+      await render(<FieldReportScreen />);
+      expect(screen.getByText('Registered farmer')).toBeOnTheScreen();
+      expect(screen.getByText('Ana Reyes, Wawa')).toBeOnTheScreen();
+      expect(screen.queryByTestId('field-report.farmer-link-rejected')).not.toBeOnTheScreen();
+    });
+
+    it('shows a non-blocking note on the sent report when the server did not save the link', async () => {
+      mockDraftState = {
+        ...mockDraftState,
+        data: draft({
+          authoringState: 'finalized',
+          syncStatus: 'synced',
+          barangay: 'Wawa',
+          farmerLinkRejectedAt: '2026-08-10T04:00:02.000Z',
+          ...LINKED,
+        }),
+      };
+      await render(<FieldReportScreen />);
+      expect(screen.getByTestId('field-report.farmer-link-rejected')).toHaveTextContent(
+        'The farmer link was not saved; the office can link it.',
+      );
     });
   });
 });

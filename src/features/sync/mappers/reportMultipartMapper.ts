@@ -11,6 +11,7 @@ import {
   getSubmissionImageUri,
   managedImageExists,
 } from '@/features/records/services/scanImageStorage';
+import { isFarmerUserUuid } from '@/features/reports/domain/linkedFarmer';
 import type { FieldReportUploadRecord } from '@/features/reports/data/fieldReportSyncRepository';
 import {
   isValidSubmissionImageMetadata,
@@ -88,6 +89,11 @@ export function mapFieldReportToMultipart(
   form.append('scan_record_client_uuid', scanRecord.id);
   if (report.fieldSurveyClientUuid) {
     form.append('field_survey_client_uuid', report.fieldSurveyClientUuid);
+  }
+  // Optional registered-farmer link; the v3 contract accepts it, and the server may decline it
+  // without failing the report (FARMER_LINK_REJECTED). The free-text farmer name is sent as before.
+  if (report.farmerUserUuid && isFarmerUserUuid(report.farmerUserUuid)) {
+    form.append('farmer_user_uuid', report.farmerUserUuid);
   }
   form.append('image_source_type', scanRecord.imageSourceType);
   appendNumber(form, 'source_width', scanRecord.sourceWidth);

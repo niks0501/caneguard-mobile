@@ -5,6 +5,7 @@ import {
   saveLocalDraft,
 } from '@/database/localDraftRepository';
 import type { MeasurementProvenance } from '@/database/schema';
+import { parseLinkedFarmer, type LinkedFarmer } from '@/features/reports/domain/linkedFarmer';
 import { requireOwnerIdentity } from '@/database/ownerIdentity';
 
 export const FIELD_REPORT_FORM_DRAFT_KIND = 'field_report' as const;
@@ -23,6 +24,8 @@ export interface FieldReportFormCheckpoint {
   caneClass: string;
   cropAge: string;
   farmerName: string;
+  /** The registered farmer chosen with the picker; the free-text name above is separate. */
+  farmerUser?: LinkedFarmer | null;
   ownerUnknown?: boolean;
   mismatchReported: boolean | null;
   municipality: string;
@@ -137,6 +140,7 @@ function parseFieldReportFormCheckpoint(
     caneClass: boundedText(value.caneClass, MAX_SHORT_TEXT),
     cropAge: boundedText(value.cropAge, MAX_SHORT_TEXT),
     farmerName: boundedText(value.farmerName, MAX_SHORT_TEXT),
+    farmerUser: parseLinkedFarmer(value.farmerUser),
     ownerUnknown: value.ownerUnknown === true,
     mismatchReported: value.mismatchReported ?? null,
     municipality: boundedText(value.municipality, MAX_SHORT_TEXT),

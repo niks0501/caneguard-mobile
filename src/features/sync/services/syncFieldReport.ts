@@ -77,7 +77,11 @@ export async function syncFieldReport({
         const syncedAt = now().toISOString();
         const result: SyncResult = { reportId, remoteId: uploaded.remoteId, status: 'synced' };
         onOutcome?.(result);
-        await repository.markSynced(reportId, uploaded.remoteId, syncedAt);
+        if (uploaded.farmerLinkRejected) {
+          await repository.markSynced(reportId, uploaded.remoteId, syncedAt, { farmerLinkRejected: true });
+        } else {
+          await repository.markSynced(reportId, uploaded.remoteId, syncedAt);
+        }
         return result;
       } catch (error: unknown) {
         const syncError = toSyncError(error, { endpoint: 'report' });

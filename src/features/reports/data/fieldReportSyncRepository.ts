@@ -35,7 +35,12 @@ export interface FieldReportSyncRepository {
     options: FindSyncCandidatesOptions,
   ): Promise<FieldReport[]>;
   markFailed(reportId: string, errorCode: string, attemptedAt: string): Promise<void>;
-  markSynced(reportId: string, remoteId: string, syncedAt: string): Promise<void>;
+  markSynced(
+    reportId: string,
+    remoteId: string,
+    syncedAt: string,
+    outcome?: { farmerLinkRejected?: boolean },
+  ): Promise<void>;
   markSyncing(reportId: string, attemptedAt: string): Promise<number>;
   releaseClaim(reportId: string): Promise<void>;
   resetStaleSyncingReports(staleBefore: string): Promise<void>;
@@ -60,8 +65,8 @@ export function createFieldReportSyncRepository(
       ),
     markFailed: (id, code, at) =>
       markFieldReportFailed(database, id, submitterIdentity, code, at).then(() => undefined),
-    markSynced: (id, remoteId, at) =>
-      markFieldReportSynced(database, id, submitterIdentity, remoteId, at).then(() => undefined),
+    markSynced: (id, remoteId, at, outcome) =>
+      markFieldReportSynced(database, id, submitterIdentity, remoteId, at, outcome).then(() => undefined),
     markSyncing: (id, at) =>
       markFieldReportSyncing(database, id, submitterIdentity, at),
     releaseClaim: (id) =>
@@ -281,6 +286,7 @@ export async function markFieldReportSynced(
   submitterIdentity: string,
   remoteId: string,
   syncedAt: string,
+  outcome: { farmerLinkRejected?: boolean } = {},
 ): Promise<number> {
   return updateSyncState(
     database,
@@ -290,6 +296,8 @@ export async function markFieldReportSynced(
       remoteId,
       lastSyncedAt: syncedAt,
       lastSyncErrorCode: null,
+      // The server kept the report but not the farmer link; the sent report shows a note.
+      ...(outcome.farmerLinkRejected ? { farmerLinkRejectedAt: syncedAt } : {}),
       updatedAt: syncedAt,
     },
     SYNC_TRANSITIONS.synced,

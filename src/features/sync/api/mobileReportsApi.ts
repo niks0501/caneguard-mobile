@@ -5,6 +5,7 @@ import {
 } from '@/features/shared/api/apiClient';
 
 interface MobileReportResponse {
+  meta?: { warnings?: unknown };
   data?: {
     identity?: MobileReportIdentity;
   };
@@ -19,7 +20,7 @@ interface MobileReportIdentity {
 export async function uploadMobileReport(
   form: FormData,
   token: string,
-): Promise<{ remoteId: string }> {
+): Promise<{ remoteId: string; farmerLinkRejected?: true }> {
   let response: MobileReportResponse;
   try {
     response = await apiRequest<MobileReportResponse>(
@@ -59,7 +60,26 @@ export async function uploadMobileReport(
       'The mobile report response did not include identity.uuid.',
     );
   }
-  return { remoteId };
+  // The server accepts the report even when it declines the farmer link; that is a note, never a failure.
+  return { remoteId, ...(hasFarmerLinkRejected(response) ? { farmerLinkRejected: true as const } : {}) };
+}
+
+/** True when `meta.warnings` carries FARMER_LINK_REJECTED. Anything unreadable counts as no warning. */
+export function hasFarmerLinkRejected(response: unknown): boolean {
+  try {
+    const warnings = (response as MobileReportResponse | null)?.meta?.warnings;
+    return (
+      Array.isArray(warnings) &&
+      warnings.some(
+        (warning) =>
+          typeof warning === 'object' &&
+          warning !== null &&
+          (warning as { code?: unknown }).code === 'FARMER_LINK_REJECTED',
+      )
+    );
+  } catch {
+    return false;
+  }
 }
 
 function readRemoteId(response: unknown): string | null {

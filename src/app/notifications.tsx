@@ -1,16 +1,17 @@
 import { Feather } from '@expo/vector-icons';
 import { FlashList, type ListRenderItemInfo } from '@shopify/flash-list';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { LayoutChangeEvent } from 'react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BrandedScreenHeader } from '@/components/ui/BrandedScreenHeader';
-import { FARMER_COPY } from '@/constants/copy';
 import { Layout, Radius, Spacing, Typography } from '@/constants/theme';
 import { NotificationFilterChips } from '@/features/notifications/components/NotificationFilterChips';
 import {
   NotificationDayHeader,
   NotificationRow,
+  type NotificationRowActions,
 } from '@/features/notifications/components/NotificationRow';
 import { UndoSnackbar } from '@/features/notifications/components/UndoSnackbar';
 import {
@@ -19,17 +20,22 @@ import {
   type NotificationFilter,
 } from '@/features/notifications/domain/notificationFilters';
 import { buildInboxItems, type InboxItem } from '@/features/notifications/domain/notificationTime';
+import { useArchiveUndo } from '@/features/notifications/hooks/useArchiveUndo';
 import { useMarkAllReadUndo } from '@/features/notifications/hooks/useMarkAllReadUndo';
 import { useNow } from '@/features/notifications/hooks/useNow';
 import { useOfficeUpdatesInbox } from '@/features/notifications/providers/OfficeUpdatesProvider';
 import { useTheme } from '@/hooks/use-theme';
-import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
+import { useFarmerCopy, useOptionalLanguage } from '@/providers/LanguagePreferenceProvider';
+
+/** One snackbar is a 44pt Undo button inside a rounded bar. */
+const SNACKBAR_FALLBACK_HEIGHT = 44;
 
 /** The whole cached office-update history, filterable and grouped by day. */
 export default function NotificationsScreen() {
   const theme = useTheme();
   const copy = useFarmerCopy().officeUpdates;
-  const isEnglish = copy === FARMER_COPY.en.officeUpdates;
+  // The server's own error text is English; any other language shows its own copy.
+  const isEnglish = useOptionalLanguage() === 'en';
   const inbox = useOfficeUpdatesInbox();
   const { registerInboxScreen } = inbox;
   const [filter, setFilter] = useState<NotificationFilter>('all');
@@ -37,13 +43,47 @@ export default function NotificationsScreen() {
   const markAll = useMarkAllReadUndo({
     markAllRead: inbox.markAllRead,
     notifications: inbox.notifications,
+    snapshotBefore: inbox.capable ? inbox.syncBefore : null,
   });
+  const archiveUndo = useArchiveUndo({ archive: inbox.archive, unarchive: inbox.unarchive });
+  const { capable, setRead } = inbox;
+  const rowActions = useMemo<NotificationRowActions | undefined>(
+    () =>
+      capable
+        ? {
+            archive: archiveUndo.archiveItems,
+            setRead: (rows, isRead) => {
+              for (const row of rows) void setRead(row.id, isRead);
+            },
+          }
+        : undefined,
+    [archiveUndo.archiveItems, capable, setRead],
+  );
+  const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(new Set());
+  const toggleExpanded = useCallback((key: string) => {
+    setExpandedKeys((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+  // The snackbars float over the list; the list keeps enough room under its last row to clear them.
+  const [snackbarHeight, setSnackbarHeight] = useState(0);
+  const snackbarVisible = markAll.undoable || archiveUndo.undoable;
+  const listBottomPadding = snackbarVisible
+    ? Math.max(snackbarHeight, SNACKBAR_FALLBACK_HEIGHT) + Spacing.lg * 2
+    : Spacing['2xl'];
+  const onSnackbarLayout = useCallback(
+    (event: LayoutChangeEvent) => setSnackbarHeight(event.nativeEvent.layout.height),
+    [],
+  );
 
   useEffect(() => registerInboxScreen(), [registerInboxScreen]);
 
   const counts = useMemo(() => countNotificationsByFilter(markAll.notifications), [markAll.notifications]);
   const items = useMemo(
-    () => buildInboxItems(filterNotifications(markAll.notifications, filter), now, copy),
+    () => buildInboxItems(filterNotifications(markAll.notifications, filter), now, copy, { group: true }),
     [copy, filter, markAll.notifications, now],
   );
   const { destinations, onNotificationPress } = inbox;
@@ -54,14 +94,20 @@ export default function NotificationsScreen() {
         <NotificationDayHeader label={item.label} />
       ) : (
         <NotificationRow
+          backgroundColor={theme.background}
           destination={destinations.get(item.notification.id)}
+          expanded={item.group ? expandedKeys.has(item.group.key) : false}
+          group={item.group}
+          more={item.more}
           notification={item.notification}
           onPress={onNotificationPress}
+          onToggleExpanded={toggleExpanded}
+          rowActions={rowActions}
           showDivider={!item.first}
           timeLabel={item.timeLabel}
         />
       ),
-    [destinations, onNotificationPress],
+    [destinations, expandedKeys, onNotificationPress, rowActions, theme.background, toggleExpanded],
   );
 
   const unreadCount = markAll.unreadCount;
@@ -119,9 +165,9 @@ export default function NotificationsScreen() {
       <BrandedScreenHeader title={copy.screenTitle} subtitle={copy.title} />
       <View style={styles.body}>
         <FlashList
-          contentContainerStyle={styles.content}
+          contentContainerStyle={[styles.content, { paddingBottom: listBottomPadding }]}
           data={items}
-          extraData={destinations}
+          extraData={{ destinations, expandedKeys, rowActions }}
           getItemType={(item) => item.type}
           keyExtractor={(item) => item.key}
           ListEmptyComponent={
@@ -140,9 +186,18 @@ export default function NotificationsScreen() {
           showsVerticalScrollIndicator={false}
           testID="notifications.list"
         />
-        {markAll.undoable ? (
-          <View style={styles.snackbar}>
-            <UndoSnackbar message={copy.markedRead} onUndo={markAll.undo} />
+        {snackbarVisible ? (
+          <View onLayout={onSnackbarLayout} style={styles.snackbar} testID="notifications.snackbars">
+            {markAll.undoable ? (
+              <UndoSnackbar message={copy.markedRead} onUndo={markAll.undo} />
+            ) : null}
+            {archiveUndo.undoable ? (
+              <UndoSnackbar
+                message={copy.archived}
+                onUndo={archiveUndo.undo}
+                undoLabel={copy.undoArchiveLabel}
+              />
+            ) : null}
           </View>
         ) : null}
       </View>
@@ -153,7 +208,7 @@ export default function NotificationsScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   body: { alignSelf: 'center', flex: 1, maxWidth: Layout.mobileMaxWidth, width: '100%' },
-  content: { paddingBottom: Spacing['2xl'], paddingHorizontal: Spacing.lg },
+  content: { paddingHorizontal: Spacing.lg },
   listHeader: { gap: Spacing.sm, paddingBottom: Spacing.sm, paddingTop: Spacing.md },
   summaryRow: { alignItems: 'center', flexDirection: 'row', gap: Spacing.sm },
   summary: { ...Typography.caption, flex: 1 },
@@ -169,6 +224,6 @@ const styles = StyleSheet.create({
   },
   markAllText: { ...Typography.caption, fontWeight: '800' },
   empty: { ...Typography.caption, paddingVertical: Spacing.lg },
-  snackbar: { bottom: Spacing.lg, left: Spacing.lg, position: 'absolute', right: Spacing.lg },
+  snackbar: { bottom: Spacing.lg, gap: Spacing.sm, left: Spacing.lg, position: 'absolute', right: Spacing.lg },
   pressed: { opacity: 0.72 },
 });

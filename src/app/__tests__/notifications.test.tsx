@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { StyleSheet } from 'react-native';
 
 import NotificationsScreen from '@/app/notifications';
 import type { MobileNotification } from '@/features/notifications/domain/notificationTypes';
@@ -9,8 +10,14 @@ import {
 import type { NotificationDestination } from '@/features/notifications/services/resolveNotificationDestination';
 
 let mockLanguage: 'en' | 'tl' = 'en';
+let mockCloneCopy = false;
 jest.mock('@/providers/LanguagePreferenceProvider', () => ({
-  useFarmerCopy: () => jest.requireActual('@/constants/copy').FARMER_COPY[mockLanguage],
+  useFarmerCopy: () => {
+    const copy = jest.requireActual('@/constants/copy').FARMER_COPY[mockLanguage];
+    // A structurally equal but different object: nothing may depend on copy identity.
+    return mockCloneCopy ? { ...copy, officeUpdates: { ...copy.officeUpdates } } : copy;
+  },
+  useOptionalLanguage: () => mockLanguage,
 }));
 
 const NOW = Date.now();
@@ -53,8 +60,12 @@ const NOTIFICATIONS = [
   }),
 ];
 
+const PHASE2 = NOTIFICATIONS.map((item) => ({ ...item, hasArchiveField: true, archivedAt: null }));
+
 async function renderScreen(overrides: Partial<OfficeUpdatesInboxValue> = {}) {
   const value: OfficeUpdatesInboxValue = {
+    archive: jest.fn(async () => undefined),
+    capable: false,
     destinations: new Map<string, NotificationDestination>([
       ['visit', { kind: 'assignment', assignmentId: 'assignment-1' }],
     ]),
@@ -67,6 +78,9 @@ async function renderScreen(overrides: Partial<OfficeUpdatesInboxValue> = {}) {
     refresh: jest.fn(async () => true),
     refreshing: false,
     registerInboxScreen: jest.fn(() => jest.fn()),
+    setRead: jest.fn(async () => undefined),
+    syncBefore: null,
+    unarchive: jest.fn(async () => undefined),
     ...overrides,
   };
   const view = await render(
@@ -80,6 +94,7 @@ async function renderScreen(overrides: Partial<OfficeUpdatesInboxValue> = {}) {
 describe('NotificationsScreen', () => {
   beforeEach(() => {
     mockLanguage = 'en';
+    mockCloneCopy = false;
   });
 
   it('lists cached history with day headers, counts and the shared row design', async () => {
@@ -175,13 +190,14 @@ describe('NotificationsScreen', () => {
   it('keeps unread in the accessibility label, with no visible Unread text', async () => {
     await renderScreen();
 
+    // Unread state, category name, the wording, then the reference and time line.
     expect(screen.getByTestId('activity.notification.visit')).toHaveProp(
       'accessibilityLabel',
-      'Unread. Title visit: Message visit',
+      'Unread. Needs action. Title visit: Message visit. CG-2026-0001 · 5m ago.',
     );
     expect(screen.getByTestId('activity.notification.review')).toHaveProp(
       'accessibilityLabel',
-      'Title review: Message review',
+      'Update. Title review: Message review. CG-2026-0001 · 15m ago.',
     );
     expect(screen.queryByText('Unread')).not.toBeOnTheScreen();
   });
@@ -255,5 +271,150 @@ describe('NotificationsScreen', () => {
 
     expect(screen.getByText('Could not load every update.')).toBeOnTheScreen();
     expect(screen.getByText('Could not mark every update as read.')).toBeOnTheScreen();
+  });
+
+  describe('Phase 1 fixes', () => {
+    it('decides English from the language preference, not from the identity of the copy object', async () => {
+      mockCloneCopy = true;
+      await renderScreen({ errorMessage: 'Could not load every update.' });
+      expect(screen.getByText('Could not load every update.')).toBeOnTheScreen();
+    });
+
+    it('shows the farmer copy for a failure in Tagalog', async () => {
+      mockLanguage = 'tl';
+      await renderScreen({ errorMessage: 'Could not load every update.' });
+      expect(screen.queryByText('Could not load every update.')).not.toBeOnTheScreen();
+      expect(screen.getByText('Hindi makuha ang mga update sa opisina.')).toBeOnTheScreen();
+    });
+
+    it('adds bottom padding for the Undo snackbar so it never covers the last row', async () => {
+      await renderScreen();
+      const padding = () =>
+        StyleSheet.flatten(screen.getByTestId('notifications.list').props.contentContainerStyle)
+          .paddingBottom as number;
+      const resting = padding();
+
+      await fireEvent.press(screen.getByTestId('notifications.mark-all-read'));
+      expect(screen.getByTestId('notifications.undo-snackbar')).toBeOnTheScreen();
+      // One snackbar (44pt Undo) plus its own bottom margin and a gap above it.
+      expect(padding()).toBeGreaterThanOrEqual(44 + 32);
+      expect(padding()).toBeGreaterThan(resting);
+
+      await fireEvent.press(screen.getByTestId('notifications.undo'));
+      expect(padding()).toBe(resting);
+    });
+
+    it('grows the padding to the measured height of stacked snackbars', async () => {
+      await renderScreen({ capable: true, notifications: PHASE2 });
+      await fireEvent.press(screen.getByTestId('notifications.mark-all-read'));
+      await act(async () => {
+        screen.getByTestId('notifications.snackbars').props.onLayout({
+          nativeEvent: { layout: { height: 120, width: 300, x: 0, y: 0 } },
+        });
+      });
+      const padding = StyleSheet.flatten(screen.getByTestId('notifications.list').props.contentContainerStyle)
+        .paddingBottom as number;
+      expect(padding).toBeGreaterThanOrEqual(120 + 32);
+    });
+  });
+
+  describe('Phase 2', () => {
+    it('shows no row actions on a server that cannot archive', async () => {
+      await renderScreen();
+      expect(screen.queryByTestId('activity.notification.visit.menu')).not.toBeOnTheScreen();
+    });
+
+    it('archives from the row menu, offers Undo, and Undo restores it', async () => {
+      const { value } = await renderScreen({ capable: true, notifications: PHASE2 });
+
+      await fireEvent.press(screen.getByTestId('activity.notification.visit.menu'));
+      await fireEvent.press(screen.getByTestId('notifications.action-sheet.archive'));
+
+      expect(value.archive).toHaveBeenCalledWith('visit');
+      expect(screen.getByText('Update archived')).toBeOnTheScreen();
+      expect(screen.getByLabelText('Undo archiving this update')).toBeOnTheScreen();
+
+      await fireEvent.press(screen.getByLabelText('Undo archiving this update'));
+      expect(value.unarchive).toHaveBeenCalledWith('visit');
+      expect(screen.queryByText('Update archived')).not.toBeOnTheScreen();
+    });
+
+    it('marks a read item unread from the row menu', async () => {
+      const { value } = await renderScreen({ capable: true, notifications: PHASE2 });
+
+      await fireEvent.press(screen.getByTestId('activity.notification.review.menu'));
+      await fireEvent.press(screen.getByTestId('notifications.action-sheet.toggle-read'));
+
+      expect(value.setRead).toHaveBeenCalledWith('review', false);
+    });
+
+    it('sends mark-all with the checkpoint of the snapshot on screen when capable', async () => {
+      jest.useFakeTimers();
+      try {
+        const { value } = await renderScreen({
+          capable: true,
+          notifications: PHASE2,
+          syncBefore: '2026-11-29T05:59:00.000Z',
+        });
+        await fireEvent.press(screen.getByTestId('notifications.mark-all-read'));
+        await act(async () => {
+          jest.advanceTimersByTime(5000);
+        });
+        expect(value.markAllRead).toHaveBeenCalledWith({ before: '2026-11-29T05:59:00.000Z' });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('sends mark-all without a checkpoint when the server is not capable', async () => {
+      jest.useFakeTimers();
+      try {
+        const { value } = await renderScreen({ syncBefore: '2026-11-29T05:59:00.000Z' });
+        await fireEvent.press(screen.getByTestId('notifications.mark-all-read'));
+        await act(async () => {
+          jest.advanceTimersByTime(5000);
+        });
+        expect(value.markAllRead).toHaveBeenCalledWith(undefined);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('collapses a case into one row with "+N more", expandable, with an OR unread state', async () => {
+      const CASE = '7e8c2e48-a2d4-4aca-9a50-9ca460fd7a7f';
+      const grouped = [
+        notification('newest', { caseUuid: CASE, isRead: true, createdAt: new Date(NOW - 60_000).toISOString() }),
+        notification('older', { caseUuid: CASE, createdAt: new Date(NOW - 120_000).toISOString() }),
+        notification('solo', { createdAt: new Date(NOW - 180_000).toISOString() }),
+      ];
+      await renderScreen({ notifications: grouped });
+
+      expect(screen.getByText('Title newest')).toBeOnTheScreen();
+      expect(screen.queryByText('Title older')).not.toBeOnTheScreen();
+      expect(screen.getByText('+1 more')).toBeOnTheScreen();
+      expect(screen.getByTestId('activity.notification.newest')).toHaveProp(
+        'accessibilityLabel',
+        expect.stringContaining('Unread.'),
+      );
+
+      await fireEvent.press(screen.getByTestId('activity.notification.newest.more'));
+      expect(screen.getByText('Title older')).toBeOnTheScreen();
+      expect(screen.getByText('Show less')).toBeOnTheScreen();
+    });
+
+    it('renders localized wording from the server key and keeps the office text otherwise', async () => {
+      mockLanguage = 'tl';
+      await renderScreen({
+        notifications: [
+          notification('known', {
+            titleKey: 'office_review_completed',
+            params: { reference_code: 'CG-2026-0001' },
+          }),
+          notification('unknown', { titleKey: 'new_event', params: { reference_code: 'CG-1' } }),
+        ],
+      });
+      expect(screen.getByText('Tapos na ang pagsusuri ng opisina: CG-2026-0001')).toBeOnTheScreen();
+      expect(screen.getByText('Title unknown')).toBeOnTheScreen();
+    });
   });
 });

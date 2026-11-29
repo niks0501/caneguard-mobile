@@ -13,6 +13,7 @@ jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 let mockLanguage: 'en' | 'tl' = 'en';
 jest.mock('@/providers/LanguagePreferenceProvider', () => ({
   useFarmerCopy: () => jest.requireActual('@/constants/copy').FARMER_COPY[mockLanguage],
+  useOptionalLanguage: () => mockLanguage,
 }));
 
 const NOTIFICATION: MobileNotification = {
@@ -70,8 +71,9 @@ describe('OfficeUpdatesPanel', () => {
     expect(screen.getByText('1 hindi pa nababasang update mula sa opisina.')).toBeOnTheScreen();
     expect(screen.getByText('Office review completed')).toBeOnTheScreen();
     expect(screen.getByText('CG-2026-0001 was reviewed by the office.')).toBeOnTheScreen();
+    // Unread, category name, wording, then the reference and time line.
     expect(screen.getByLabelText(
-      'Hindi pa nababasa. Office review completed: CG-2026-0001 was reviewed by the office.',
+      /^Hindi pa nababasa\. Update\. Office review completed: CG-2026-0001 was reviewed by the office\. CG-2026-0001/,
     )).toBeOnTheScreen();
   });
 
@@ -125,7 +127,7 @@ describe('OfficeUpdatesPanel', () => {
     ).toBeOnTheScreen();
     expect(
       screen.getByLabelText(
-        'Unread. Field validation assigned: CG-2026-0001 was assigned to you for a field visit by 2026-08-20.',
+        /^Unread\. Update\. Field validation assigned: CG-2026-0001 was assigned to you for a field visit by 2026-08-20\. CG-2026-0001/,
       ),
     ).toBeOnTheScreen();
   });
@@ -140,7 +142,11 @@ describe('OfficeUpdatesPanel', () => {
     await renderPanel({ notifications: [legacy] });
 
     expect(screen.getByText('A field validation assignment is ready.')).toBeOnTheScreen();
-    expect(screen.getByLabelText('Unread. Field validation assigned: A field validation assignment is ready.')).toBeOnTheScreen();
+    expect(
+      screen.getByLabelText(
+        /^Unread\. Update\. Field validation assigned: A field validation assignment is ready\. CG-2026-0001/,
+      ),
+    ).toBeOnTheScreen();
   });
 
   it('names visits in the empty state', async () => {
@@ -217,6 +223,8 @@ describe('OfficeUpdatesPanel', () => {
       ...NOTIFICATION,
       createdAt: new Date(Date.UTC(2026, 7, 1, 0, index)).toISOString(),
       id: `notification-${index}`,
+      // One case each: items that share a case would collapse into a single row.
+      caseUuid: `case-${index}`,
       title: `Office update ${index}`,
     }));
 
@@ -231,5 +239,88 @@ describe('OfficeUpdatesPanel', () => {
         `activity.notification.notification-${249 - offset}`,
       ),
     );
+  });
+
+  describe('Phase 1 fixes', () => {
+    it('hides "See all updates" when there is nothing to see', async () => {
+      await renderPanel({ notifications: [] });
+      expect(screen.queryByTestId('office-updates.see-all')).not.toBeOnTheScreen();
+      expect(screen.getByText('Office review results and visits appear here after a refresh.')).toBeOnTheScreen();
+    });
+
+    it('shows "See all updates" once there is at least one update', async () => {
+      await renderPanel();
+      expect(screen.getByTestId('office-updates.see-all')).toBeOnTheScreen();
+    });
+
+    it('decides the language of server errors from the language preference, not copy identity', async () => {
+      mockLanguage = 'tl';
+      await renderPanel({ errorMessage: 'Could not load every update.' });
+      expect(screen.queryByText('Could not load every update.')).not.toBeOnTheScreen();
+      expect(screen.getByText('Hindi makuha ang mga update sa opisina.')).toBeOnTheScreen();
+    });
+  });
+
+  describe('Phase 2', () => {
+    const CASE = '7e8c2e48-a2d4-4aca-9a50-9ca460fd7a7f';
+    const capable = (overrides = {}) => ({
+      archive: jest.fn(),
+      capable: true,
+      setRead: jest.fn(),
+      syncBefore: '2026-08-13T12:06:00.000Z',
+      unarchive: jest.fn(),
+      ...overrides,
+    });
+
+    it('shows no row actions without server support', async () => {
+      await renderPanel();
+      expect(screen.queryByTestId('activity.notification.notification-1.menu')).not.toBeOnTheScreen();
+    });
+
+    it('shows no row actions when the server cannot archive', async () => {
+      await renderPanel({ rowSupport: capable({ capable: false }) });
+      expect(screen.queryByTestId('activity.notification.notification-1.menu')).not.toBeOnTheScreen();
+    });
+
+    it('archives from the row menu with an Undo that restores it', async () => {
+      const rowSupport = capable();
+      await renderPanel({ notifications: [{ ...NOTIFICATION, id: 'notification-1' }], rowSupport });
+
+      await fireEvent.press(screen.getByTestId('activity.notification.notification-1.menu'));
+      await fireEvent.press(screen.getByTestId('notifications.action-sheet.archive'));
+      expect(rowSupport.archive).toHaveBeenCalledWith('notification-1');
+      expect(screen.getByText('Update archived')).toBeOnTheScreen();
+
+      await fireEvent.press(screen.getByLabelText('Undo archiving this update'));
+      expect(rowSupport.unarchive).toHaveBeenCalledWith('notification-1');
+    });
+
+    it('collapses items of one case into a single row with "+N more"', async () => {
+      await renderPanel({
+        notifications: [
+          { ...NOTIFICATION, id: 'newer', title: 'Latest item', caseUuid: CASE, createdAt: '2026-08-13T12:10:00.000Z' },
+          { ...NOTIFICATION, id: 'older', title: 'Earlier item', caseUuid: CASE, createdAt: '2026-08-13T12:00:00.000Z' },
+        ],
+      });
+      expect(screen.getByText('Latest item')).toBeOnTheScreen();
+      expect(screen.queryByText('Earlier item')).not.toBeOnTheScreen();
+
+      await fireEvent.press(screen.getByText('+1 more'));
+      expect(screen.getByText('Earlier item')).toBeOnTheScreen();
+    });
+
+    it('sends mark-all with the checkpoint of the snapshot on screen when the server is capable', async () => {
+      jest.useFakeTimers();
+      try {
+        const { props } = await renderPanel({ rowSupport: capable() });
+        await fireEvent.press(screen.getByLabelText('Mark all office updates as read'));
+        await act(async () => {
+          jest.advanceTimersByTime(5000);
+        });
+        expect(props.onMarkAllRead).toHaveBeenCalledWith({ before: '2026-08-13T12:06:00.000Z' });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
   });
 });

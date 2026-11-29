@@ -1,12 +1,20 @@
 import { Feather } from '@expo/vector-icons';
-import { memo } from 'react';
+import { memo, useCallback, useRef, useState, type ComponentProps } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import ReanimatedSwipeable, {
+  SwipeDirection,
+  type SwipeableMethods,
+} from 'react-native-gesture-handler/ReanimatedSwipeable';
 
 import { Radius, Spacing, Typography } from '@/constants/theme';
+import { NotificationActionSheet } from '@/features/notifications/components/NotificationActionSheet';
+import { primaryNotificationAction } from '@/features/notifications/domain/notificationActions';
+import type { NotificationGroup } from '@/features/notifications/domain/notificationGroups';
 import {
-  getNotificationPresentation,
+  presentationOf,
   type NotificationCategory,
 } from '@/features/notifications/domain/notificationPresentation';
+import { notificationText } from '@/features/notifications/domain/notificationText';
 import type { MobileNotification } from '@/features/notifications/domain/notificationTypes';
 import type { NotificationDestination } from '@/features/notifications/services/resolveNotificationDestination';
 import { useTheme } from '@/hooks/use-theme';
@@ -39,77 +47,317 @@ export function NotificationDayHeader({ label }: { label: string }) {
 }
 
 /**
+ * What a row's actions do. Present only when the server can archive and mark
+ * unread, so an older server never shows them. Each acts on a list because a
+ * grouped row stands for every item of its case.
+ */
+export interface NotificationRowActions {
+  archive: (items: MobileNotification[]) => void;
+  setRead: (items: MobileNotification[], isRead: boolean) => void;
+}
+
+const MENU_SIZE = 44;
+const SWIPE_PANEL_WIDTH = 96;
+
+/**
  * One office-update row, shared by the panel and the full Updates screen.
  * Memoized so a parent re-render that does not change the notification, its
  * resolved destination, its time label or the memoized press handler cannot
  * re-render every row in the list.
+ *
+ * With `group`, the row stands for several items of one case: it shows the
+ * newest, "+N more" expands the rest, and unread is the OR of the group.
  */
 export const NotificationRow = memo(function NotificationRow({
+  backgroundColor,
   destination,
+  expanded = false,
+  group = null,
+  more = [],
   notification,
   onPress,
+  onToggleExpanded,
+  rowActions,
   showDivider,
   timeLabel,
 }: {
+  /** The surface the row sits on; a swiped row slides over its action panel, so it needs an opaque one. */
+  backgroundColor?: string;
   destination: NotificationDestination | undefined;
+  expanded?: boolean;
+  group?: NotificationGroup | null;
+  more?: { notification: MobileNotification; timeLabel: string }[];
   notification: MobileNotification;
   onPress: (notification: MobileNotification) => void;
+  onToggleExpanded?: (groupKey: string) => void;
+  rowActions?: NotificationRowActions;
   showDivider: boolean;
   timeLabel: string;
 }) {
   const theme = useTheme();
   const copy = useFarmerCopy().officeUpdates;
-  // Office-authored text is shown exactly as the office wrote it.
-  const { title, message } = notification;
-  const presentation = getNotificationPresentation(notification.eventType);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const swipeable = useRef<SwipeableMethods>(null);
+  // Office-authored text is shown as the office wrote it unless the server named
+  // a known event with everything its wording needs.
+  const { title, message } = notificationText(notification, copy);
+  const presentation = presentationOf(notification);
   const chip = chipColors(theme, presentation.category);
-  const urgent = presentation.priority === 'urgent';
+  const unread = group ? group.unread : !notification.isRead;
+  // The stripe flags something still waiting; once read it has done its job.
+  const urgent = presentation.priority === 'urgent' && unread;
+  const hasDetail = Boolean(notification.content || notification.advisory);
   const actionable =
-    Boolean(notification.content || notification.advisory) ||
-    (destination !== undefined && destination.kind !== 'unavailable');
+    hasDetail || (destination !== undefined && destination.kind !== 'unavailable');
   const meta =
     destination?.kind === 'unavailable'
       ? copy.notOnPhone
       : `${notification.referenceCode ?? copy.caseActivity}${timeLabel ? ` · ${timeLabel}` : ''}`;
+  const categoryName = copy.categories[presentation.category];
+  const moreCount = group?.others.length ?? 0;
 
-  return (
-    <Pressable
-      testID={`activity.notification.${notification.id}`}
-      accessibilityRole={actionable ? 'button' : 'text'}
-      accessibilityLabel={`${notification.isRead ? '' : `${copy.unreadLabel}. `}${title}: ${message}`}
-      onPress={() => onPress(notification)}
-      style={({ pressed }) => [
+  const primary = primaryNotificationAction(notification);
+  // A button that can only end in "not on this phone" is not offered.
+  const showPrimary = primary !== null && (hasDetail || destination?.kind !== 'unavailable');
+
+  const items = group ? [group.newest, ...group.others] : [notification];
+  const toggleRead = useCallback(() => {
+    if (!rowActions) return;
+    if (unread) rowActions.setRead(items.filter((item) => !item.isRead), true);
+    else rowActions.setRead([notification], false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rowActions, unread, notification, group]);
+  const archive = useCallback(() => rowActions?.archive(items), [rowActions, notification, group]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const readActionLabel = unread ? copy.markRead : copy.markUnread;
+  const accessibilityLabel = [
+    unread ? sentence(copy.unreadLabel) : null,
+    sentence(categoryName),
+    sentence(`${title}: ${message}`),
+    sentence(meta),
+    moreCount > 0 ? sentence(copy.moreCount(moreCount)) : null,
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const body = (
+    <View
+      style={[
         styles.item,
         {
+          backgroundColor: rowActions ? (backgroundColor ?? theme.background) : undefined,
           borderLeftColor: urgent ? theme.warning : 'transparent',
           borderTopColor: theme.divider,
           borderTopWidth: showDivider ? 1 : 0,
         },
-        pressed && actionable ? styles.pressed : null,
       ]}>
-      <View style={[styles.chip, { backgroundColor: chip.background }]}>
-        <Feather name={presentation.icon} size={18} color={chip.foreground} />
-      </View>
-      <View style={styles.itemCopy}>
-        <View style={styles.itemTitleRow}>
-          <Text
-            style={[
-              styles.itemTitle,
-              { color: theme.primaryDark, fontWeight: notification.isRead ? '500' : '800' },
-            ]}>
-            {title}
-          </Text>
-          {!notification.isRead ? (
-            <View style={[styles.dot, { backgroundColor: theme.primary }]} />
+      <View style={styles.itemMain}>
+        <Pressable
+          testID={`activity.notification.${notification.id}`}
+          accessibilityRole={actionable ? 'button' : 'text'}
+          accessibilityLabel={accessibilityLabel}
+          accessibilityActions={
+            rowActions
+              ? [
+                  { name: 'toggleRead', label: readActionLabel },
+                  { name: 'archive', label: copy.archive },
+                ]
+              : undefined
+          }
+          onAccessibilityAction={(event) => {
+            if (event.nativeEvent.actionName === 'toggleRead') toggleRead();
+            else if (event.nativeEvent.actionName === 'archive') archive();
+          }}
+          onLongPress={rowActions ? () => setSheetOpen(true) : undefined}
+          onPress={() => onPress(notification)}
+          style={({ pressed }) => [styles.itemPress, pressed && actionable ? styles.pressed : null]}>
+          <View style={[styles.chip, { backgroundColor: chip.background }]}>
+            <Feather name={presentation.icon} size={18} color={chip.foreground} />
+          </View>
+          <View style={styles.itemCopy}>
+            <View style={styles.itemTitleRow}>
+              <Text
+                style={[
+                  styles.itemTitle,
+                  { color: theme.primaryDark, fontWeight: unread ? '800' : '500' },
+                ]}>
+                {title}
+              </Text>
+              {unread ? <View style={[styles.dot, { backgroundColor: theme.primary }]} /> : null}
+            </View>
+            <Text style={[styles.itemMessage, { color: theme.textSecondary }]}>{message}</Text>
+            <Text style={[styles.meta, { color: theme.textSecondary }]}>{meta}</Text>
+          </View>
+          {actionable && !rowActions ? (
+            <Feather name="chevron-right" size={18} color={theme.textSecondary} />
           ) : null}
-        </View>
-        <Text style={[styles.itemMessage, { color: theme.textSecondary }]}>{message}</Text>
-        <Text style={[styles.meta, { color: theme.textSecondary }]}>{meta}</Text>
+        </Pressable>
+        {rowActions ? (
+          <Pressable
+            accessibilityHint={copy.rowMenuHint}
+            accessibilityLabel={copy.rowMenuLabel(title)}
+            accessibilityRole="button"
+            onPress={() => setSheetOpen(true)}
+            style={({ pressed }) => [styles.menu, pressed && styles.pressed]}
+            testID={`activity.notification.${notification.id}.menu`}>
+            <Feather name="more-horizontal" size={20} color={theme.textSecondary} />
+          </Pressable>
+        ) : null}
       </View>
-      {actionable ? <Feather name="chevron-right" size={18} color={theme.textSecondary} /> : null}
-    </Pressable>
+      {showPrimary && primary ? (
+        <Pressable
+          accessibilityLabel={copy.actions[primary.id]}
+          accessibilityRole="button"
+          onPress={() => onPress(notification)}
+          style={({ pressed }) => [
+            styles.primaryAction,
+            { borderColor: theme.primary },
+            pressed && styles.pressed,
+          ]}
+          testID={`activity.notification.${notification.id}.action`}>
+          <Text style={[styles.primaryActionText, { color: theme.primary }]}>
+            {copy.actions[primary.id]}
+          </Text>
+        </Pressable>
+      ) : null}
+      {moreCount > 0 && group ? (
+        <Pressable
+          accessibilityLabel={expanded ? copy.showLessLabel : copy.moreLabel(moreCount)}
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          onPress={() => onToggleExpanded?.(group.key)}
+          style={({ pressed }) => [styles.more, pressed && styles.pressed]}
+          testID={`activity.notification.${notification.id}.more`}>
+          <Text style={[styles.moreText, { color: theme.primary }]}>
+            {expanded ? copy.showLess : copy.moreCount(moreCount)}
+          </Text>
+          <Feather name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={theme.primary} />
+        </Pressable>
+      ) : null}
+      {expanded
+        ? more.map((entry) => {
+            const text = notificationText(entry.notification, copy);
+            return (
+              <Pressable
+                accessibilityLabel={[
+                  entry.notification.isRead ? null : sentence(copy.unreadLabel),
+                  sentence(`${text.title}: ${text.message}`),
+                  entry.timeLabel ? sentence(entry.timeLabel) : null,
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+                accessibilityRole="button"
+                key={entry.notification.id}
+                onPress={() => onPress(entry.notification)}
+                style={({ pressed }) => [
+                  styles.subItem,
+                  { borderTopColor: theme.divider },
+                  pressed && styles.pressed,
+                ]}
+                testID={`activity.notification.${entry.notification.id}`}>
+                <View style={styles.itemTitleRow}>
+                  <Text
+                    style={[
+                      styles.itemTitle,
+                      { color: theme.primaryDark, fontWeight: entry.notification.isRead ? '500' : '800' },
+                    ]}>
+                    {text.title}
+                  </Text>
+                  {!entry.notification.isRead ? (
+                    <View style={[styles.dot, { backgroundColor: theme.primary }]} />
+                  ) : null}
+                </View>
+                <Text style={[styles.itemMessage, { color: theme.textSecondary }]}>{text.message}</Text>
+                <Text style={[styles.meta, { color: theme.textSecondary }]}>{entry.timeLabel}</Text>
+              </Pressable>
+            );
+          })
+        : null}
+    </View>
+  );
+
+  return (
+    <>
+      {rowActions ? (
+        <ReanimatedSwipeable
+          containerStyle={styles.swipe}
+          friction={2}
+          leftThreshold={SWIPE_PANEL_WIDTH / 2}
+          overshootLeft={false}
+          overshootRight={false}
+          onSwipeableOpen={(direction) => {
+            // A swipe to the right opens the left panel (archive); to the left, the right one.
+            if (direction === SwipeDirection.RIGHT) archive();
+            else toggleRead();
+            swipeable.current?.close();
+          }}
+          ref={swipeable}
+          renderLeftActions={() => (
+            <SwipePanel
+              background={theme.surfaceMuted}
+              color={theme.primaryDark}
+              icon="archive"
+              label={copy.archive}
+            />
+          )}
+          renderRightActions={() => (
+            <SwipePanel
+              background={theme.infoBg}
+              color={theme.info}
+              icon={unread ? 'check-circle' : 'circle'}
+              label={readActionLabel}
+            />
+          )}
+          rightThreshold={SWIPE_PANEL_WIDTH / 2}
+          testID={`activity.notification.${notification.id}.swipe`}>
+          {body}
+        </ReanimatedSwipeable>
+      ) : (
+        body
+      )}
+      {rowActions ? (
+        <NotificationActionSheet
+          isRead={!unread}
+          onArchive={archive}
+          onClose={() => setSheetOpen(false)}
+          onToggleRead={toggleRead}
+          title={title}
+          visible={sheetOpen}
+        />
+      ) : null}
+    </>
   );
 });
+
+/** Ends a spoken phrase with one full stop, so a label never reads "ready..". */
+export function sentence(text: string): string {
+  const trimmed = text.trim();
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
+function SwipePanel({
+  background,
+  color,
+  icon,
+  label,
+}: {
+  background: string;
+  color: string;
+  icon: ComponentProps<typeof Feather>['name'];
+  label: string;
+}) {
+  return (
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={[styles.swipePanel, { backgroundColor: background }]}>
+      <Feather name={icon} size={20} color={color} />
+      <Text numberOfLines={2} style={[styles.swipeLabel, { color }]}>
+        {label}
+      </Text>
+    </View>
+  );
+}
 
 const styles = StyleSheet.create({
   dayHeader: {
@@ -118,14 +366,33 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.sm,
     textTransform: 'uppercase',
   },
-  item: {
+  swipe: { overflow: 'hidden' },
+  swipePanel: {
     alignItems: 'center',
+    gap: Spacing.xs,
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.sm,
+    width: SWIPE_PANEL_WIDTH,
+  },
+  swipeLabel: { ...Typography.caption, fontWeight: '800', textAlign: 'center' },
+  item: {
     borderLeftWidth: 3,
+    paddingLeft: Spacing.xs,
+  },
+  itemMain: { alignItems: 'center', flexDirection: 'row' },
+  itemPress: {
+    alignItems: 'center',
+    flex: 1,
     flexDirection: 'row',
     gap: Spacing.sm,
     minHeight: 64,
-    paddingLeft: Spacing.xs,
     paddingVertical: Spacing.sm,
+  },
+  menu: {
+    alignItems: 'center',
+    height: MENU_SIZE,
+    justifyContent: 'center',
+    width: MENU_SIZE,
   },
   chip: {
     alignItems: 'center',
@@ -140,5 +407,34 @@ const styles = StyleSheet.create({
   dot: { borderRadius: Radius.full, height: 8, width: 8 },
   itemMessage: { ...Typography.caption },
   meta: { ...Typography.caption },
+  // Indented to the text column: the 36pt chip plus its gap.
+  primaryAction: {
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    justifyContent: 'center',
+    marginBottom: Spacing.sm,
+    marginLeft: 36 + Spacing.sm,
+    minHeight: 44,
+    paddingHorizontal: Spacing.md,
+  },
+  primaryActionText: { ...Typography.caption, fontWeight: '800' },
+  more: {
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    gap: Spacing.xs,
+    marginLeft: 36 + Spacing.sm,
+    minHeight: 44,
+  },
+  moreText: { ...Typography.caption, fontWeight: '800' },
+  subItem: {
+    borderTopWidth: 1,
+    gap: Spacing.xs,
+    marginLeft: 36 + Spacing.sm,
+    minHeight: 44,
+    paddingVertical: Spacing.sm,
+  },
   pressed: { opacity: 0.72 },
 });

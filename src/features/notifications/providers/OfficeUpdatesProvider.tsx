@@ -29,15 +29,23 @@ export interface OfficeUpdatesContextValue {
 
 /** What the full Updates screen reads: the same data and handlers the panel uses. */
 export interface OfficeUpdatesInboxValue {
+  /** Archive an item (it leaves the list and the counts). Phase 2 servers only. */
+  archive: (notificationId: string) => Promise<void>;
+  /** True when the server can archive and mark unread; the row actions are hidden otherwise. */
+  capable: boolean;
   destinations: Map<string, NotificationDestination>;
   errorMessage: string | null;
-  markAllRead: () => Promise<void>;
+  markAllRead: (options?: { before?: string | null }) => Promise<void>;
   notifications: MobileNotification[];
   onNotificationPress: (notification: MobileNotification) => void | Promise<void>;
   partial: boolean;
   readActionError: string | null;
   refresh: () => Promise<boolean>;
   refreshing: boolean;
+  setRead: (notificationId: string, isRead: boolean) => Promise<void>;
+  /** Checkpoint of the snapshot on screen; mark-all sends it so later arrivals stay unread. */
+  syncBefore: string | null;
+  unarchive: (notificationId: string) => Promise<void>;
   /** The screen calls this while it is shown so destinations resolve for the whole history. */
   registerInboxScreen: () => () => void;
 }
@@ -45,6 +53,8 @@ export interface OfficeUpdatesInboxValue {
 const EMPTY_DESTINATIONS = new Map<string, NotificationDestination>();
 
 const OfficeUpdatesInboxContext = createContext<OfficeUpdatesInboxValue>({
+  archive: async () => {},
+  capable: false,
   destinations: EMPTY_DESTINATIONS,
   errorMessage: null,
   markAllRead: async () => {},
@@ -55,6 +65,9 @@ const OfficeUpdatesInboxContext = createContext<OfficeUpdatesInboxValue>({
   refresh: async () => false,
   refreshing: false,
   registerInboxScreen: () => () => {},
+  setRead: async () => {},
+  syncBefore: null,
+  unarchive: async () => {},
 });
 
 export const OfficeUpdatesInboxProvider = OfficeUpdatesInboxContext.Provider;
@@ -99,7 +112,8 @@ export function OfficeUpdatesProvider({ children }: { children: ReactNode }) {
     notifications.notifications,
     isOpen || inboxScreens > 0,
   );
-  const { markAllRead, markRead, refresh, unreadCount } = notifications;
+  const { archive, capable, markAllRead, markRead, refresh, setRead, syncBefore, unarchive, unreadCount } =
+    notifications;
 
   const open = useCallback(() => setIsOpen(true), []);
   const close = useCallback(() => setIsOpen(false), []);
@@ -136,6 +150,8 @@ export function OfficeUpdatesProvider({ children }: { children: ReactNode }) {
   const forceRefresh = useCallback(() => refresh(), [refresh]);
   const inbox = useMemo<OfficeUpdatesInboxValue>(
     () => ({
+      archive,
+      capable,
       destinations,
       errorMessage: notifications.errorMessage,
       markAllRead,
@@ -146,8 +162,13 @@ export function OfficeUpdatesProvider({ children }: { children: ReactNode }) {
       refresh: forceRefresh,
       refreshing: notifications.refreshing,
       registerInboxScreen,
+      setRead,
+      syncBefore,
+      unarchive,
     }),
     [
+      archive,
+      capable,
       destinations,
       forceRefresh,
       markAllRead,
@@ -158,6 +179,9 @@ export function OfficeUpdatesProvider({ children }: { children: ReactNode }) {
       notifications.refreshing,
       openNotification,
       registerInboxScreen,
+      setRead,
+      syncBefore,
+      unarchive,
     ],
   );
 
@@ -175,6 +199,7 @@ export function OfficeUpdatesProvider({ children }: { children: ReactNode }) {
         partial={notifications.partial}
         readActionError={notifications.readActionError}
         visible={isOpen}
+        rowSupport={{ archive, capable, setRead, syncBefore, unarchive }}
       />
       </OfficeUpdatesInboxContext.Provider>
     </OfficeUpdatesContext.Provider>

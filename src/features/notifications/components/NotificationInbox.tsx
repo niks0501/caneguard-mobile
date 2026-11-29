@@ -1,21 +1,22 @@
 import { Feather } from '@expo/vector-icons';
-import { useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { MobileNotification } from '@/features/notifications/domain/notificationTypes';
 import type { NotificationDestination } from '@/features/notifications/services/resolveNotificationDestination';
-import { FARMER_COPY } from '@/constants/copy';
 import { Radius, Spacing, Typography } from '@/constants/theme';
 import {
   NotificationDayHeader,
   NotificationRow,
+  type NotificationRowActions,
 } from '@/features/notifications/components/NotificationRow';
 import { UndoSnackbar } from '@/features/notifications/components/UndoSnackbar';
-import { buildInboxItems, sortNewestFirst } from '@/features/notifications/domain/notificationTime';
+import { buildInboxItems } from '@/features/notifications/domain/notificationTime';
+import { useArchiveUndo } from '@/features/notifications/hooks/useArchiveUndo';
 import { useMarkAllReadUndo } from '@/features/notifications/hooks/useMarkAllReadUndo';
 import { useNow } from '@/features/notifications/hooks/useNow';
 import { useTheme } from '@/hooks/use-theme';
-import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
+import { useFarmerCopy, useOptionalLanguage } from '@/providers/LanguagePreferenceProvider';
 
 /**
  * The panel is a content-sized card capped at 72% of the viewport, so its list
@@ -25,6 +26,15 @@ import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
  */
 export const RECENT_NOTIFICATION_COUNT = 10;
 
+/** What the rows need from the provider to archive, mark unread and send mark-all with a checkpoint. */
+export interface NotificationRowSupport {
+  archive: (notificationId: string) => void | Promise<void>;
+  capable: boolean;
+  setRead: (notificationId: string, isRead: boolean) => void | Promise<void>;
+  syncBefore: string | null;
+  unarchive: (notificationId: string) => void | Promise<void>;
+}
+
 export function NotificationInbox({
   destinations,
   errorMessage,
@@ -33,6 +43,7 @@ export function NotificationInbox({
   partial,
   onNotificationPress,
   readActionError,
+  rowSupport,
 }: {
   destinations: Map<string, NotificationDestination>;
   errorMessage: string | null;
@@ -41,23 +52,53 @@ export function NotificationInbox({
   partial: boolean;
   onNotificationPress: (notification: MobileNotification) => void;
   readActionError: string | null;
+  rowSupport?: NotificationRowSupport;
 }) {
   const theme = useTheme();
   const copy = useFarmerCopy().officeUpdates;
-  const isEnglish = copy === FARMER_COPY.en.officeUpdates;
+  const isEnglish = useOptionalLanguage() === 'en';
   const now = useNow();
-  const markAll = useMarkAllReadUndo({ markAllRead: onMarkAllRead, notifications });
+  const markAll = useMarkAllReadUndo({
+    markAllRead: onMarkAllRead,
+    notifications,
+    snapshotBefore: rowSupport?.capable ? rowSupport.syncBefore : null,
+  });
   const { unreadCount } = markAll;
-  // Sorting the whole cached notification history on every parent render is
-  // what scales with the cache size. The panel only ever shows the newest ten,
-  // so the sort is derived once per notification change.
+  const archiveUndo = useArchiveUndo({
+    archive: rowSupport?.archive ?? noop,
+    unarchive: rowSupport?.unarchive ?? noop,
+  });
+  const setRead = rowSupport?.setRead;
+  const rowActions = useMemo<NotificationRowActions | undefined>(
+    () =>
+      rowSupport?.capable && setRead
+        ? {
+            archive: archiveUndo.archiveItems,
+            setRead: (items, isRead) => {
+              for (const item of items) void setRead(item.id, isRead);
+            },
+          }
+        : undefined,
+    [archiveUndo.archiveItems, rowSupport?.capable, setRead],
+  );
+  const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(new Set());
+  const toggleExpanded = useCallback((key: string) => {
+    setExpandedKeys((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+  // Only the newest few rows are ever drawn, so the panel's first paint and
+  // scroll cost do not depend on the cached history; the list is derived once
+  // per notification change. The full history lives on the Updates screen.
   const items = useMemo(
     () =>
-      buildInboxItems(
-        sortNewestFirst(markAll.notifications).slice(0, RECENT_NOTIFICATION_COUNT),
-        now,
-        copy,
-      ),
+      buildInboxItems(markAll.notifications, now, copy, {
+        group: true,
+        limit: RECENT_NOTIFICATION_COUNT,
+      }),
     [copy, markAll.notifications, now],
   );
 
@@ -108,6 +149,13 @@ export function NotificationInbox({
       {markAll.undoable ? (
         <UndoSnackbar message={copy.markedRead} onUndo={markAll.undo} />
       ) : null}
+      {archiveUndo.undoable ? (
+        <UndoSnackbar
+          message={copy.archived}
+          onUndo={archiveUndo.undo}
+          undoLabel={copy.undoArchiveLabel}
+        />
+      ) : null}
 
       {items.length === 0 ? (
         <Text style={[styles.empty, { color: theme.textSecondary }]}>{copy.empty}</Text>
@@ -118,10 +166,16 @@ export function NotificationInbox({
               <NotificationDayHeader key={item.key} label={item.label} />
             ) : (
               <NotificationRow
+                backgroundColor={theme.surfaceElevated}
                 destination={destinations.get(item.notification.id)}
+                expanded={item.group ? expandedKeys.has(item.group.key) : false}
+                group={item.group}
                 key={item.key}
+                more={item.more}
                 notification={item.notification}
                 onPress={onNotificationPress}
+                onToggleExpanded={toggleExpanded}
+                rowActions={rowActions}
                 showDivider={!item.first}
                 timeLabel={item.timeLabel}
               />
@@ -132,6 +186,8 @@ export function NotificationInbox({
     </View>
   );
 }
+
+function noop(): void {}
 
 const styles = StyleSheet.create({
   container: { gap: Spacing.md },

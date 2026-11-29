@@ -5,7 +5,16 @@ import { useTheme } from '@/hooks/use-theme';
 import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
 
 /** Confirmation with Undo, announced politely to screen readers. */
-export function UndoSnackbar({ message, onUndo }: { message: string; onUndo: () => void }) {
+export function UndoSnackbar({
+  message,
+  onUndo,
+  undoLabel,
+}: {
+  message: string;
+  onUndo: () => void;
+  /** What Undo undoes, for screen readers; defaults to the mark-all wording. */
+  undoLabel?: string;
+}) {
   const theme = useTheme();
   const copy = useFarmerCopy().officeUpdates;
 
@@ -16,7 +25,7 @@ export function UndoSnackbar({ message, onUndo }: { message: string; onUndo: () 
       testID="notifications.undo-snackbar">
       <Text style={[styles.message, { color: theme.background }]}>{message}</Text>
       <Pressable
-        accessibilityLabel={copy.undoLabel}
+        accessibilityLabel={undoLabel ?? copy.undoLabel}
         accessibilityRole="button"
         onPress={onUndo}
         style={styles.action}

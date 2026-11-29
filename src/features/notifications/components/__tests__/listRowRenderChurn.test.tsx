@@ -18,6 +18,7 @@ import type { NotificationDestination } from '@/features/notifications/services/
 let featherRenders = 0;
 jest.mock('@/providers/LanguagePreferenceProvider', () => ({
   useFarmerCopy: () => jest.requireActual('@/constants/copy').FARMER_COPY.en,
+  useOptionalLanguage: () => 'en',
 }));
 
 jest.mock('@expo/vector-icons', () => {

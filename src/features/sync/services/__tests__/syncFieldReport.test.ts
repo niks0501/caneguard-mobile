@@ -305,12 +305,13 @@ describe('held single Field Report synchronization', () => {
     await expect(syncFieldReport({
       reportId: REPORT.id, repository: repo, token: 'secure-token',
       mapMultipart: jest.fn(() => new FormData()),
-      upload: jest.fn(async () => ({ remoteId: 'server-report-uuid', farmerLinkRejected: true as const })),
+      upload: jest.fn(async () => ({ remoteId: 'server-report-uuid', farmerLink: { status: 'rejected' as const, reasonCode: null } })),
     })).resolves.toMatchObject({ status: 'synced', remoteId: 'server-report-uuid' });
 
     expect(repo.markFailed).not.toHaveBeenCalled();
     expect(repo.markSynced).toHaveBeenCalledWith(
-      REPORT.id, 'server-report-uuid', expect.any(String), { farmerLinkRejected: true },
+      REPORT.id, 'server-report-uuid', expect.any(String),
+      { farmerLink: { status: 'rejected', reasonCode: null } },
     );
   });
 });

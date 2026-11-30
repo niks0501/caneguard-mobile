@@ -48,6 +48,7 @@ import m0043 from './0043_measured_zero_plot_area.sql';
 import m0044 from './0044_detail_requests.sql';
 import m0045 from './0045_notification_phase2_state.sql';
 import m0046 from './0046_farmer_user_link.sql';
+import m0047 from './0047_farmer_link_receipt.sql';
 
   export default {
     journal,
@@ -98,7 +99,8 @@ m0042,
 m0043,
 m0044,
 m0045,
-m0046
+m0046,
+m0047
     }
   }
   

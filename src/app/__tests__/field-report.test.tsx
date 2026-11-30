@@ -3969,8 +3969,27 @@ describe('FieldReportScreen', () => {
       };
       await render(<FieldReportScreen />);
       expect(screen.getByTestId('field-report.farmer-link-rejected')).toHaveTextContent(
-        'The farmer link was not saved; the office can link it.',
+        'Report sent. Office needs to link farmer.',
       );
+    });
+
+    it.each([
+      ['rejected receipt', { farmerLinkStatus: 'rejected' as const }, 'field-report.farmer-link-rejected', 'Report sent. Office needs to link farmer.'],
+      ['linked receipt', { farmerLinkStatus: 'linked' as const }, 'field-report.farmer-link-linked', 'Report sent. Farmer linked.'],
+      ['not_requested receipt', { farmerLinkStatus: 'not_requested' as const }, 'field-report.farmer-link-unconfirmed', 'Report sent. We could not confirm the farmer link; the office can check it.'],
+      ['legacy report with no receipt', {}, 'field-report.farmer-link-unconfirmed', 'Report sent. We could not confirm the farmer link; the office can check it.'],
+    ])('shows the right state on a sent report for a %s', async (_name, receipt, testId, text) => {
+      mockDraftState = {
+        ...mockDraftState,
+        data: draft({ authoringState: 'finalized', syncStatus: 'synced', barangay: 'Wawa', ...receipt, ...LINKED }),
+      };
+      await render(<FieldReportScreen />);
+      expect(screen.getByTestId(testId)).toHaveTextContent(text);
+      for (const other of ['rejected', 'linked', 'unconfirmed']) {
+        if (`field-report.farmer-link-${other}` !== testId) {
+          expect(screen.queryByTestId(`field-report.farmer-link-${other}`)).not.toBeOnTheScreen();
+        }
+      }
     });
   });
 });

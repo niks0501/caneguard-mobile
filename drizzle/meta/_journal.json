@@ -330,6 +330,13 @@
       "when": 1795947906495,
       "tag": "0046_farmer_user_link",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1796009658231,
+      "tag": "0047_farmer_link_receipt",
+      "breakpoints": true
     }
   ]
 }

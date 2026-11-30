@@ -48,3 +48,24 @@ export function linkedFarmerOf(
     barangay: report.farmerUserBarangay ?? '',
   });
 }
+
+/** What the sent report can honestly say about the chosen farmer: only the server's receipt confirms a link. */
+export type FarmerLinkState = 'linked' | 'rejected' | 'unconfirmed';
+
+/**
+ * The link state to show for a sent report, or null when no farmer was chosen or the report has
+ * not been sent. A missing receipt (older replay, 409 recovery) is `unconfirmed`, never linked.
+ */
+export function farmerLinkStateOf(
+  report: {
+    syncStatus?: string;
+    farmerUserUuid?: string | null;
+    farmerLinkStatus?: 'linked' | 'rejected' | 'not_requested' | null;
+    farmerLinkRejectedAt?: string | null;
+  } | null | undefined,
+): FarmerLinkState | null {
+  if (!report?.farmerUserUuid || report.syncStatus !== 'synced') return null;
+  if (report.farmerLinkStatus === 'linked') return 'linked';
+  if (report.farmerLinkStatus === 'rejected' || report.farmerLinkRejectedAt) return 'rejected';
+  return 'unconfirmed';
+}

@@ -117,7 +117,9 @@ export const FARMER_LINK_COPY = {
   removeLabel: (name: string) => `Remove linked farmer ${name}`,
   linkedHeading: 'Linked farmer',
   reviewLabel: 'Registered farmer',
-  rejectedNote: 'The farmer link was not saved; the office can link it.',
+  rejectedNote: 'Report sent. Office needs to link farmer.',
+  linkedNote: 'Report sent. Farmer linked.',
+  unconfirmedNote: 'Report sent. We could not confirm the farmer link; the office can check it.',
 } as const;
 
 /** Office requests for details the inspector skipped on a sent report. */

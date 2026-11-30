@@ -3,11 +3,13 @@ import {
   ApiTransportError,
   apiRequest,
 } from '@/features/shared/api/apiClient';
+import type { FarmerLinkOutcome } from '@/features/reports/domain/fieldReportTypes';
 
 interface MobileReportResponse {
   meta?: { warnings?: unknown };
   data?: {
     identity?: MobileReportIdentity;
+    farmer_link?: unknown;
   };
   identity?: MobileReportIdentity;
 }
@@ -20,7 +22,7 @@ interface MobileReportIdentity {
 export async function uploadMobileReport(
   form: FormData,
   token: string,
-): Promise<{ remoteId: string; farmerLinkRejected?: true }> {
+): Promise<{ remoteId: string; farmerLink?: FarmerLinkOutcome }> {
   let response: MobileReportResponse;
   try {
     response = await apiRequest<MobileReportResponse>(
@@ -61,7 +63,33 @@ export async function uploadMobileReport(
     );
   }
   // The server accepts the report even when it declines the farmer link; that is a note, never a failure.
-  return { remoteId, ...(hasFarmerLinkRejected(response) ? { farmerLinkRejected: true as const } : {}) };
+  const farmerLink = readFarmerLinkOutcome(response);
+  return { remoteId, ...(farmerLink ? { farmerLink } : {}) };
+}
+
+const FARMER_LINK_STATUSES: readonly string[] = ['linked', 'rejected', 'not_requested'];
+
+/**
+ * The farmer-link outcome of an upload response. `data.farmer_link` (201 and the 200 replay) wins;
+ * older responses only carry the FARMER_LINK_REJECTED warning. A response with neither is unknown
+ * (undefined): a replay of a report accepted before the receipt existed must never read as linked.
+ */
+export function readFarmerLinkOutcome(response: unknown): FarmerLinkOutcome | undefined {
+  try {
+    const receipt = (response as MobileReportResponse | null)?.data?.farmer_link;
+    if (receipt && typeof receipt === 'object') {
+      const { status, reason_code: reasonCode } = receipt as { status?: unknown; reason_code?: unknown };
+      if (typeof status === 'string' && FARMER_LINK_STATUSES.includes(status)) {
+        return {
+          status: status as FarmerLinkOutcome['status'],
+          reasonCode: typeof reasonCode === 'string' && reasonCode !== '' ? reasonCode : null,
+        };
+      }
+    }
+  } catch {
+    // Fall through to the warnings.
+  }
+  return hasFarmerLinkRejected(response) ? { status: 'rejected', reasonCode: null } : undefined;
 }
 
 /** True when `meta.warnings` carries FARMER_LINK_REJECTED. Anything unreadable counts as no warning. */

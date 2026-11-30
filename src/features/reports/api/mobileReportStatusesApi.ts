@@ -264,6 +264,8 @@ function toStoredItem(update: AuthorityReviewStatusUpdate): Record<string, unkno
       requested_at: update.detailRequest.requestedAt,
       answered_at: update.detailRequest.answeredAt,
     },
+    ...(update.activeRequest !== undefined && { active_request: update.activeRequest && { ...update.activeRequest, status: 'open' } }),
+    ...(update.detailRequests !== undefined && { detail_requests: update.detailRequests }),
     advisory: update.advisory && {
       uuid: update.advisory.uuid,
       code: update.advisory.code,
@@ -424,6 +426,7 @@ function parseStatusItem(value: unknown): AuthorityReviewStatusUpdate {
     advisory: parseAdvisory(value.advisory),
     clientUuid,
     detailRequest: parseDetailRequest(value.detail_request),
+    ...parseRequestReconciliation(value),
     feedback: rawFeedback?.trim() || null,
     referenceCode: referenceCode?.trim() || null,
     reviewedAt,
@@ -432,6 +435,47 @@ function parseStatusItem(value: unknown): AuthorityReviewStatusUpdate {
     statusUpdatedAt,
     workflowStatus: workflowStatus?.trim() || null,
   };
+}
+
+/** The additive `active_request` / `detail_requests` keys; absent on older servers. */
+function parseRequestReconciliation(
+  value: Record<string, unknown>,
+): Pick<AuthorityReviewStatusUpdate, 'activeRequest' | 'detailRequests'> {
+  const result: Pick<AuthorityReviewStatusUpdate, 'activeRequest' | 'detailRequests'> = {};
+  if (value.active_request === null) {
+    result.activeRequest = null;
+  } else if (isRecord(value.active_request)) {
+    result.activeRequest = {
+      revision: requireRevision(value.active_request.revision),
+      uuid: requireNonBlankString(value.active_request.uuid, 'active_request.uuid'),
+    };
+  }
+  if (Array.isArray(value.detail_requests)) {
+    result.detailRequests = value.detail_requests.map((entry) => {
+      if (!isRecord(entry) || !isDetailRequestStatus(entry.status)) {
+        throw new ReportStatusesApiError(
+          'MALFORMED_RESPONSE',
+          'The authority review feed detail request list is invalid.',
+        );
+      }
+      return {
+        revision: requireRevision(entry.revision),
+        status: entry.status,
+        uuid: requireNonBlankString(entry.uuid, 'detail_requests.uuid'),
+      };
+    });
+  }
+  return result;
+}
+
+function requireRevision(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+    throw new ReportStatusesApiError(
+      'MALFORMED_RESPONSE',
+      'The authority review feed request revision is invalid.',
+    );
+  }
+  return value;
 }
 
 function parseDetailRequest(value: unknown): MobileDetailRequest | null {

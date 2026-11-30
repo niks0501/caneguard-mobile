@@ -1,4 +1,8 @@
-import type { MobileDetailRequest } from '@/features/reports/domain/detailRequestTypes';
+import type {
+  ActiveDetailRequestRef,
+  DetailRequestRef,
+  MobileDetailRequest,
+} from '@/features/reports/domain/detailRequestTypes';
 
 export const AUTHORITY_REVIEW_STATUSES = [
   'submitted_unverified',
@@ -70,6 +74,13 @@ export interface AuthorityReviewStatusUpdate {
   clientUuid: string;
   /** v3 office request for missing optional details; null when none. */
   detailRequest?: MobileDetailRequest | null;
+  /**
+   * v3 authoritative answerable request: `null` means none is open, and
+   * `undefined` means an older server that does not send it (nothing is retired).
+   */
+  activeRequest?: ActiveDetailRequestRef | null;
+  /** Every request the case has had, newest first; `undefined` on older servers. */
+  detailRequests?: readonly DetailRequestRef[];
   feedback: string | null;
   referenceCode: string | null;
   reviewedAt: string | null;

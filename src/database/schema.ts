@@ -1085,6 +1085,8 @@ export const fieldReportDetailResponses = sqliteTable(
     reportRemoteId: text('report_remote_id').notNull(),
     /** JSON: {field: {value} | {unknown: true}}. */
     answersJson: text('answers_json').notNull(),
+    /** JSON: {field: {status: 'accepted' | 'ignored', value}} from the receipt; null before one arrives. */
+    outcomesJson: text('outcomes_json'),
     syncStatus: text('sync_status')
       .$type<SyncStatus>()
       .notNull()

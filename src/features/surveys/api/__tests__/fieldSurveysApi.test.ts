@@ -78,7 +78,36 @@ describe('field survey office status', () => {
     const verdicts = await fetchFieldSurveyOfficeStatus('access-token');
 
     expect(mockApiRequest).toHaveBeenCalledWith('/api/v1/mobile/field-surveys/office-status', { token: 'access-token' });
-    expect([...verdicts.entries()]).toEqual([['aaaa', 'confirmed'], ['bbbb', 'wrong_field'], ['cccc', 'pending']]);
+    // A legacy reply (no decisions, no mixed) falls back to the survey-level verdict.
+    expect([...verdicts.entries()]).toEqual([
+      ['aaaa', { verdict: 'confirmed', mixed: false, decisions: [] }],
+      ['bbbb', { verdict: 'wrong_field', mixed: false, decisions: [] }],
+      ['cccc', { verdict: 'pending', mixed: false, decisions: [] }],
+    ]);
+  });
+
+  // Intent: per-case decisions and the mixed flag are kept; a malformed decision is dropped, pending has no time.
+  it('reads per-case decisions and the mixed flag', async () => {
+    mockApiRequest.mockResolvedValue({
+      data: [{
+        client_uuid: 'AAAA', verdict: 'wrong_field', mixed: true,
+        decisions: [
+          { case_uuid: 'c1', verdict: 'wrong_field', decided_at: '2026-11-30T02:15:00.000Z', reason: null },
+          { case_uuid: 'c2', verdict: 'confirmed', decided_at: '2026-11-30T03:40:12.000Z', reason: null },
+          { case_uuid: 'c3', verdict: 'pending', decided_at: null, reason: null },
+          { case_uuid: 'c4', verdict: 'maybe', decided_at: null, reason: null },
+          { verdict: 'confirmed' },
+        ],
+      }],
+    });
+    const status = (await fetchFieldSurveyOfficeStatus('t')).get('aaaa');
+    expect(status?.mixed).toBe(true);
+    expect(status?.verdict).toBe('wrong_field');
+    expect(status?.decisions).toEqual([
+      { caseUuid: 'c1', verdict: 'wrong_field', decidedAt: '2026-11-30T02:15:00.000Z', reason: null },
+      { caseUuid: 'c2', verdict: 'confirmed', decidedAt: '2026-11-30T03:40:12.000Z', reason: null },
+      { caseUuid: 'c3', verdict: 'pending', decidedAt: null, reason: null },
+    ]);
   });
 
   it('answers an empty map for a body without a list', async () => {

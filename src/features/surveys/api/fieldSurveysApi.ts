@@ -106,22 +106,62 @@ export type FieldSurveyOfficeVerdict = 'confirmed' | 'wrong_field' | 'pending';
 
 const OFFICE_VERDICTS: readonly string[] = ['confirmed', 'wrong_field', 'pending'];
 
+/** What the office decided about one map on one case. `decidedAt` is null while pending. */
+export interface FieldSurveyCaseDecision {
+  caseUuid: string;
+  verdict: FieldSurveyOfficeVerdict;
+  decidedAt: string | null;
+  reason: string | null;
+}
+
 /**
- * The office's verdict for each of this inspector's maps attached to a case, keyed by the
- * survey's `client_uuid`. A malformed row is dropped rather than guessed at.
+ * The office's answer for one map. `verdict` is the least-settled across its cases; `mixed` is true when the
+ * cases disagree. `decisions` is oldest case first, and empty when an older server does not send it.
  */
-export async function fetchFieldSurveyOfficeStatus(token: string): Promise<Map<string, FieldSurveyOfficeVerdict>> {
+export interface FieldSurveyOfficeStatus {
+  verdict: FieldSurveyOfficeVerdict;
+  mixed: boolean;
+  decisions: FieldSurveyCaseDecision[];
+}
+
+function readDecisions(value: unknown): FieldSurveyCaseDecision[] {
+  if (!Array.isArray(value)) return [];
+  const decisions: FieldSurveyCaseDecision[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue;
+    const { case_uuid: caseUuid, verdict, decided_at: decidedAt, reason } = item as Record<string, unknown>;
+    if (typeof caseUuid !== 'string' || !caseUuid || typeof verdict !== 'string' || !OFFICE_VERDICTS.includes(verdict)) continue;
+    decisions.push({
+      caseUuid,
+      verdict: verdict as FieldSurveyOfficeVerdict,
+      decidedAt: typeof decidedAt === 'string' && decidedAt ? decidedAt : null,
+      reason: typeof reason === 'string' && reason ? reason : null,
+    });
+  }
+  return decisions;
+}
+
+/**
+ * The office's status for each of this inspector's maps attached to a case, keyed by the survey's
+ * `client_uuid`. A malformed row is dropped rather than guessed at; a missing `decisions` or `mixed`
+ * (an older server) falls back to the survey-level verdict.
+ */
+export async function fetchFieldSurveyOfficeStatus(token: string): Promise<Map<string, FieldSurveyOfficeStatus>> {
   const body = await apiRequest<{ data?: unknown }>('/api/v1/mobile/field-surveys/office-status', { token });
-  const verdicts = new Map<string, FieldSurveyOfficeVerdict>();
-  if (!body || !Array.isArray(body.data)) return verdicts;
+  const statuses = new Map<string, FieldSurveyOfficeStatus>();
+  if (!body || !Array.isArray(body.data)) return statuses;
   for (const row of body.data) {
     if (!row || typeof row !== 'object') continue;
-    const { client_uuid: clientUuid, verdict } = row as { client_uuid?: unknown; verdict?: unknown };
+    const { client_uuid: clientUuid, verdict, mixed, decisions } = row as Record<string, unknown>;
     if (typeof clientUuid === 'string' && typeof verdict === 'string' && OFFICE_VERDICTS.includes(verdict)) {
-      verdicts.set(clientUuid.toLowerCase(), verdict as FieldSurveyOfficeVerdict);
+      statuses.set(clientUuid.toLowerCase(), {
+        verdict: verdict as FieldSurveyOfficeVerdict,
+        mixed: mixed === true,
+        decisions: readDecisions(decisions),
+      });
     }
   }
-  return verdicts;
+  return statuses;
 }
 
 /** The one map of a case the inspector is assigned to, read-only, for reusing its plot outline. */

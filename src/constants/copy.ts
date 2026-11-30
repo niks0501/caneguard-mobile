@@ -443,6 +443,23 @@ export const OFFICE_VERDICT_COPY = {
   pending: { label: 'Waiting for office', hint: 'The office has not reviewed this map yet.' },
 } as const;
 
+/** A map used on several cases that the office did not decide the same way on each (M4). */
+export const OFFICE_CASE_DECISION_COPY = {
+  mixedLabel: 'Decided differently',
+  replacedOn: (n: number) => `Replaced on ${n} ${n === 1 ? 'case' : 'cases'}`,
+  confirmedOn: (n: number) => `Confirmed on ${n} ${n === 1 ? 'case' : 'cases'}`,
+  waitingOn: (n: number) => `Waiting on ${n} ${n === 1 ? 'case' : 'cases'}`,
+  historyTitle: 'Decision by case',
+  historySummary: (n: number) => `${n} ${n === 1 ? 'case' : 'cases'}`,
+  caseName: (n: number) => `Case ${n}`,
+  entry: {
+    confirmed: 'Confirmed',
+    wrong_field: 'Replaced',
+    pending: 'Waiting for office',
+  },
+  decidedAt: (when: string) => `Decided ${when}`,
+} as const;
+
 /** One line per boundary screen mode; the status strip shows exactly one of them. */
 export const FIELD_SURVEY_MODE_COPY = {
   loading: 'Opening your field map…',

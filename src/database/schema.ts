@@ -803,6 +803,10 @@ export const fieldSurveys = sqliteTable(
     /** Frozen when the boundary is queued (see field_reports.authorization_basis). */
     authorizationBasis: text('authorization_basis'),
     capabilitiesVerifiedAt: text('capabilities_verified_at'),
+    /** Optional: what the farmer said the plot usually fills. Null when not asked or skipped; sent as is. */
+    farmerReportedTruckloads: integer('farmer_reported_truckloads'),
+    /** The cane reference version the phone showed when that was asked; sent so the office converts with it. */
+    caneReferenceVersion: integer('cane_reference_version'),
     remoteId: text('remote_id'),
     fieldErrorsJson: text('field_errors_json'),
     syncAttemptCount: integer('sync_attempt_count').notNull().default(0),
@@ -832,6 +836,22 @@ export const fieldSurveys = sqliteTable(
     check('field_surveys_sync_attempt_check', sql`${table.syncAttemptCount} >= 0`),
   ],
 );
+
+/**
+ * The office's cane reference as the phone last received it: tonnes only, one row. It carries the set
+ * version, the yield per hectare and the truckload size, and never a payment or any peso figure.
+ */
+export const caneReferenceCache = sqliteTable('cane_reference_cache', {
+  id: text('id').primaryKey().default('current'),
+  version: integer('version').notNull(),
+  yieldTPerHa: real('yield_t_per_ha').notNull(),
+  truckloadT: real('truckload_t').notNull(),
+  fetchedAt: text('fetched_at').notNull(),
+}, (table) => [
+  check('cane_reference_cache_row_check', sql`${table.id} = 'current'`),
+  check('cane_reference_cache_values_check', sql`${table.version} >= 0 and ${table.yieldTPerHa} > 0 and ${table.truckloadT} > 0`),
+]);
+export type CaneReferenceCacheRow = typeof caneReferenceCache.$inferSelect;
 
 export type FieldSurveyRow = typeof fieldSurveys.$inferSelect;
 export type NewFieldSurveyRow = typeof fieldSurveys.$inferInsert;

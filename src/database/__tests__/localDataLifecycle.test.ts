@@ -157,6 +157,7 @@ const MIGRATIONS = [
   '0045_notification_phase2_state.sql',
   '0046_farmer_user_link.sql',
   '0047_farmer_link_receipt.sql',
+  '0049_cane_truckload_cross_check.sql',
   '0048_farmer_link_legacy_marker.sql',
 ] as const;
 

@@ -240,6 +240,7 @@ describe('mobile notifications API', () => {
       syncBefore: CHECKPOINT,
       notifications: [],
       partial: false,
+      authoritative: false,
       sync: { version: 'v-1', total: 250, truncated: false, unchanged: true },
       pageCount: 0,
     });

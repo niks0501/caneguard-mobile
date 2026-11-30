@@ -5,8 +5,12 @@ import { derivePageCount } from '@/features/sync/data/syncCheckpointRepository';
  * server that predates versioning sends none of them and the feed falls back to
  * its legacy timestamp download.
  */
+export type SyncMode = 'unchanged' | 'partial' | 'full_snapshot';
+
 export interface SyncEnvelope {
   version: string | null;
+  /** The server's statement of what this answer is; null from a server that predates it. */
+  mode: SyncMode | null;
   total: number | null;
   truncated: boolean;
   unchanged: boolean;
@@ -58,8 +62,11 @@ export function parseSyncEnvelope(sync: Record<string, unknown> | null): SyncEnv
   if (unchanged !== undefined && typeof unchanged !== 'boolean') {
     throw new SyncEnvelopeFieldError('unchanged');
   }
+  const mode = sync?.mode;
   return {
     version: version ?? null,
+    // An unrecognised mode reads as absent: the client keeps its previous behaviour.
+    mode: mode === 'unchanged' || mode === 'partial' || mode === 'full_snapshot' ? mode : null,
     total: total ?? null,
     truncated: truncated ?? false,
     unchanged: unchanged ?? false,

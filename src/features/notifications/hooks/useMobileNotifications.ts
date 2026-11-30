@@ -28,7 +28,7 @@ import {
 } from '@/features/notifications/domain/notificationCapabilities';
 import type { MobileNotification } from '@/features/notifications/domain/notificationTypes';
 import { sendQueuedNotificationSeen } from '@/features/notifications/services/sendNotificationSeen';
-import { sendQueuedNotificationStateChanges } from '@/features/notifications/services/sendNotificationStateChanges';
+import { drainNotificationStateChanges } from '@/features/notifications/services/sendNotificationStateChanges';
 import { readSyncCheckpoint } from '@/features/sync/data/syncCheckpointRepository';
 import {
   registerDownloadStep,
@@ -281,7 +281,7 @@ export function useMobileNotifications(enabledRequest = true, refreshOnFocus = t
     }
     const generation = ownerStore?.generation;
     try {
-      const result = await sendQueuedNotificationStateChanges({
+      const result = await drainNotificationStateChanges({
         database,
         ownerIdentity: requestedSession.user.uuid,
         token: requestedSession.token,

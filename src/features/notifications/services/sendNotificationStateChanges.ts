@@ -101,3 +101,64 @@ export async function sendQueuedNotificationStateChanges(options: {
   }
   return result;
 }
+
+interface ActiveDrain {
+  promise: Promise<SendNotificationStateChangesResult>;
+  /** A change was queued while the drain was running; it needs another pass. */
+  rerun: boolean;
+}
+
+const activeDrains = new WeakMap<CaneGuardDatabase, Map<string, ActiveDrain>>();
+
+/**
+ * The one sender for an owner's queue. A tap that arrives while a drain is
+ * running does not start a parallel one (two PATCHes for the same item could
+ * land out of order and let the older choice win); it marks the running drain
+ * for another pass and shares its result. The next pass reads the newest queued
+ * choice, so the server sees Archive settle before the newer Undo is sent.
+ */
+export function drainNotificationStateChanges(options: {
+  database: CaneGuardDatabase;
+  ownerIdentity: string;
+  token: string;
+  isCurrent?: () => boolean;
+}): Promise<SendNotificationStateChangesResult> {
+  let drains = activeDrains.get(options.database);
+  if (!drains) {
+    drains = new Map();
+    activeDrains.set(options.database, drains);
+  }
+  const owner = options.ownerIdentity;
+  const running = drains.get(owner);
+  if (running) {
+    running.rerun = true;
+    return running.promise;
+  }
+
+  const active: ActiveDrain = { rerun: false, promise: Promise.resolve(emptyResult()) };
+  active.promise = (async () => {
+    const total = emptyResult();
+    try {
+      do {
+        active.rerun = false;
+        const pass = await sendQueuedNotificationStateChanges(options);
+        total.sent += pass.sent;
+        total.authRequired ||= pass.authRequired;
+        for (const id of pass.changedIds) if (!total.changedIds.includes(id)) total.changedIds.push(id);
+        total.waiting = pass.waiting;
+        // A stopped run (sign-in needed, or a lost connection) would fail the same way again.
+        if (pass.authRequired || pass.waiting.some((wait) => wait.reason === 'no_connection')) break;
+        if (options.isCurrent && !options.isCurrent()) break;
+      } while (active.rerun);
+      return total;
+    } finally {
+      drains?.delete(owner);
+    }
+  })();
+  drains.set(owner, active);
+  return active.promise;
+}
+
+function emptyResult(): SendNotificationStateChangesResult {
+  return { sent: 0, changedIds: [], waiting: [], authRequired: false };
+}

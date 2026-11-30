@@ -92,6 +92,7 @@ function feed(overrides: Partial<MobileNotificationsResult> = {}): MobileNotific
     syncBefore: SYNC_BEFORE,
     notifications: [],
     partial: false,
+    authoritative: false,
     sync: { version: null, total: 0, truncated: false, unchanged: false },
     pageCount: 0,
     ...overrides,

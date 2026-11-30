@@ -10,6 +10,8 @@ type Props = {
   /** Null while the farmer was not asked or the inspector skipped. */
   value: number | null;
   estimate: CaneEstimate;
+  /** False when the count was captured under a reference version this phone no longer holds: no outline hint, never a guess. */
+  compareWithEstimate?: boolean;
   disabled?: boolean;
   onChange: (value: number | null) => void;
 };
@@ -18,10 +20,10 @@ type Props = {
  * "Farmer says this plot usually fills __ truckloads". Optional, with Skip. A figure under half or over double the
  * estimate shows a hint to check the plot outline; it never blocks saving. Touch targets are 48 dp.
  */
-export function FarmerTruckloadsStepper({ value, estimate, disabled = false, onChange }: Props) {
+export function FarmerTruckloadsStepper({ value, estimate, compareWithEstimate = true, disabled = false, onChange }: Props) {
   const theme = useTheme();
   const start = clampTruckloads(Math.max(1, estimate.truckloads));
-  const looksOff = value !== null && farmerFigureLooksOff(value, estimate);
+  const looksOff = value !== null && compareWithEstimate && farmerFigureLooksOff(value, estimate);
 
   return (
     <View testID="field-survey.farmer-truckloads" style={styles.wrap}>

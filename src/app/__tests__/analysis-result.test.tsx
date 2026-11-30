@@ -509,22 +509,16 @@ describe('AnalysisResultScreen', () => {
       expect(screen.getByLabelText('Kanselahin at bumalik sa home')).toBeOnTheScreen();
     });
 
-    it.each([
-      ['rssi', ['smut']],
-      ['rust', ['mosaic', 'rust']],
-    ] as [ModelLabel, ChecklistObservationId[]][])(
-      'explains both reasons a Tagalog farmer cannot compare %s',
-      async (label, observations) => {
-        await AsyncStorage.setItem(LANGUAGE_STORAGE_KEY, 'tl');
-        mockUserRole = 'farmer';
-        await renderResult(createCompletedState(label, observations));
-        await fireEvent.press(screen.getByLabelText('Show Bakit ito ang resulta?'));
+    it('explains to a Tagalog farmer why multiple choices cannot be compared', async () => {
+      await AsyncStorage.setItem(LANGUAGE_STORAGE_KEY, 'tl');
+      mockUserRole = 'farmer';
+      await renderResult(createCompletedState('rssi', ['rssi', 'rust']));
+      await fireEvent.press(screen.getByLabelText('Show Bakit ito ang resulta?'));
 
-        await waitFor(() => expect(screen.getByText(
-          'Hindi maihahambing ang checklist sa Posibleng Kondisyon. Higit sa isang pattern ang napili, o walang katugmang opsyon sa checklist para sa resultang ito.',
-        )).toBeOnTheScreen());
-      },
-    );
+      await waitFor(() => expect(screen.getByText(
+        'Higit sa isang pattern ang napili para sa scan na ito.',
+      )).toBeOnTheScreen());
+    });
 
     // Proves: saving stays allowed and the predicted label is unchanged under Result uncertain.
     it('keeps saving available and the result unchanged', async () => {

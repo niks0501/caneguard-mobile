@@ -2,26 +2,23 @@ import { Image as ExpoImage } from 'expo-image';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Radius, Spacing, Typography } from '@/constants/theme';
-import { SCAN_CHECK_COPY, SCAN_PICTURE_NAMES } from '@/constants/copy';
+import { SCAN_PICTURE_NAMES } from '@/constants/copy';
 import type { ChecklistObservationId } from '@/features/detection/checklist/checklistConsistency';
 import { findFieldGuideEntry } from '@/features/field-guide/constants/fieldGuideEntries';
+import type { FieldGuideEntryId } from '@/features/field-guide/domain/fieldGuideTypes';
 import { useTheme } from '@/hooks/use-theme';
 
-type GridOption = { id: ChecklistObservationId; label: string };
+type GridOption = { id: keyof typeof SCAN_PICTURE_NAMES; label: string };
 
-/**
- * Which shipped reference photo stands for each answer. Healthy, Mosaic and
- * Rust use the bundled reference photos; Smut uses the first field-guide photo.
- * Yellow midrib has no photo yet, so it stays a text tile until one ships.
- */
-const PHOTO_ENTRY: Partial<Record<ChecklistObservationId, 'healthy' | 'mosaic' | 'rust' | 'smut'>> = {
+const PHOTO_ENTRY: Partial<Record<GridOption['id'], FieldGuideEntryId>> = {
   none: 'healthy',
   mosaic: 'mosaic',
   rust: 'rust',
   smut: 'smut',
+  rssi: 'rssi',
 };
 
-function referencePhoto(id: ChecklistObservationId): string | number | undefined {
+function referencePhoto(id: GridOption['id']): string | number | undefined {
   const entryId = PHOTO_ENTRY[id];
   return entryId ? findFieldGuideEntry(entryId)?.images[0]?.source : undefined;
 }
@@ -63,20 +60,22 @@ export function ObservationPictureGrid({ options, selected, onSelect, disabled =
             <View style={[styles.photoFrame, { backgroundColor: theme.surfaceMuted }]}>
               {photo ? (
                 <ExpoImage
+                  testID={`scan.symptom-${option.id}.photo`}
                   source={photo}
                   contentFit="cover"
                   accessible={false}
                   style={styles.photo}
                 />
-              ) : (
-                <Text style={[styles.noPhoto, { color: theme.textSecondary }]}>
-                  {option.id === 'yellow-midrib' ? SCAN_CHECK_COPY.noReferencePhoto : ''}
-                </Text>
-              )}
+              ) : null}
             </View>
             <Text style={[styles.name, { color: theme.text }]}>
               {SCAN_PICTURE_NAMES[option.id]}
             </Text>
+            {option.id === 'rssi' ? (
+              <Text style={[styles.description, { color: theme.textSecondary }]}>
+                {option.label}
+              </Text>
+            ) : null}
           </Pressable>
         );
       })}
@@ -102,6 +101,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   photo: { width: '100%', height: '100%' },
-  noPhoto: { ...Typography.caption },
   name: { ...Typography.bodySmall, fontWeight: '700', textAlign: 'center' },
+  description: { ...Typography.caption, textAlign: 'center' },
 });

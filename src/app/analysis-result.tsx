@@ -78,8 +78,7 @@ const CONSISTENCY_PRESENTATION: Record<
   },
   'not-applicable': {
     title: 'Checklist cannot be compared',
-    message:
-      'The checklist cannot be compared with this Possible Condition. More than one pattern was chosen, or the checklist has no option for this result.',
+    message: 'More than one pattern was chosen for this scan.',
     icon: 'help-circle',
     foreground: 'warning',
     background: 'warningBg',

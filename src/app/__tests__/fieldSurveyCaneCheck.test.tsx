@@ -166,6 +166,57 @@ describe('field survey truckload cross-check', () => {
     await waitFor(() => expect(saveFieldSurveyDraft).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ farmerReportedTruckloads: null, caneReferenceVersion: null })));
   });
 
+  describe('cane reference version captured with the count', () => {
+    const lastSave = () => jest.mocked(saveFieldSurveyDraft).mock.calls.at(-1)?.[1];
+    const V2_DRAFT = () => draftRow({ farmerReportedTruckloads: 4, caneReferenceVersion: 2 });
+
+    it('keeps v2 on an unrelated edit after the draft is reopened with v3 loaded', async () => {
+      jest.mocked(listOwnedFieldSurveys).mockReturnValue([V2_DRAFT()]);
+      await renderOpen();
+      await waitFor(() => expect(screen.getByTestId('field-survey.farmer-truckloads.value').props.children).toBe('4'));
+      await fireEvent.changeText(screen.getByTestId('field-survey.label'), 'North block');
+      await waitFor(() => expect(lastSave()).toEqual(expect.objectContaining({ label: 'North block', farmerReportedTruckloads: 4, caneReferenceVersion: 2 })));
+      // Never reinterpreted: no outline hint against a v3 estimate for a v2 count.
+      expect(screen.queryByTestId('field-survey.farmer-truckloads.check')).toBeNull();
+    });
+
+    it('takes the live version when the inspector changes the count under v3', async () => {
+      jest.mocked(listOwnedFieldSurveys).mockReturnValue([V2_DRAFT()]);
+      await renderOpen();
+      await waitFor(() => expect(screen.getByTestId('field-survey.farmer-truckloads.value').props.children).toBe('4'));
+      await fireEvent.press(screen.getByTestId('field-survey.farmer-truckloads.more'));
+      await waitFor(() => expect(lastSave()).toEqual(expect.objectContaining({ farmerReportedTruckloads: 5, caneReferenceVersion: 3 })));
+    });
+
+    it('clears the version with the count', async () => {
+      jest.mocked(listOwnedFieldSurveys).mockReturnValue([V2_DRAFT()]);
+      await renderOpen();
+      await waitFor(() => expect(screen.getByTestId('field-survey.farmer-truckloads.value').props.children).toBe('4'));
+      await fireEvent.press(screen.getByTestId('field-survey.farmer-truckloads.skip'));
+      await waitFor(() => expect(lastSave()).toEqual(expect.objectContaining({ farmerReportedTruckloads: null, caneReferenceVersion: null })));
+    });
+
+    it('keeps the captured version when the reference refreshes mid-edit', async () => {
+      jest.mocked(readCachedCaneReference).mockReturnValue({ ...REFERENCE, version: 2 });
+      jest.mocked(listOwnedFieldSurveys).mockReturnValue([V2_DRAFT()]);
+      let release: (value: CaneReference) => void = () => {};
+      jest.mocked(fetchCaneReference).mockReturnValue(new Promise<CaneReference>((resolve) => { release = resolve; }));
+      await renderOpen();
+      await waitFor(() => expect(screen.getByTestId('field-survey.farmer-truckloads.value').props.children).toBe('4'));
+      await act(async () => { release(REFERENCE); await Promise.resolve(); });
+      await fireEvent.changeText(screen.getByTestId('field-survey.label'), 'After refresh');
+      await waitFor(() => expect(lastSave()).toEqual(expect.objectContaining({ label: 'After refresh', farmerReportedTruckloads: 4, caneReferenceVersion: 2 })));
+    });
+
+    it('stores a count entered with no reference loaded under a null version, never inventing one', async () => {
+      jest.mocked(listOwnedFieldSurveys).mockReturnValue([draftRow({ farmerReportedTruckloads: 4, caneReferenceVersion: null })]);
+      await renderOpen();
+      await waitFor(() => expect(screen.getByTestId('field-survey.farmer-truckloads.value').props.children).toBe('4'));
+      await fireEvent.changeText(screen.getByTestId('field-survey.label'), 'Renamed');
+      await waitFor(() => expect(lastSave()).toEqual(expect.objectContaining({ label: 'Renamed', farmerReportedTruckloads: 4, caneReferenceVersion: null })));
+    });
+  });
+
   it('labels the controls for TalkBack and gives them 48 dp touch targets', async () => {
     await renderOpen();
     await waitFor(() => expect(screen.getByTestId('field-survey.farmer-truckloads')).toBeTruthy());

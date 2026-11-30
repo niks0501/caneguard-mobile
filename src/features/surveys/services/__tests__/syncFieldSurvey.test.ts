@@ -124,6 +124,25 @@ describe('syncFieldSurvey affected-area measurement state', () => {
     expect(body.cane_reference_version).toBe(2);
   });
 
+  it('replays the same reference version when the outbox sends the row again after a failed attempt', async () => {
+    const { database } = openDatabase();
+    await saveFieldSurveyDraft(database, {
+      authorRole: 'field_reporter', capturedAt: '2026-10-31T02:03:00.000Z', clientUuid: 'survey-replay', districtCode: 'D-01',
+      ownerIdentity: 'owner-1', waypoints: plotWaypoints, farmerReportedTruckloads: 5, caneReferenceVersion: 2,
+    });
+    markFieldSurveyPending(database, 'survey-replay', 'owner-1', 'D-01', plotPolygon, ringArea(plotPolygon.coordinates[0]), '2026-10-31T02:03:00.000Z', [], null, []);
+    const send = () => syncFieldSurvey({ allowImmediateRetries: false, clientUuid: 'survey-replay', database, districtCode: 'D-01', ownerIdentity: 'owner-1', token: 'access-token' });
+    jest.mocked(apiRequest).mockRejectedValueOnce(new Error('offline'));
+    await send().catch(() => undefined);
+    const first = JSON.parse(String(jest.mocked(apiRequest).mock.calls.at(-1)?.[1]?.body));
+    jest.mocked(apiRequest).mockResolvedValue({ id: 'remote-1', status: 'kept' });
+    await send();
+    const replay = JSON.parse(String(jest.mocked(apiRequest).mock.calls.at(-1)?.[1]?.body));
+    expect(jest.mocked(apiRequest).mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect([first.cane_reference_version, replay.cane_reference_version]).toEqual([2, 2]);
+    expect(replay.farmer_reported_truckloads).toBe(5);
+  });
+
   it('sends a farmer figure of 0, and omits the version when none was cached', async () => {
     const { body } = await sendPlot('survey-zero-trucks', { truckloads: 0, referenceVersion: null });
     expect(body.farmer_reported_truckloads).toBe(0);

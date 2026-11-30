@@ -292,6 +292,8 @@ export default function FieldSurveyScreen() {
   // Truckload cross-check: the office's tonnes-only reference as last cached, and what the farmer said (optional).
   const [caneReference, setCaneReference] = useState<CaneReference | null>(null);
   const [farmerTruckloads, setFarmerTruckloads] = useState<number | null>(null);
+  // The cane reference version captured with the count: set when the count is entered or changed, never from the live reference afterwards.
+  const [farmerTruckloadsVersion, setFarmerTruckloadsVersion] = useState<number | null>(null);
   // Who saved the loaded map. A farmer-authored survey never shows the cross-check.
   const [storedAuthorRole, setStoredAuthorRole] = useState<string | null>(null);
   // "Walk it again" was chosen for the location the inspector is standing at.
@@ -620,6 +622,7 @@ export default function FieldSurveyScreen() {
         setLabel(previous.label ?? '');
         setOutlineFromRemoteId(previous.outlineFromRemoteId ?? null);
         setFarmerTruckloads(previous.farmerReportedTruckloads ?? null);
+        setFarmerTruckloadsVersion(previous.farmerReportedTruckloads == null ? null : previous.caneReferenceVersion ?? null);
         setStoredAuthorRole(previous.authorRole);
         setAffectedZeroConfirmed(isConfirmedZeroSurvey(previous));
         try {
@@ -684,7 +687,7 @@ export default function FieldSurveyScreen() {
         label,
         outlineFromRemoteId,
         farmerReportedTruckloads: farmerTruckloads,
-        caneReferenceVersion: farmerTruckloads === null ? null : caneReference?.version ?? null,
+        caneReferenceVersion: farmerTruckloads === null ? null : farmerTruckloadsVersion,
         waypoints,
         affectedAreaPolygons: affectedAreas,
         affectedAreaWaypoints: affectedAreaWaypointSets,
@@ -701,7 +704,7 @@ export default function FieldSurveyScreen() {
       if (!cancelled) setSaveState('failed');
     });
     return () => { cancelled = true; };
-  }, [affectedAreas, affectedAreaWaypointSets, affectedWaypoints, canAuthorSurvey, caneReference?.version, clientUuid, database, farmerTruckloads, districtCode, editable, hasEdited, label, loaded, outlineFromRemoteId, ready, replacedReportSurveyUuid, reportId, saveAttempt, session?.user.role, session?.user.uuid, waypoints, zeroConfirmedNow]);
+  }, [affectedAreas, affectedAreaWaypointSets, affectedWaypoints, canAuthorSurvey, clientUuid, database, farmerTruckloads, farmerTruckloadsVersion, districtCode, editable, hasEdited, label, loaded, outlineFromRemoteId, ready, replacedReportSurveyUuid, reportId, saveAttempt, session?.user.role, session?.user.uuid, waypoints, zeroConfirmedNow]);
 
   function captureTargetForNewPoint(): WaypointCaptureTarget {
     const replace = selected ? pointOf(shapeRef.current, selected) : null;
@@ -1718,6 +1721,7 @@ export default function FieldSurveyScreen() {
     setStoredRemoteId(null);
     setOutlineFromRemoteId(null);
     setFarmerTruckloads(null);
+    setFarmerTruckloadsVersion(null);
     setStoredAuthorRole(null);
     setMeasuredBeforeDismissed(false);
     setResumeOffer(null);
@@ -2286,8 +2290,11 @@ export default function FieldSurveyScreen() {
             <FarmerTruckloadsStepper
               value={farmerTruckloads}
               estimate={caneEstimate}
+              // The phone holds one reference: a count captured under another version cannot be compared with this estimate.
+              compareWithEstimate={farmerTruckloadsVersion === null || farmerTruckloadsVersion === caneReference?.version}
               disabled={controlsLocked}
-              onChange={(next) => { setFarmerTruckloads(next); markEdited(); }}
+              // The new count takes the version live right now (null when no reference is loaded); clearing it clears the version.
+              onChange={(next) => { setFarmerTruckloads(next); setFarmerTruckloadsVersion(next === null ? null : caneReference?.version ?? null); markEdited(); }}
             />
           ) : null}
           <Text style={[styles.label, { color: theme.text }]}>{FIELD_SURVEY_COPY.affectedAreas} ({affectedAreas.length})</Text>

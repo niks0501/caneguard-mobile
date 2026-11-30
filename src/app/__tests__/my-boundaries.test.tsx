@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import MyBoundariesScreen from '@/app/my-boundaries';
 import { FIELD_SURVEY_COPY } from '@/constants/copy';
 import type { FieldSurveyRow } from '@/database/schema';
-import { fetchFieldSurveyOfficeStatus, type FieldSurveyOfficeVerdict } from '@/features/surveys/api/fieldSurveysApi';
+import { fetchFieldSurveyOfficeStatus, type FieldSurveyOfficeStatus } from '@/features/surveys/api/fieldSurveysApi';
 import { deleteOwnedFieldSurvey, listOwnedFieldSurveys } from '@/features/surveys/data/fieldSurveyRepository';
 import { emitSyncRecordsChanged } from '@/features/sync/services/syncEvents';
 
@@ -34,6 +34,9 @@ const row = (overrides: Partial<FieldSurveyRow>): FieldSurveyRow => ({
   remoteId: null, fieldErrorsJson: null, syncAttemptCount: 0, lastSyncErrorCode: null, lastSyncedAt: null,
   createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', ...overrides,
 });
+
+const legacy = (verdict: FieldSurveyOfficeStatus['verdict']): FieldSurveyOfficeStatus => ({ verdict, mixed: false, decisions: [] });
+const decision = (caseUuid: string, verdict: FieldSurveyOfficeStatus['verdict'], decidedAt: string | null) => ({ caseUuid, verdict, decidedAt, reason: null });
 
 describe('My boundaries', () => {
   beforeEach(() => {
@@ -119,8 +122,8 @@ describe('My boundaries', () => {
 
   // Intent: a sent map says what the office decided, in plain words; an unsent one never shows a verdict.
   it('shows the office verdict on sent maps only', async () => {
-    jest.mocked(fetchFieldSurveyOfficeStatus).mockResolvedValue(new Map<string, FieldSurveyOfficeVerdict>([
-      ['b-ok', 'confirmed'], ['b-wrong', 'wrong_field'], ['b-wait', 'pending'], ['b-draft', 'confirmed'],
+    jest.mocked(fetchFieldSurveyOfficeStatus).mockResolvedValue(new Map<string, FieldSurveyOfficeStatus>([
+      ['b-ok', legacy('confirmed')], ['b-wrong', legacy('wrong_field')], ['b-wait', legacy('pending')], ['b-draft', legacy('confirmed')],
     ]));
     jest.mocked(listOwnedFieldSurveys).mockReturnValue([
       row({ clientUuid: 'b-ok', status: 'synced', remoteId: 'r1' }),
@@ -133,7 +136,7 @@ describe('My boundaries', () => {
     expect(await screen.findByText('Office confirmed')).toBeTruthy();
     expect(screen.getByText('Wrong field')).toBeTruthy();
     expect(screen.getByText('Waiting for office')).toBeTruthy();
-    expect(screen.getByTestId('my-boundaries.verdict.b-wrong').props.accessibilityValue).toEqual({ text: 'verdict=wrong_field' });
+    expect(screen.getByTestId('my-boundaries.verdict.b-wrong').props.accessibilityValue).toEqual({ text: 'verdict=wrong_field;mixed=false' });
     expect(screen.queryByTestId('my-boundaries.verdict.b-draft')).toBeNull();
   });
 
@@ -153,5 +156,67 @@ describe('My boundaries', () => {
     await render(<MyBoundariesScreen />);
 
     expect(screen.getByText(`North lot · D1 · ${FIELD_SURVEY_COPY.myBoundariesNoPoints}`)).toBeTruthy();
+  });
+
+  // Intent: one boundary on two cases, replaced on one and confirmed on the other, never reads as plain "Confirmed".
+  it('shows a mixed state and the per-case history when cases disagree', async () => {
+    jest.mocked(fetchFieldSurveyOfficeStatus).mockResolvedValue(new Map([
+      ['b1', {
+        verdict: 'wrong_field', mixed: true,
+        decisions: [decision('c1', 'wrong_field', '2026-11-30T02:15:00.000Z'), decision('c2', 'confirmed', '2026-11-30T03:40:12.000Z')],
+      } satisfies FieldSurveyOfficeStatus],
+    ]));
+    jest.mocked(listOwnedFieldSurveys).mockReturnValue([row({ clientUuid: 'b1', status: 'synced', remoteId: 'r1' })]);
+    await render(<MyBoundariesScreen />);
+
+    expect(await screen.findByText('Replaced on 1 case · Confirmed on 1 case')).toBeTruthy();
+    expect(screen.queryByText('Office confirmed')).toBeNull();
+    expect(screen.queryByText('Confirmed')).toBeNull();
+    expect(screen.getByTestId('my-boundaries.verdict.b1').props.accessibilityValue).toEqual({ text: 'verdict=wrong_field;mixed=true' });
+
+    await fireEvent.press(screen.getByLabelText('Show Decision by case'));
+    expect(screen.getByText('Case 1 · Replaced')).toBeTruthy();
+    expect(screen.getByText('Case 2 · Confirmed')).toBeTruthy();
+    expect(screen.getAllByText(/^Decided Nov/)).toHaveLength(2);
+  });
+
+  // Intent: a survey-level "confirmed" never hides a case that replaced the map.
+  it('never shows plain confirmed when any case replaced the map', async () => {
+    jest.mocked(fetchFieldSurveyOfficeStatus).mockResolvedValue(new Map([
+      ['b1', { verdict: 'confirmed', mixed: false, decisions: [decision('c1', 'wrong_field', '2026-11-30T02:15:00.000Z'), decision('c2', 'confirmed', '2026-11-30T03:40:12.000Z')] } satisfies FieldSurveyOfficeStatus],
+    ]));
+    jest.mocked(listOwnedFieldSurveys).mockReturnValue([row({ clientUuid: 'b1', status: 'synced', remoteId: 'r1' })]);
+    await render(<MyBoundariesScreen />);
+
+    expect(await screen.findByText('Replaced on 1 case · Confirmed on 1 case')).toBeTruthy();
+    expect(screen.queryByText('Office confirmed')).toBeNull();
+  });
+
+  // Intent: waiting becomes a decision when the office answers, and the row follows the refreshed status.
+  it('moves from waiting to the decided verdict on the next read', async () => {
+    jest.mocked(listOwnedFieldSurveys).mockReturnValue([row({ clientUuid: 'b1', status: 'synced', remoteId: 'r1' })]);
+    jest.mocked(fetchFieldSurveyOfficeStatus).mockResolvedValue(new Map([
+      ['b1', { verdict: 'pending', mixed: false, decisions: [decision('c1', 'pending', null)] } satisfies FieldSurveyOfficeStatus],
+    ]));
+    const view = await render(<MyBoundariesScreen />);
+    expect(await screen.findByText('Waiting for office')).toBeTruthy();
+
+    jest.mocked(fetchFieldSurveyOfficeStatus).mockResolvedValue(new Map([
+      ['b1', { verdict: 'confirmed', mixed: false, decisions: [decision('c1', 'confirmed', '2026-11-30T03:40:12.000Z')] } satisfies FieldSurveyOfficeStatus],
+    ]));
+    await view.unmount();
+    await render(<MyBoundariesScreen />);
+    expect(await screen.findByText('Office confirmed')).toBeTruthy();
+    expect(screen.queryByText('Waiting for office')).toBeNull();
+  });
+
+  // Intent: an older server sends no decisions, so the survey-level verdict shows and there is no history to open.
+  it('falls back to the survey-level verdict when the server sends no decisions', async () => {
+    jest.mocked(fetchFieldSurveyOfficeStatus).mockResolvedValue(new Map([['b1', legacy('wrong_field')]]));
+    jest.mocked(listOwnedFieldSurveys).mockReturnValue([row({ clientUuid: 'b1', status: 'synced', remoteId: 'r1' })]);
+    await render(<MyBoundariesScreen />);
+
+    expect(await screen.findByText('Wrong field')).toBeTruthy();
+    expect(screen.queryByTestId('my-boundaries.decisions.b1')).toBeNull();
   });
 });

@@ -6,20 +6,23 @@ import { AppButton } from '@/components/ui/AppButton';
 import { BrandedScreenHeader } from '@/components/ui/BrandedScreenHeader';
 import { Card } from '@/components/ui/Card';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { DisclosureSection } from '@/components/ui/DisclosureSection';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Pill, type PillVariant } from '@/components/ui/Pill';
 import { ScreenContainer } from '@/components/ui/ScreenContainer';
-import { BOUNDARY_STATE_COPY, FIELD_SURVEY_COPY, OFFICE_VERDICT_COPY } from '@/constants/copy';
+import { BOUNDARY_STATE_COPY, FIELD_SURVEY_COPY, OFFICE_CASE_DECISION_COPY, OFFICE_VERDICT_COPY } from '@/constants/copy';
 import { Spacing, Typography } from '@/constants/theme';
 import { EMPTY_DATABASE, useDatabaseState } from '@/database/DatabaseProvider';
 import type { FieldSurveyRow } from '@/database/schema';
 import { canAuthorInspectorWork } from '@/features/auth/capabilities';
 import { useAuth } from '@/features/auth/hooks/useAuth';
-import { fetchFieldSurveyOfficeStatus, type FieldSurveyOfficeVerdict } from '@/features/surveys/api/fieldSurveysApi';
+import { fetchFieldSurveyOfficeStatus, type FieldSurveyOfficeStatus, type FieldSurveyOfficeVerdict } from '@/features/surveys/api/fieldSurveysApi';
 import { deleteOwnedFieldSurvey, listOwnedFieldSurveys } from '@/features/surveys/data/fieldSurveyRepository';
 import { boundaryCanDelete, boundaryCanEdit, boundaryState, type BoundaryState } from '@/features/surveys/domain/boundaryState';
+import { summarizeOfficeDecision, type OfficeDecisionSummary } from '@/features/surveys/domain/officeDecision';
 import { validateSurveyWaypoints, type SurveyWaypoint } from '@/features/surveys/domain/fieldSurvey';
 import { subscribeSyncRecords } from '@/features/sync/services/syncEvents';
+import { formatDateTime } from '@/lib/formatters';
 import { useTheme } from '@/hooks/use-theme';
 
 const VERDICT_PILL: Record<FieldSurveyOfficeVerdict, PillVariant> = {
@@ -68,6 +71,15 @@ function summaryOf(
   return district;
 }
 
+/** "Replaced on 1 case · Confirmed on 1 case"; only the outcomes that occurred. */
+function mixedHint(d: OfficeDecisionSummary): string {
+  const parts: string[] = [];
+  if (d.replaced) parts.push(OFFICE_CASE_DECISION_COPY.replacedOn(d.replaced));
+  if (d.confirmed) parts.push(OFFICE_CASE_DECISION_COPY.confirmedOn(d.confirmed));
+  if (d.pending) parts.push(OFFICE_CASE_DECISION_COPY.waitingOn(d.pending));
+  return parts.join(' · ');
+}
+
 /** Every boundary saved on this phone, with its state, so older drafts can be reopened or deleted. */
 export default function MyBoundariesScreen() {
   const theme = useTheme();
@@ -80,7 +92,7 @@ export default function MyBoundariesScreen() {
   const [message, setMessage] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<FieldSurveyRow | null>(null);
   // What the office decided about each sent map. Best effort: offline or a failed read simply shows nothing.
-  const [verdicts, setVerdicts] = useState<Map<string, FieldSurveyOfficeVerdict>>(() => new Map());
+  const [verdicts, setVerdicts] = useState<Map<string, FieldSurveyOfficeStatus>>(() => new Map());
   const token = session?.token ?? null;
 
   const load = useCallback(() => {
@@ -142,7 +154,9 @@ export default function MyBoundariesScreen() {
             const rowState = boundaryState(row);
             const copy = BOUNDARY_STATE_COPY[rowState];
             const summary = row.label?.trim() ? `${row.label.trim()} · ${summaryOf(row, rowState, plotOf(row))}` : summaryOf(row, rowState, plotOf(row));
-            const verdict = verdicts.get(row.clientUuid.toLowerCase()) ?? null;
+            const status = verdicts.get(row.clientUuid.toLowerCase()) ?? null;
+            const decision = status ? summarizeOfficeDecision(status) : null;
+            const verdict = decision?.verdict ?? null;
             return (
               <Card key={row.clientUuid} testID={`my-boundaries.row.${row.clientUuid}`} style={styles.card}>
                 <View accessibilityValue={{ text: `state=${rowState}` }} style={styles.marker} />
@@ -151,10 +165,37 @@ export default function MyBoundariesScreen() {
                   <Pill label={copy.label} variant={STATE_PILL[rowState]} />
                 </View>
                 <Text style={[styles.help, { color: theme.textSecondary }]}>{copy.hint}</Text>
-                {rowState === 'sent' && verdict ? (
-                  <View testID={`my-boundaries.verdict.${row.clientUuid}`} accessibilityValue={{ text: `verdict=${verdict}` }} style={styles.verdict}>
-                    <Pill label={OFFICE_VERDICT_COPY[verdict].label} variant={VERDICT_PILL[verdict]} />
-                    <Text style={[styles.help, { color: theme.textSecondary }]}>{OFFICE_VERDICT_COPY[verdict].hint}</Text>
+                {rowState === 'sent' && status && decision && verdict ? (
+                  <View testID={`my-boundaries.verdict.${row.clientUuid}`} accessibilityValue={{ text: `verdict=${verdict};mixed=${decision.mixed}` }} style={styles.verdict}>
+                    <Pill
+                      label={decision.mixed ? OFFICE_CASE_DECISION_COPY.mixedLabel : OFFICE_VERDICT_COPY[verdict].label}
+                      variant={decision.mixed ? 'warning' : VERDICT_PILL[verdict]}
+                    />
+                    <Text style={[styles.help, { color: theme.textSecondary }]}>
+                      {decision.mixed ? mixedHint(decision) : OFFICE_VERDICT_COPY[verdict].hint}
+                    </Text>
+                    {status.decisions.length > 0 ? (
+                      <View style={styles.fullWidth}>
+                      <DisclosureSection
+                        testID={`my-boundaries.decisions.${row.clientUuid}`}
+                        title={OFFICE_CASE_DECISION_COPY.historyTitle}
+                        summary={OFFICE_CASE_DECISION_COPY.historySummary(status.decisions.length)}>
+                        {status.decisions.map((entry, index) => (
+                          <View key={entry.caseUuid} testID={`my-boundaries.decision.${row.clientUuid}.${index}`} style={styles.decision}>
+                            <Text style={[styles.title, { color: theme.text }]}>
+                              {`${OFFICE_CASE_DECISION_COPY.caseName(index + 1)} · ${OFFICE_CASE_DECISION_COPY.entry[entry.verdict]}`}
+                            </Text>
+                            {entry.decidedAt ? (
+                              <Text style={[styles.help, { color: theme.textSecondary }]}>
+                                {OFFICE_CASE_DECISION_COPY.decidedAt(formatDateTime(entry.decidedAt, entry.decidedAt))}
+                              </Text>
+                            ) : null}
+                            {entry.reason ? <Text style={[styles.help, { color: theme.textSecondary }]}>{entry.reason}</Text> : null}
+                          </View>
+                        ))}
+                      </DisclosureSection>
+                      </View>
+                    ) : null}
                   </View>
                 ) : null}
                 <View style={styles.actions}>
@@ -203,4 +244,6 @@ const styles = StyleSheet.create({
   help: { ...Typography.bodySmall },
   actions: { flexDirection: 'row', gap: Spacing.sm, alignItems: 'center' },
   verdict: { gap: Spacing.xs, alignItems: 'flex-start' },
+  fullWidth: { alignSelf: 'stretch' },
+  decision: { gap: 2 },
 });

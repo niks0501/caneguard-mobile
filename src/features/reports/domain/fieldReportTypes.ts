@@ -10,6 +10,14 @@ import type { AuthoringProvenance } from '@/features/auth/domain/sessionState';
 import type { FieldReportSubmitterRole } from '@/features/auth/types';
 import type { AuthorityReviewSnapshot } from '@/features/reports/domain/reportReviewTypes';
 
+export type FarmerLinkStatus = 'linked' | 'rejected' | 'not_requested';
+
+/** The farmer-link outcome the upload receipt carries (`data.farmer_link`), or its warnings-only equivalent. */
+export interface FarmerLinkOutcome {
+  status: FarmerLinkStatus;
+  reasonCode: string | null;
+}
+
 export type {
   LocationUnavailableReason,
   MeasurementProvenance,
@@ -73,6 +81,9 @@ export interface FieldReport {
   farmerUserBarangay?: string | null;
   /** Set when the office accepted the report but could not save the farmer link. */
   farmerLinkRejectedAt?: string | null;
+  /** The server's farmer-link receipt from the upload. Null means unknown (never uploaded, or an older receipt). */
+  farmerLinkStatus?: FarmerLinkStatus | null;
+  farmerLinkReasonCode?: string | null;
   mismatchReported: boolean | null;
   reporterObservationText: string | null;
   reporterSuspectedCondition: string | null;

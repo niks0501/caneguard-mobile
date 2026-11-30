@@ -29,7 +29,11 @@ import {
   saveManualMapLocation,
   setLocationUnavailable,
 } from '@/features/reports/data/fieldReportRepository';
+import { ApiTransportError } from '@/features/shared/api/apiClient';
+import { readFarmerLinkOutcome } from '@/features/sync/api/mobileReportsApi';
+import { syncFieldReport } from '@/features/sync/services/syncFieldReport';
 import {
+  createFieldReportSyncRepository,
   countUnsyncedFieldReports,
   findFieldReportUploadRecord,
   findFieldReportSyncCandidates,
@@ -115,6 +119,7 @@ function openTestDatabase(): {
     '0039_field_map_label_outline.sql',
     '0043_measured_zero_plot_area.sql',
     '0046_farmer_user_link.sql',
+    '0047_farmer_link_receipt.sql',
   ]) {
     native.exec(readMigration(migration));
   }
@@ -2550,21 +2555,149 @@ describe('registered farmer link on a Field Report', () => {
 
     await markFieldReportSyncing(database, REPORT_ID, SUBMITTER_ID, '2026-08-10T04:00:01.000Z');
     await markFieldReportSynced(database, REPORT_ID, SUBMITTER_ID, 'remote', '2026-08-10T04:00:02.000Z', {
-      farmerLinkRejected: true,
+      farmerLink: { status: 'rejected', reasonCode: 'FARMER_UNVERIFIED' },
     });
     await expect(findFieldReportById(database, REPORT_ID, SUBMITTER_ID)).resolves.toMatchObject({
       syncStatus: 'synced',
       farmerUserUuid: FARMER.farmerUserUuid,
       farmerLinkRejectedAt: '2026-08-10T04:00:02.000Z',
+      farmerLinkStatus: 'rejected',
+      farmerLinkReasonCode: 'FARMER_UNVERIFIED',
     });
     native.close();
+  });
+
+  describe('farmer-link receipt after a lost first response', () => {
+    async function finalizedWithFarmer() {
+      const opened = openTestDatabase();
+      insertCompleteClassScores(opened.native);
+      await createOrGetFieldReportDraft(opened.database, createDraftInput());
+      await saveManualMapLocation(opened.database, REPORT_ID, SUBMITTER_ID, {
+        latitude: 14.071,
+        longitude: 120.635,
+        selectedAt: '2026-08-10T02:00:00.000Z',
+        updatedAt: '2026-08-10T02:00:01.000Z',
+      });
+      await finalizeFieldReport(
+        opened.database,
+        REPORT_ID,
+        SUBMITTER_ID,
+        {
+          farmerOrFarmOwnerName: 'Maria Santos',
+          ...FARMER,
+          affectedAreaHectares: 0.5,
+          affectedPortionPercent: 30,
+          barangay: 'Lumbangan',
+          submittedAt: '2026-08-10T03:00:00.000Z',
+          updatedAt: '2026-08-10T03:00:00.000Z',
+        },
+        IMAGE_EXISTS,
+      );
+      return opened;
+    }
+
+    /** The phone sends twice: the server committed the first time but the 201 never arrived. */
+    async function sendWithLostFirstResponse(replayBody: unknown) {
+      const opened = await finalizedWithFarmer();
+      // The in-memory schema here omits tables the full upload read joins, so read the report directly.
+      const repository = {
+        ...createFieldReportSyncRepository(opened.database, SUBMITTER_ID),
+        findById: async () => ({
+          report: await findFieldReportById(opened.database, REPORT_ID, SUBMITTER_ID),
+          scanRecord: {} as never,
+        }),
+      };
+      const upload = jest
+        .fn()
+        .mockRejectedValueOnce(new ApiTransportError('Network request failed'))
+        .mockImplementationOnce(async () => {
+          const farmerLink = readFarmerLinkOutcome(replayBody);
+          return { remoteId: 'remote-1', ...(farmerLink ? { farmerLink } : {}) };
+        });
+      const run = (at: string) =>
+        syncFieldReport({
+          reportId: REPORT_ID,
+          repository,
+          token: 'secure-token',
+          allowImmediateRetries: false,
+          now: () => new Date(at),
+          mapMultipart: () => new FormData(),
+          upload,
+        });
+      await expect(run('2026-08-10T04:00:00.000Z')).resolves.toMatchObject({ status: 'failed' });
+      await expect(run('2026-08-10T04:05:00.000Z')).resolves.toMatchObject({ status: 'synced', remoteId: 'remote-1' });
+      expect(upload).toHaveBeenCalledTimes(2);
+      const reports = opened.native.prepare('SELECT COUNT(*) AS n FROM field_reports').get() as { n: number };
+      expect(reports.n).toBe(1);
+      return opened;
+    }
+
+    it('records a rejected receipt from the 200 replay, with no warning-only signal needed', async () => {
+      const { database, native } = await sendWithLostFirstResponse({
+        data: { identity: { uuid: 'remote-1' }, farmer_link: { status: 'rejected', reason_code: 'FARMER_DISABLED' } },
+      });
+      await expect(findFieldReportById(database, REPORT_ID, SUBMITTER_ID)).resolves.toMatchObject({
+        syncStatus: 'synced',
+        farmerUserUuid: FARMER.farmerUserUuid,
+        farmerLinkStatus: 'rejected',
+        farmerLinkReasonCode: 'FARMER_DISABLED',
+        farmerLinkRejectedAt: '2026-08-10T04:05:00.000Z',
+      });
+      native.close();
+    });
+
+    it('records a linked receipt', async () => {
+      const { database, native } = await sendWithLostFirstResponse({
+        data: { identity: { uuid: 'remote-1' }, farmer_link: { status: 'linked', reason_code: null } },
+      });
+      await expect(findFieldReportById(database, REPORT_ID, SUBMITTER_ID)).resolves.toMatchObject({
+        farmerLinkStatus: 'linked',
+        farmerLinkRejectedAt: null,
+      });
+      native.close();
+    });
+
+    it('records not_requested', async () => {
+      const { database, native } = await sendWithLostFirstResponse({
+        data: { identity: { uuid: 'remote-1' }, farmer_link: { status: 'not_requested', reason_code: null } },
+      });
+      await expect(findFieldReportById(database, REPORT_ID, SUBMITTER_ID)).resolves.toMatchObject({
+        farmerLinkStatus: 'not_requested',
+        farmerLinkRejectedAt: null,
+      });
+      native.close();
+    });
+
+    it('keeps the outcome unknown for a legacy replay with no receipt and no warning', async () => {
+      const { database, native } = await sendWithLostFirstResponse({ data: { identity: { uuid: 'remote-1' } } });
+      await expect(findFieldReportById(database, REPORT_ID, SUBMITTER_ID)).resolves.toMatchObject({
+        syncStatus: 'synced',
+        farmerLinkStatus: null,
+        farmerLinkRejectedAt: null,
+      });
+      native.close();
+    });
+
+    it('falls back to the warning when an older API sends no receipt', async () => {
+      const { database, native } = await sendWithLostFirstResponse({
+        data: { identity: { uuid: 'remote-1' } },
+        meta: { warnings: [{ code: 'FARMER_LINK_REJECTED', message: 'x' }] },
+      });
+      await expect(findFieldReportById(database, REPORT_ID, SUBMITTER_ID)).resolves.toMatchObject({
+        farmerLinkStatus: 'rejected',
+        farmerLinkRejectedAt: '2026-08-10T04:05:00.000Z',
+      });
+      native.close();
+    });
   });
 
   it('adds only nullable columns, so reports saved before the migration keep working', async () => {
     const { native } = openTestDatabase();
     const columns = native.prepare("SELECT name, \"notnull\" AS required FROM pragma_table_info('field_reports') WHERE name LIKE 'farmer_%'").all() as { name: string; required: number }[];
     expect(columns.map((column) => column.name).sort()).toEqual([
+      'farmer_link_reason_code',
       'farmer_link_rejected_at',
+      'farmer_link_status',
       'farmer_or_farm_owner_name',
       'farmer_user_barangay',
       'farmer_user_name',

@@ -595,6 +595,9 @@ export const fieldReports = sqliteTable(
     farmerUserBarangay: text('farmer_user_barangay'),
     /** Set when the server accepted the report but did not save the farmer link (FARMER_LINK_REJECTED). */
     farmerLinkRejectedAt: text('farmer_link_rejected_at'),
+    /** The upload receipt's farmer-link outcome (`linked`, `rejected`, `not_requested`); null is unknown. */
+    farmerLinkStatus: text('farmer_link_status').$type<'linked' | 'rejected' | 'not_requested'>(),
+    farmerLinkReasonCode: text('farmer_link_reason_code'),
     mismatchReported: integer('mismatch_reported', { mode: 'boolean' }),
     reporterSuspectedCondition: text('reporter_suspected_condition'),
     reporterObservationText: text('reporter_observation_text'),

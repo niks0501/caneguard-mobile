@@ -1292,6 +1292,8 @@ function toFieldReport(row: typeof fieldReports.$inferSelect): FieldReport {
     farmerUserName: row.farmerUserName,
     farmerUserBarangay: row.farmerUserBarangay,
     farmerLinkRejectedAt: row.farmerLinkRejectedAt,
+    farmerLinkStatus: row.farmerLinkStatus,
+    farmerLinkReasonCode: row.farmerLinkReasonCode,
     authorityReview: row.authorityStatusRaw
       ? toAuthorityReviewSnapshot(
           {

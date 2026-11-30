@@ -33,6 +33,7 @@ function openDatabase(): { database: CaneGuardDatabase; native: DatabaseSync } {
     '0036_net3_report_provenance.sql', '0037_net3_survey_provenance.sql', '0039_field_map_label_outline.sql',
     '0043_measured_zero_plot_area.sql',
     '0046_farmer_user_link.sql',
+    '0047_farmer_link_receipt.sql',
   ]) {
     native.exec(readFileSync(join(process.cwd(), 'drizzle', migration), 'utf8').replaceAll('--> statement-breakpoint', ''));
   }

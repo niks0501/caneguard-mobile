@@ -85,6 +85,7 @@ function openTestDatabase(): { database: CaneGuardDatabase; native: DatabaseSync
   }
   native.exec(fieldReportMeasurementMigration());
   native.exec(readMigration('0046_farmer_user_link.sql'));
+  native.exec(readMigration('0047_farmer_link_receipt.sql'));
 
   insertScan(native, CURRENT_SCAN_ID, CURRENT_OBSERVED_AT, IMAGE_URI);
   insertScan(

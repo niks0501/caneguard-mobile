@@ -7,7 +7,7 @@ import { fieldReports, fieldSurveys, scanRecords } from '@/database/schema';
 import { findScanRecordById } from '@/features/records/data/scanRecordRepository';
 import type { ScanRecordDetails } from '@/features/records/domain/recordTypes';
 import { findFieldReportById } from '@/features/reports/data/fieldReportRepository';
-import type { FieldReport } from '@/features/reports/domain/fieldReportTypes';
+import type { FarmerLinkOutcome, FieldReport } from '@/features/reports/domain/fieldReportTypes';
 import { AUTO_RETRYABLE_SYNC_ERROR_CODES } from '@/features/sync/errors/syncErrors';
 import { emitSyncRecordsChanged } from '@/features/sync/services/syncEvents';
 import { isUploadableSubmissionArtifact } from '@/features/sync/domain/submissionArtifacts';
@@ -39,7 +39,7 @@ export interface FieldReportSyncRepository {
     reportId: string,
     remoteId: string,
     syncedAt: string,
-    outcome?: { farmerLinkRejected?: boolean },
+    outcome?: { farmerLink?: FarmerLinkOutcome },
   ): Promise<void>;
   markSyncing(reportId: string, attemptedAt: string): Promise<number>;
   releaseClaim(reportId: string): Promise<void>;
@@ -286,7 +286,7 @@ export async function markFieldReportSynced(
   submitterIdentity: string,
   remoteId: string,
   syncedAt: string,
-  outcome: { farmerLinkRejected?: boolean } = {},
+  outcome: { farmerLink?: FarmerLinkOutcome } = {},
 ): Promise<number> {
   return updateSyncState(
     database,
@@ -296,8 +296,15 @@ export async function markFieldReportSynced(
       remoteId,
       lastSyncedAt: syncedAt,
       lastSyncErrorCode: null,
-      // The server kept the report but not the farmer link; the sent report shows a note.
-      ...(outcome.farmerLinkRejected ? { farmerLinkRejectedAt: syncedAt } : {}),
+      // The receipt says what happened to the chosen farmer. No receipt (a replay of an older
+      // report, or a 409 recovery) leaves the stored outcome as it was, i.e. unknown.
+      ...(outcome.farmerLink
+        ? {
+            farmerLinkStatus: outcome.farmerLink.status,
+            farmerLinkReasonCode: outcome.farmerLink.reasonCode,
+            farmerLinkRejectedAt: outcome.farmerLink.status === 'rejected' ? syncedAt : null,
+          }
+        : {}),
       updatedAt: syncedAt,
     },
     SYNC_TRANSITIONS.synced,

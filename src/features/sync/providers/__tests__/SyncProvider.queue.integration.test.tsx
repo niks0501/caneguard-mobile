@@ -112,6 +112,7 @@ function openDatabase() {
     '0041_aerial_check_outbox.sql',
     '0043_measured_zero_plot_area.sql',
     '0046_farmer_user_link.sql',
+    '0047_farmer_link_receipt.sql',
   ]) native.exec(migration(name));
   native.prepare(`INSERT INTO scan_records (
     id, owner_identity, managed_image_uri, image_source_type, predicted_label, confidence,

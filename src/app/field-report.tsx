@@ -69,7 +69,7 @@ import { returnToTab } from '@/features/navigation/returnToTab';
 import { BarangayPicker } from '@/features/reports/components/BarangayPicker';
 import { ReportSurveyCard } from '@/features/reports/components/ReportSurveyCard';
 import { FarmerLinkPicker } from '@/features/reports/components/FarmerLinkPicker';
-import { linkedFarmerOf, type LinkedFarmer } from '@/features/reports/domain/linkedFarmer';
+import { farmerLinkStateOf, linkedFarmerOf, type LinkedFarmer } from '@/features/reports/domain/linkedFarmer';
 import { PossibleRecentMatchWarning } from '@/features/reports/components/PossibleRecentMatchWarning';
 import { RegionPicker } from '@/features/reports/components/RegionPicker';
 import { formatDecimalInput, parseDecimalInput } from '@/features/reports/domain/decimalInput';
@@ -3150,6 +3150,7 @@ function NeedsAttentionCard({
 function FinalizedReportSummary({ fieldReport }: { fieldReport: FieldReport }) {
   const theme = useTheme();
   const linkedFarmer = linkedFarmerOf(fieldReport);
+  const linkState = farmerLinkStateOf(fieldReport);
   return (
     <View
       testID="field-report.submission-section"
@@ -3161,12 +3162,22 @@ function FinalizedReportSummary({ fieldReport }: { fieldReport: FieldReport }) {
           value={linkedFarmer.barangay ? `${linkedFarmer.name}, ${linkedFarmer.barangay}` : linkedFarmer.name}
         />
       ) : null}
-      {linkedFarmer && fieldReport.farmerLinkRejectedAt ? (
+      {linkedFarmer && linkState === 'rejected' ? (
         <Text
           accessibilityLiveRegion="polite"
           style={[styles.helpText, { color: theme.warning }]}
           testID="field-report.farmer-link-rejected">
           {FARMER_LINK_COPY.rejectedNote}
+        </Text>
+      ) : null}
+      {linkedFarmer && linkState === 'linked' ? (
+        <Text style={[styles.helpText, { color: theme.textSecondary }]} testID="field-report.farmer-link-linked">
+          {FARMER_LINK_COPY.linkedNote}
+        </Text>
+      ) : null}
+      {linkedFarmer && linkState === 'unconfirmed' ? (
+        <Text style={[styles.helpText, { color: theme.textSecondary }]} testID="field-report.farmer-link-unconfirmed">
+          {FARMER_LINK_COPY.unconfirmedNote}
         </Text>
       ) : null}
       <EvidenceRow label="Area" value={`${fieldReport.barangay ?? 'Not provided'}, ${fieldReport.municipality}, ${fieldReport.province}`} />

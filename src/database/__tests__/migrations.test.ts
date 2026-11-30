@@ -835,6 +835,7 @@ describe('CaneGuard database migrations', () => {
       '0046_farmer_user_link',
       '0047_farmer_link_receipt',
       '0048_farmer_link_legacy_marker',
+      '0049_cane_truckload_cross_check',
     ]);
     expect(Object.keys(migrationBundle.migrations)).toEqual([
       'm0000',
@@ -886,6 +887,7 @@ describe('CaneGuard database migrations', () => {
       'm0046',
       'm0047',
       'm0048',
+      'm0049',
     ]);
     expect(consumedMigrations.map(({ sql }) => sql)).toEqual([
       migration0,
@@ -937,6 +939,7 @@ describe('CaneGuard database migrations', () => {
       readMigration('0046_farmer_user_link.sql'),
       readMigration('0047_farmer_link_receipt.sql'),
       readMigration('0048_farmer_link_legacy_marker.sql'),
+      readMigration('0049_cane_truckload_cross_check.sql'),
     ]);
   });
 });

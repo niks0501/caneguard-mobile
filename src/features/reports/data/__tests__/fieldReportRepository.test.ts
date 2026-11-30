@@ -121,6 +121,7 @@ function openTestDatabase(): {
     '0043_measured_zero_plot_area.sql',
     '0046_farmer_user_link.sql',
     '0047_farmer_link_receipt.sql',
+    '0049_cane_truckload_cross_check.sql',
   ]) {
     native.exec(readMigration(migration));
   }

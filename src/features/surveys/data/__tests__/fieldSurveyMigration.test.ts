@@ -31,4 +31,24 @@ describe('field survey affected-area migration', () => {
     });
     database.close();
   });
+
+  it('adds the optional truckload cross-check columns without touching existing rows, and creates the tonnes-only cache', () => {
+    const database = new DatabaseSync(':memory:');
+    database.exec(readFileSync('drizzle/0019_add_field_surveys.sql', 'utf8').replaceAll('--> statement-breakpoint', ''));
+    database.prepare(`
+      INSERT INTO field_surveys (client_uuid, owner_identity, district_code, waypoints_json, captured_at, status, created_at, updated_at)
+      VALUES ('old', 'owner-1', 'D-01', '[]', '2026-10-01T12:00:00.000Z', 'pending', '2026-10-01T12:00:00.000Z', '2026-10-01T12:00:00.000Z')
+    `).run();
+    database.exec(readFileSync('drizzle/0049_cane_truckload_cross_check.sql', 'utf8').replaceAll('--> statement-breakpoint', ''));
+
+    expect(database.prepare('SELECT client_uuid, farmer_reported_truckloads, cane_reference_version FROM field_surveys').get()).toEqual({
+      client_uuid: 'old', farmer_reported_truckloads: null, cane_reference_version: null,
+    });
+    // AC-W6: the cache table has no payment, cost or peso column.
+    const columns = (database.prepare("PRAGMA table_info('cane_reference_cache')").all() as { name: string }[]).map((column) => column.name);
+    expect(columns).toEqual(['id', 'version', 'yield_t_per_ha', 'truckload_t', 'fetched_at']);
+    expect(() => database.exec("INSERT INTO cane_reference_cache (id, version, yield_t_per_ha, truckload_t, fetched_at) VALUES ('other', 1, 40, 12, 'x')")).toThrow();
+    expect(() => database.exec("INSERT INTO cane_reference_cache (id, version, yield_t_per_ha, truckload_t, fetched_at) VALUES ('current', 1, 0, 12, 'x')")).toThrow();
+    database.close();
+  });
 });

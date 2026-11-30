@@ -40,6 +40,10 @@ export interface SubmitFieldSurveyPayload {
   /** Pairs with `affected_area_sqm`: `not_measured` sends null, `measured` sends the figure (0 allowed). */
   affected_area_measurement: 'measured' | 'not_measured';
   measurement_provenance: FieldSurveyMeasurementProvenance;
+  /** Optional, 0 to 500: what the farmer said the plot usually fills. Omitted when not asked; older servers ignore it. */
+  farmer_reported_truckloads?: number;
+  /** The `/mobile/cane-reference` version shown when it was asked, so the office converts with the same truckload. */
+  cane_reference_version?: number;
   captured_at: string;
   client_uuid: string;
   district_code: string;

@@ -50,6 +50,7 @@ import m0045 from './0045_notification_phase2_state.sql';
 import m0046 from './0046_farmer_user_link.sql';
 import m0047 from './0047_farmer_link_receipt.sql';
 import m0048 from './0048_farmer_link_legacy_marker.sql';
+import m0049 from './0049_cane_truckload_cross_check.sql';
 
   export default {
     journal,
@@ -102,7 +103,8 @@ m0044,
 m0045,
 m0046,
 m0047,
-m0048
+m0048,
+m0049
     }
   }
   

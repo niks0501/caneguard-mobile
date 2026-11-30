@@ -13,7 +13,17 @@ export function fieldSurveyMeasurementMigration(): string {
     .map((part) => part.trim())
     .find((part) => /^ALTER TABLE `field_surveys` ADD `affected_area_measurement`/.test(part));
   if (!statement) throw new Error('The field_surveys measurement column statement was not found in migration 0043.');
-  return statement;
+  return `${statement};\n${fieldSurveyTruckloadMigration()}`;
+}
+
+/** The two optional truckload cross-check columns of migration 0049, for databases that only build `field_surveys`. */
+export function fieldSurveyTruckloadMigration(): string {
+  const sql = readFileSync(join(process.cwd(), 'drizzle', '0049_cane_truckload_cross_check.sql'), 'utf8');
+  return sql
+    .split('--> statement-breakpoint')
+    .map((part) => part.trim())
+    .filter((part) => /^ALTER TABLE `field_surveys`/.test(part))
+    .join('\n');
 }
 
 /**

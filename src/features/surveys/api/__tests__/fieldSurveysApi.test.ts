@@ -41,6 +41,15 @@ describe('field survey sync API contract', () => {
     });
   });
 
+  it('sends the optional farmer truckloads and reference version only when given', async () => {
+    mockApiRequest.mockResolvedValue({ id: 'remote-2', status: 'kept' });
+    await submitFieldSurvey({ ...payload, farmer_reported_truckloads: 3, cane_reference_version: 2 }, 'access-token');
+    expect(JSON.parse(String(mockApiRequest.mock.calls[0][1]?.body))).toMatchObject({ farmer_reported_truckloads: 3, cane_reference_version: 2 });
+    mockApiRequest.mockClear();
+    await submitFieldSurvey(payload, 'access-token');
+    expect(JSON.parse(String(mockApiRequest.mock.calls[0][1]?.body))).not.toHaveProperty('farmer_reported_truckloads');
+  });
+
   it('exposes 422 errors by field for correction on the survey screen', async () => {
     mockApiRequest.mockRejectedValue(new ApiHttpError(422, 'Invalid survey', {
       body: { errors: { polygon: ['Boundary is outside the assigned plot.'], district_code: ['Unknown district.'] } },

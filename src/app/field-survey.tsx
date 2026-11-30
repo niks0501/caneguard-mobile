@@ -14,6 +14,10 @@ import { ActionDock, dockSecondaryButtonStyle } from '@/components/ui/ActionDock
 import { AppButton } from '@/components/ui/AppButton';
 import { TextField } from '@/components/ui/TextField';
 import { fetchAssignmentFieldMap } from '@/features/surveys/api/fieldSurveysApi';
+import { fetchCaneReference, type CaneReference } from '@/features/surveys/api/caneReferenceApi';
+import { FarmerTruckloadsStepper } from '@/features/surveys/components/FarmerTruckloadsStepper';
+import { clearCachedCaneReference, readCachedCaneReference, saveCachedCaneReference } from '@/features/surveys/data/caneReferenceRepository';
+import { estimateCane, formatTonnes, formatTruckloads } from '@/features/surveys/domain/caneCrossCheck';
 import { reusableOutlines, waypointsFromOutline, type ReusableOutline } from '@/features/surveys/domain/outlineReuse';
 import { distanceToPlotMeters, isAtPlot } from '@/features/surveys/domain/plotLocation';
 import { BrandedScreenHeader } from '@/components/ui/BrandedScreenHeader';
@@ -285,6 +289,11 @@ export default function FieldSurveyScreen() {
   const [outlineFromRemoteId, setOutlineFromRemoteId] = useState<string | null>(null);
   // The server id of the currently loaded map itself (when synced), carried as outline provenance if cloned.
   const [storedRemoteId, setStoredRemoteId] = useState<string | null>(null);
+  // Truckload cross-check: the office's tonnes-only reference as last cached, and what the farmer said (optional).
+  const [caneReference, setCaneReference] = useState<CaneReference | null>(null);
+  const [farmerTruckloads, setFarmerTruckloads] = useState<number | null>(null);
+  // Who saved the loaded map. A farmer-authored survey never shows the cross-check.
+  const [storedAuthorRole, setStoredAuthorRole] = useState<string | null>(null);
   // "Walk it again" was chosen for the location the inspector is standing at.
   const [measuredBeforeDismissed, setMeasuredBeforeDismissed] = useState(false);
   // Full-screen map: the header, details and dock step aside so the plot has the whole screen.
@@ -418,6 +427,30 @@ export default function FieldSurveyScreen() {
     setFieldErrors(row ? parseFieldErrors(row.fieldErrorsJson) : {});
     return next;
   }, [exitSubdivision]);
+
+  // The cached reference shows at once, even offline; a fresh one replaces it when the office answers.
+  useEffect(() => {
+    if (!canAuthorSurvey || !ready || !database || database === EMPTY_DATABASE) return;
+    let cancelled = false;
+    const token = session?.token;
+    void Promise.resolve().then(async () => {
+      let cached: CaneReference | null = null;
+      try {
+        cached = readCachedCaneReference(database);
+      } catch {
+        cached = null;
+      }
+      if (cancelled) return;
+      setCaneReference(cached);
+      if (!token || isOnline === false) return;
+      const fresh = await fetchCaneReference(token);
+      if (cancelled) return;
+      if (fresh) saveCachedCaneReference(database, fresh);
+      else clearCachedCaneReference(database);
+      setCaneReference(fresh);
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [canAuthorSurvey, database, isOnline, ready, session?.token]);
 
   // A background attempt writes this screen's row too; its transitions belong on screen without reopening.
   useEffect(() => {
@@ -586,6 +619,8 @@ export default function FieldSurveyScreen() {
         setClientUuid(previous.clientUuid);
         setLabel(previous.label ?? '');
         setOutlineFromRemoteId(previous.outlineFromRemoteId ?? null);
+        setFarmerTruckloads(previous.farmerReportedTruckloads ?? null);
+        setStoredAuthorRole(previous.authorRole);
         setAffectedZeroConfirmed(isConfirmedZeroSurvey(previous));
         try {
           const restoredPlot = finiteWaypoints(JSON.parse(previous.waypointsJson));
@@ -648,6 +683,8 @@ export default function FieldSurveyScreen() {
         districtCode: districtCode.trim() || 'UNSPECIFIED',
         label,
         outlineFromRemoteId,
+        farmerReportedTruckloads: farmerTruckloads,
+        caneReferenceVersion: farmerTruckloads === null ? null : caneReference?.version ?? null,
         waypoints,
         affectedAreaPolygons: affectedAreas,
         affectedAreaWaypoints: affectedAreaWaypointSets,
@@ -664,7 +701,7 @@ export default function FieldSurveyScreen() {
       if (!cancelled) setSaveState('failed');
     });
     return () => { cancelled = true; };
-  }, [affectedAreas, affectedAreaWaypointSets, affectedWaypoints, canAuthorSurvey, clientUuid, database, districtCode, editable, hasEdited, label, loaded, outlineFromRemoteId, ready, replacedReportSurveyUuid, reportId, saveAttempt, session?.user.role, session?.user.uuid, waypoints, zeroConfirmedNow]);
+  }, [affectedAreas, affectedAreaWaypointSets, affectedWaypoints, canAuthorSurvey, caneReference?.version, clientUuid, database, farmerTruckloads, districtCode, editable, hasEdited, label, loaded, outlineFromRemoteId, ready, replacedReportSurveyUuid, reportId, saveAttempt, session?.user.role, session?.user.uuid, waypoints, zeroConfirmedNow]);
 
   function captureTargetForNewPoint(): WaypointCaptureTarget {
     const replace = selected ? pointOf(shapeRef.current, selected) : null;
@@ -1680,6 +1717,8 @@ export default function FieldSurveyScreen() {
     setLabel('');
     setStoredRemoteId(null);
     setOutlineFromRemoteId(null);
+    setFarmerTruckloads(null);
+    setStoredAuthorRole(null);
     setMeasuredBeforeDismissed(false);
     setResumeOffer(null);
     setDrawingAffectedArea(false);
@@ -1823,6 +1862,10 @@ export default function FieldSurveyScreen() {
           ? ` · ${affectedMeasurement.error.message}`
           : '');
   const areaReadout = `${screenValidation}${affectedReadoutSuffix}`;
+  // Inspector-only cross-check: hidden for farmer-authored surveys, until the plot is valid, and while nothing is cached.
+  const caneEstimate = canAuthorSurvey && storedAuthorRole !== 'farmer' && caneReference && validation.valid
+    ? estimateCane(validation.areaSqm, caneReference)
+    : null;
   // Offered once the plot is measured and nothing affected is drawn or being drawn.
   const canConfirmNoAffected = validation.valid && !expanded && !controlsLocked && affectedAreas.length === 0 && affectedWaypoints.length === 0 && !drawingAffectedArea;
   // One message on the map: what to tap next while drawing, otherwise what state the boundary is in.
@@ -2239,6 +2282,14 @@ export default function FieldSurveyScreen() {
               {badge === 'low_accuracy' && quality.worst ? <AppButton variant="secondary" leadingIcon="crosshair" disabled={gpsBusy || editLocked} busy={gpsBusy} onPress={() => { const worst = quality.worst; if (worst) void recaptureWorstPoint(waypoints[worst.index]); }}>{FIELD_SURVEY_COPY.recapturePoint(quality.worst.index + 1)}</AppButton> : null}
             </View>
           ) : null}
+          {caneEstimate && !drawingAffectedArea ? (
+            <FarmerTruckloadsStepper
+              value={farmerTruckloads}
+              estimate={caneEstimate}
+              disabled={controlsLocked}
+              onChange={(next) => { setFarmerTruckloads(next); markEdited(); }}
+            />
+          ) : null}
           <Text style={[styles.label, { color: theme.text }]}>{FIELD_SURVEY_COPY.affectedAreas} ({affectedAreas.length})</Text>
           {affectedAreas.map((_, index) => (
             <View key={`area-row-${index}`} style={styles.areaRow}>
@@ -2254,6 +2305,7 @@ export default function FieldSurveyScreen() {
           note={
             <>
               <Text accessibilityLiveRegion="polite" testID="field-survey.area" style={[styles.area, { color: validation.valid ? theme.primaryDark : theme.textSecondary }]}>{areaReadout}</Text>
+              {caneEstimate && caneReference ? <Text testID="field-survey.cane-estimate" style={[styles.help, { color: theme.textSecondary }]}>{FIELD_SURVEY_COPY.caneEstimate(formatTonnes(caneEstimate.tonnes), formatTruckloads(caneEstimate.truckloads), String(Number(caneReference.yieldTPerHa.toFixed(1))))}</Text> : null}
               {validityMarks.issue && validityMarks.issue !== 'too_few_points' ? <Text testID="field-survey.validity" accessibilityLiveRegion="polite" style={[styles.help, { color: theme.danger }]}>{FIELD_SURVEY_COPY.validity[validityMarks.issue]}</Text> : null}
               {/* One fixed-height slot, so the map above never jumps when this line changes. */}
               <View style={styles.statusSlot}>

@@ -85,6 +85,12 @@ export async function syncFieldSurvey(options: {
             ...measurementProvenance,
             affected_area_waypoint_provenance: toWireAffectedAreaWaypointProvenance(affectedAreaWaypoints),
           },
+          ...(row.farmerReportedTruckloads === null || row.farmerReportedTruckloads === undefined
+            ? {}
+            : {
+                farmer_reported_truckloads: row.farmerReportedTruckloads,
+                ...(row.caneReferenceVersion === null || row.caneReferenceVersion === undefined ? {} : { cane_reference_version: row.caneReferenceVersion }),
+              }),
           captured_at: row.capturedAt,
           district_code: options.districtCode,
           ...(row.authorizationBasis === 'verified' || row.authorizationBasis === 'carryover'

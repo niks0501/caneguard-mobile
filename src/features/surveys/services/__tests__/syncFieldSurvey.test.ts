@@ -87,7 +87,7 @@ const plotWaypoints: SurveyWaypoint[] = [
 ];
 
 describe('syncFieldSurvey affected-area measurement state', () => {
-  async function sendPlot(clientUuid: string, options: { affected?: boolean; zeroConfirmed?: boolean }) {
+  async function sendPlot(clientUuid: string, options: { affected?: boolean; zeroConfirmed?: boolean; truckloads?: number | null; referenceVersion?: number | null }) {
     const { database } = openDatabase();
     const polygons = options.affected ? [affectedPolygon] : [];
     const sets = options.affected ? [affectedWaypoints] : [];
@@ -101,6 +101,7 @@ describe('syncFieldSurvey affected-area measurement state', () => {
       affectedAreaPolygons: polygons,
       affectedAreaWaypoints: sets,
       affectedZeroConfirmed: options.zeroConfirmed,
+      ...(options.truckloads === undefined ? {} : { farmerReportedTruckloads: options.truckloads, caneReferenceVersion: options.referenceVersion ?? null }),
     });
     markFieldSurveyPending(
       database, clientUuid, 'owner-1', 'D-01', plotPolygon, ringArea(plotPolygon.coordinates[0]), '2026-10-31T02:03:00.000Z',
@@ -110,6 +111,24 @@ describe('syncFieldSurvey affected-area measurement state', () => {
     await syncFieldSurvey({ allowImmediateRetries: false, clientUuid, database, districtCode: 'D-01', ownerIdentity: 'owner-1', token: 'access-token' });
     return { body: JSON.parse(String(jest.mocked(apiRequest).mock.calls.at(-1)?.[1]?.body)), database };
   }
+
+  it('leaves the farmer truckload fields out of the payload when they were not asked, so older servers see the same request', async () => {
+    const { body } = await sendPlot('survey-no-trucks', {});
+    expect(body).not.toHaveProperty('farmer_reported_truckloads');
+    expect(body).not.toHaveProperty('cane_reference_version');
+  });
+
+  it('sends the farmer truckloads with the reference version the phone showed', async () => {
+    const { body } = await sendPlot('survey-trucks', { truckloads: 3, referenceVersion: 2 });
+    expect(body.farmer_reported_truckloads).toBe(3);
+    expect(body.cane_reference_version).toBe(2);
+  });
+
+  it('sends a farmer figure of 0, and omits the version when none was cached', async () => {
+    const { body } = await sendPlot('survey-zero-trucks', { truckloads: 0, referenceVersion: null });
+    expect(body.farmer_reported_truckloads).toBe(0);
+    expect(body).not.toHaveProperty('cane_reference_version');
+  });
 
   // AC-4(a): a plot-only survey sends an unmeasured affected area, never a forced 0.
   it('sends null with not_measured for a plot-only survey', async () => {

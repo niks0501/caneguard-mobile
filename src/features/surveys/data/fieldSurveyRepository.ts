@@ -26,6 +26,10 @@ export interface FieldSurveyDraft {
   /** Server id of the earlier map whose outline this one started from; kept once, never overwritten. */
   outlineFromRemoteId?: string | null;
   ownerIdentity: string;
+  /** What the farmer said the plot usually fills (0 to 500); null clears it. Left alone when undefined. */
+  farmerReportedTruckloads?: number | null;
+  /** The cane reference version shown when it was asked; null when nothing was shown or answered. */
+  caneReferenceVersion?: number | null;
   waypoints: SurveyWaypoint[];
   affectedAreaPolygons?: SurveyPolygon[];
   affectedAreaWaypoints?: SurveyWaypoint[][];
@@ -81,6 +85,18 @@ function derivedMeasurementColumns(input: FieldSurveyDraft): {
   };
 }
 
+/** Mirrors the office's 0 to 500 whole-number rule; anything else is dropped rather than sent. */
+function truckloadColumns(input: FieldSurveyDraft): { farmerReportedTruckloads?: number | null; caneReferenceVersion?: number | null } {
+  if (input.farmerReportedTruckloads === undefined) return {};
+  const value = input.farmerReportedTruckloads;
+  const valid = value !== null && Number.isInteger(value) && value >= 0 && value <= 500;
+  const version = input.caneReferenceVersion;
+  return {
+    farmerReportedTruckloads: valid ? value : null,
+    caneReferenceVersion: valid && version !== null && version !== undefined && Number.isInteger(version) && version >= 0 ? version : null,
+  };
+}
+
 /** The longest field name the office accepts. */
 export const FIELD_NAME_MAX_LENGTH = 60;
 
@@ -113,6 +129,7 @@ export async function saveFieldSurveyDraft(
           districtCode: input.districtCode,
           label: normalizeLabel(input.label),
           ...(input.outlineFromRemoteId === undefined ? {} : { outlineFromRemoteId: input.outlineFromRemoteId }),
+          ...truckloadColumns(input),
           waypointsJson: JSON.stringify(input.waypoints),
           affectedAreaPolygonsJson: JSON.stringify(input.affectedAreaPolygons ?? []),
           affectedAreaWaypointsJson: JSON.stringify(input.affectedAreaWaypoints ?? []),
@@ -127,6 +144,7 @@ export async function saveFieldSurveyDraft(
           districtCode: input.districtCode,
           label: normalizeLabel(input.label),
           outlineFromRemoteId: input.outlineFromRemoteId ?? null,
+          ...truckloadColumns(input),
           waypointsJson: JSON.stringify(input.waypoints),
           affectedAreaPolygonsJson: JSON.stringify(input.affectedAreaPolygons ?? []),
           affectedAreaWaypointsJson: JSON.stringify(input.affectedAreaWaypoints ?? []),

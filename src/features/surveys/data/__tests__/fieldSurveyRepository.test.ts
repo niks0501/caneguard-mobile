@@ -70,6 +70,20 @@ const plotWaypoints: SurveyWaypoint[] = [
 ];
 
 describe('field survey local repository', () => {
+  it('stores the farmer truckloads and reference version, keeps them across autosaves, and clears or rejects bad figures', async () => {
+    const { database } = openDatabase();
+    const base = { authorRole: 'field_reporter' as const, capturedAt: waypoint.capturedAt, clientUuid: 'survey-trucks', districtCode: 'D-01', ownerIdentity: 'owner-1', waypoints: plotWaypoints };
+    expect(await saveFieldSurveyDraft(database, base)).toMatchObject({ farmerReportedTruckloads: null, caneReferenceVersion: null });
+    expect(await saveFieldSurveyDraft(database, { ...base, farmerReportedTruckloads: 3, caneReferenceVersion: 2 })).toMatchObject({ farmerReportedTruckloads: 3, caneReferenceVersion: 2 });
+    // An autosave that says nothing about them leaves them alone.
+    expect(await saveFieldSurveyDraft(database, base)).toMatchObject({ farmerReportedTruckloads: 3, caneReferenceVersion: 2 });
+    expect(await saveFieldSurveyDraft(database, { ...base, farmerReportedTruckloads: 0, caneReferenceVersion: 2 })).toMatchObject({ farmerReportedTruckloads: 0, caneReferenceVersion: 2 });
+    expect(await saveFieldSurveyDraft(database, { ...base, farmerReportedTruckloads: null, caneReferenceVersion: 2 })).toMatchObject({ farmerReportedTruckloads: null, caneReferenceVersion: null });
+    for (const bad of [501, -1, 2.5]) {
+      expect(await saveFieldSurveyDraft(database, { ...base, farmerReportedTruckloads: bad, caneReferenceVersion: 2 })).toMatchObject({ farmerReportedTruckloads: null, caneReferenceVersion: null });
+    }
+  });
+
   it('persists owner-scoped offline drafts and retains one client UUID through sync retries', async () => {
     const { database, native } = openDatabase();
     const draft = await saveFieldSurveyDraft(database, {

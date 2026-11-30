@@ -182,6 +182,17 @@ export const MANUAL_MAP_COPY = {
 } as const;
 
 export const FIELD_SURVEY_COPY = {
+  // Truckload cross-check (inspector only). Tonnes and truckloads only: no peso figure appears on the phone.
+  caneEstimate: (tonnes: string, truckloads: string, yieldPerHa: string) => `About ${tonnes} t of cane (≈ ${truckloads} truckloads) at ${yieldPerHa} t/ha.`,
+  farmerTruckloadsLabel: 'Farmer says this plot usually fills',
+  farmerTruckloadsUnit: 'truckloads',
+  farmerTruckloadsEmpty: 'Not asked',
+  farmerTruckloadsSkip: 'Skip',
+  farmerTruckloadsLess: 'Fewer truckloads',
+  farmerTruckloadsMore: 'More truckloads',
+  farmerTruckloadsValue: (count: number) => `Farmer says ${count} ${count === 1 ? 'truckload' : 'truckloads'}`,
+  farmerTruckloadsHelp: 'Optional. Ask the farmer; this is their own figure and is not weighed.',
+  farmerTruckloadsCheck: 'Check the plot outline matches the field',
   linkTitle: 'Affected area (optional)',
   linkHelp: 'Walk or draw the plot on a map. The area and % affected fill in for you.',
   linkOutsidePlot: 'This report\'s location is outside the field map. Check it is the right field before you send.',

@@ -431,6 +431,7 @@ describe('mobile-report-upload-v3 producer contract', () => {
       symptoms: [
         'mosaic',
         'rust',
+        'rssi',
         'yellow-midrib',
         'none',
         'something-else',

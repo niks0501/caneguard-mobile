@@ -29,10 +29,14 @@ const MATRIX: MatrixCase[] = [
   ['smut', 'inconsistent', ['rust']],
   ['smut', 'not-applicable', ['smut', 'rust']],
   ['smut', 'not-enough-information', []],
+  ['rssi', 'consistent', ['rssi']],
+  ['rssi', 'inconsistent', ['smut']],
+  ['rssi', 'not-applicable', ['rssi', 'rust']],
+  ['rssi', 'not-enough-information', ['unable-to-tell']],
 ];
 
 describe('getChecklistConsistency', () => {
-  it.each(['healthy', 'mosaic', 'rust'] as const)(
+  it.each(['healthy', 'mosaic', 'rust', 'smut', 'rssi'] as const)(
     'selects a short guided question set for the %s model context',
     (modelLabel) => {
       const questions = getGuidedValidationQuestions(modelLabel);
@@ -43,20 +47,13 @@ describe('getChecklistConsistency', () => {
         'mosaic',
         'rust',
         'smut',
-        'yellow-midrib',
+        'rssi',
         'none',
         'something-else',
         'unable-to-tell',
       ]);
     },
   );
-  it('never compares an RSSI result with the leaf-pattern checklist', () => {
-    expect(getChecklistConsistency('rssi', ['smut'])).toBe('not-applicable');
-    expect(getChecklistConsistency('rssi', ['none'])).toBe('not-applicable');
-    expect(getChecklistConsistency('rssi', [])).toBe('not-applicable');
-    expect(getGuidedValidationQuestions('rssi')).toEqual([]);
-  });
-
   it('compares Smut with an independent observational Smut option', () => {
     expect(getGuidedValidationQuestions('smut')).toHaveLength(1);
     expect(getChecklistConsistency('smut', ['smut'])).toBe('consistent');

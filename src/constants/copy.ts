@@ -1389,7 +1389,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       consistency: {
         consistent: { title: 'Checklist consistent', message: 'The selected observations are consistent with the Possible Condition.' },
         inconsistent: { title: 'Checklist inconsistent', message: 'Your observations do not match the Possible Condition. Both are kept separately.' },
-        'not-applicable': { title: 'Checklist cannot be compared', message: 'The checklist cannot be compared with this Possible Condition. More than one pattern was chosen, or the checklist has no option for this result.' },
+        'not-applicable': { title: 'Checklist cannot be compared', message: 'More than one pattern was chosen for this scan.' },
         'not-enough-information': { title: 'Not enough checklist information', message: 'No clear symptom observation was provided, so checklist consistency cannot be determined.' },
       },
       qualityTitle: 'Image quality notice',
@@ -2038,7 +2038,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       consistency: {
         consistent: { title: 'Tugma ang checklist', message: 'Tugma sa Posibleng Kondisyon ang mga napiling palatandaan.' },
         inconsistent: { title: 'Hindi tugma ang checklist', message: 'Hindi tugma sa Posibleng Kondisyon ang mga napili mong palatandaan. Magkahiwalay na itinatabi ang dalawa.' },
-        'not-applicable': { title: 'Hindi maihahambing ang checklist', message: 'Hindi maihahambing ang checklist sa Posibleng Kondisyon. Higit sa isang pattern ang napili, o walang katugmang opsyon sa checklist para sa resultang ito.' },
+        'not-applicable': { title: 'Hindi maihahambing ang checklist', message: 'Higit sa isang pattern ang napili para sa scan na ito.' },
         'not-enough-information': { title: 'Kulang ang impormasyon sa checklist', message: 'Walang malinaw na palatandaan ng sintomas kaya hindi matukoy kung tugma ang checklist.' },
       },
       qualityTitle: 'Paunawa sa kalidad ng larawan',
@@ -2622,7 +2622,8 @@ export const SCAN_CHECK_COPY = {
   continue: 'Continue',
   continueWaiting: 'Checking photo…',
   continueNeedsChoice: 'Choose a picture',
-  noReferencePhoto: 'No photo yet',
+  rssiDescription: 'Small red-striped scale insects clustered on the underside of lower leaves',
+  noPicturedSigns: 'None of the pictured signs are visible',
   failedTitle: 'This photo may be hard to read',
   failedHint: 'A new photo usually gives a clearer result.',
   retakeCamera: 'Take another photo',
@@ -2703,12 +2704,12 @@ export const SCAN_STATE_COPY = {
   'result-doubtful': { title: SCAN_CHECK_COPY.checkedTitle, detail: SCAN_CHECK_COPY.ready },
 } as const;
 
-/** Short names under the pictures; the full sentence stays as the screen-reader label. */
+/** Short names under the pictures. */
 export const SCAN_PICTURE_NAMES = {
   mosaic: 'Mosaic',
   rust: 'Rust',
   smut: 'Smut',
-  'yellow-midrib': 'Yellow midrib',
+  rssi: 'RSSI',
   none: 'Looks healthy',
   'something-else': 'Something else',
   'unable-to-tell': 'Not sure',

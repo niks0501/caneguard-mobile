@@ -1,13 +1,5 @@
-import {
-  MODEL_LABELS,
-  type ModelLabel,
-} from '@/features/detection/constants/modelContract';
-
-/**
- * Labels the checklist options can be compared with. RSSI is an insect pest
- * with no matching option, so its result is never compared (not-applicable).
- */
-const CHECKLIST_COMPARABLE_LABELS: readonly ModelLabel[] = MODEL_LABELS;
+import { SCAN_CHECK_COPY } from '@/constants/copy';
+import { MODEL_V2_LABELS, type ModelLabel } from '@/features/detection/constants/modelContract';
 
 const MOSAIC_OBSERVATION = {
   id: 'mosaic',
@@ -19,7 +11,7 @@ const RUST_OBSERVATION = {
   label: 'Raised rust-colored or orange-brown spots or pustules, mainly on the leaf underside',
 } as const;
 
-const YELLOW_MIDRIB_OBSERVATION = {
+const LEGACY_YELLOW_MIDRIB_OBSERVATION = {
   id: 'yellow-midrib',
   label: 'Bright yellow midrib on lower or older leaves, or yellowing spreading outward from the midrib',
 } as const;
@@ -29,9 +21,14 @@ const SMUT_OBSERVATION = {
   label: 'Dark, whip-like growth emerging from the central shoot or stalk',
 } as const;
 
+const RSSI_OBSERVATION = {
+  id: 'rssi',
+  label: SCAN_CHECK_COPY.rssiDescription,
+} as const;
+
 const NO_SUPPORTED_PATTERN_OBSERVATION = {
   id: 'none',
-  label: 'No visible symptom from Mosaic, Rust, or Smut',
+  label: SCAN_CHECK_COPY.noPicturedSigns,
 } as const;
 
 const SOMETHING_ELSE_OBSERVATION = {
@@ -60,14 +57,20 @@ const UNABLE_TO_TELL_OBSERVATION = {
  * These sources guide neutral pattern descriptions only. A field observation
  * is not diagnostic proof and must remain separate from model evidence.
  */
-export const CHECKLIST_OBSERVATIONS = [
+const CHECKLIST_OPTIONS = [
   MOSAIC_OBSERVATION,
   RUST_OBSERVATION,
   SMUT_OBSERVATION,
-  YELLOW_MIDRIB_OBSERVATION,
+  RSSI_OBSERVATION,
   NO_SUPPORTED_PATTERN_OBSERVATION,
   SOMETHING_ELSE_OBSERVATION,
   UNABLE_TO_TELL_OBSERVATION,
+] as const;
+
+/** Includes retired observations so saved scans and queued reports remain valid. */
+export const CHECKLIST_OBSERVATIONS = [
+  ...CHECKLIST_OPTIONS,
+  LEGACY_YELLOW_MIDRIB_OBSERVATION,
 ] as const;
 
 export type ChecklistObservation = (typeof CHECKLIST_OBSERVATIONS)[number];
@@ -80,16 +83,8 @@ export const GUIDED_VALIDATION_QUESTIONS = [
     prompt: 'What visible pattern, if any, best describes the area you are checking?',
     helperText:
       'Choose the closest description. This is your observation and does not change the Possible Condition.',
-    relevantModelLabels: CHECKLIST_COMPARABLE_LABELS,
-    options: [
-      MOSAIC_OBSERVATION,
-      RUST_OBSERVATION,
-      SMUT_OBSERVATION,
-      YELLOW_MIDRIB_OBSERVATION,
-      NO_SUPPORTED_PATTERN_OBSERVATION,
-      SOMETHING_ELSE_OBSERVATION,
-      UNABLE_TO_TELL_OBSERVATION,
-    ],
+    relevantModelLabels: MODEL_V2_LABELS,
+    options: CHECKLIST_OPTIONS,
   },
 ] as const;
 
@@ -116,10 +111,6 @@ export function getChecklistConsistency(
   predictedLabel: ModelLabel,
   selectedObservations: readonly ChecklistObservationId[],
 ): ChecklistConsistency {
-  if (!CHECKLIST_COMPARABLE_LABELS.includes(predictedLabel)) {
-    return 'not-applicable';
-  }
-
   const observations = new Set(selectedObservations);
 
   if (observations.size === 0 || observations.has('unable-to-tell')) {

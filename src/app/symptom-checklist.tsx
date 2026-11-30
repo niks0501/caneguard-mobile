@@ -54,7 +54,7 @@ export default function SymptomChecklistScreen() {
   // observer's own and is stored separately from the analysis.
   const question = GUIDED_VALIDATION_QUESTIONS[0];
   const [selected, setSelected] = useState<ChecklistObservationId | null>(
-    () => state.selectedSymptoms[0] ?? null,
+    () => question.options.find(({ id }) => id === state.selectedSymptoms[0])?.id ?? null,
   );
   const [replacing, setReplacing] = useState(false);
   const {

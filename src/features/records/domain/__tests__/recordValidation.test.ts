@@ -121,14 +121,15 @@ describe('completed scan record validation', () => {
       modelVersion: 'v2.0-mobilenetv2',
     };
     const draft = createCompletedScanDraft(
-      completedState({ selectedSymptoms: ['unable-to-tell'], result }),
+      completedState({ selectedSymptoms: ['rssi'], result }),
       RECORD_ID,
       NOW,
     );
 
     expect(draft.predictedLabel).toBe('rssi');
     expect(draft.classScores).toHaveLength(5);
-    expect(draft.checklistConsistency).toBe('not-applicable');
+    expect(draft.symptoms).toEqual(['rssi']);
+    expect(draft.checklistConsistency).toBe('consistent');
     expect(draft.decisionSupportWording).toMatch(/do not treat/i);
 
     expect(() =>

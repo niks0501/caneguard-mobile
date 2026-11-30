@@ -3,10 +3,7 @@ import { router } from 'expo-router';
 import { useReducer } from 'react';
 
 import SymptomChecklistScreen from '@/app/symptom-checklist';
-import {
-  CHECKLIST_OBSERVATIONS,
-  GUIDED_VALIDATION_QUESTIONS,
-} from '@/features/detection/checklist/checklistConsistency';
+import { GUIDED_VALIDATION_QUESTIONS } from '@/features/detection/checklist/checklistConsistency';
 import { FARMER_COPY } from '@/constants/copy';
 import {
   ScanDraftContext,
@@ -223,7 +220,7 @@ describe('SymptomChecklistScreen (photo check and picture grid)', () => {
     expect(screen.getByTestId('scan.guided-question')).toHaveTextContent(
       'Which picture looks most like what you see?',
     );
-    for (const observation of CHECKLIST_OBSERVATIONS) {
+    for (const observation of GUIDED_VALIDATION_QUESTIONS[0].options) {
       expect(screen.getByLabelText(observation.label)).toBeOnTheScreen();
     }
     expect(GUIDED_VALIDATION_QUESTIONS[0].options).toHaveLength(7);
@@ -374,11 +371,34 @@ describe('SymptomChecklistScreen (photo check and picture grid)', () => {
     });
   });
 
-  it('shows a text tile for Yellow midrib, which has no reference photo yet', async () => {
+  it('replaces Yellow midrib with an RSSI photo and description and saves the RSSI choice', async () => {
     await renderScreen(selectedState);
+    await waitFor(() => {
+      expect(mockDispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'COMPLETE_INFERENCE' }));
+    });
 
-    expect(screen.getByText('Yellow midrib')).toBeOnTheScreen();
-    expect(screen.getByText('No photo yet')).toBeOnTheScreen();
+    expect(screen.queryByTestId('scan.symptom-yellow-midrib')).not.toBeOnTheScreen();
+    expect(screen.getByText('RSSI')).toBeOnTheScreen();
+    expect(screen.getByText('Small red-striped scale insects clustered on the underside of lower leaves')).toBeOnTheScreen();
+    expect(screen.getByTestId('scan.symptom-rssi.photo')).toHaveProp(
+      'source',
+      require('../../../assets/images/field-guide/rssi/01-rssi.jpg'),
+    );
+
+    await fireEvent.press(screen.getByTestId('scan.symptom-rssi'));
+    await fireEvent.press(screen.getByTestId('scan.continue-to-result'));
+
+    expect(mockDispatch).toHaveBeenCalledWith({ type: 'SET_SYMPTOMS', payload: ['rssi'] });
+  });
+
+  it('asks for a current choice when a draft has a retired Yellow midrib answer', async () => {
+    await renderScreen({ ...selectedState, selectedSymptoms: ['yellow-midrib'] });
+    await waitFor(() => {
+      expect(mockDispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'COMPLETE_INFERENCE' }));
+    });
+
+    expect(screen.getByTestId('scan.continue-to-result')).toBeDisabled();
+    expect(screen.getByText('Choose a picture')).toBeOnTheScreen();
   });
 
   it('offers a retake only when the photo fails the check, and a new photo restarts the check', async () => {

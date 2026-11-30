@@ -1,21 +1,23 @@
-import { and, asc, eq, gte, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { SQLiteUpdateSetSource } from 'drizzle-orm/sqlite-core/query-builders/update';
 
 import type { CaneGuardDatabase } from '@/database/database';
 import { StorageError, toStorageError } from '@/database/errors';
 import {
+  fieldReportDetailRequests,
   fieldReportDetailResponses,
   fieldReports,
   type FieldReportDetailResponseRow,
   type SyncStatus,
 } from '@/database/schema';
-import { retireOpenDetailRequest } from '@/features/reports/data/fieldReportDetailRequestRepository';
 import { buildDetailAnswers, isUnknownAnswer } from '@/features/reports/domain/detailAnswerValidation';
 import {
   DETAIL_REQUEST_LOCAL_FIELD,
   isDetailRequestField,
   type CachedDetailRequest,
+  type DetailAnswerOutcomes,
   type DetailAnswers,
+  type DetailRequestStatus,
 } from '@/features/reports/domain/detailRequestTypes';
 import { SYNC_TRANSITIONS } from '@/features/sync/domain/outboxState';
 import { AUTO_RETRYABLE_SYNC_ERROR_CODES } from '@/features/sync/errors/syncErrors';
@@ -186,6 +188,12 @@ export async function findDetailResponseForRequest(
   }
 }
 
+/** What a 409 REQUEST_CLOSED said about the request and the case's open one. */
+export interface DetailRequestClosure {
+  activeRequestUuid?: string | null;
+  status?: DetailRequestStatus | null;
+}
+
 export interface DetailResponseSyncRepository {
   countUnsynced(): Promise<number>;
   findById(id: string): Promise<DetailResponse>;
@@ -195,9 +203,9 @@ export interface DetailResponseSyncRepository {
     options?: { failedBefore?: string; includeRetryableFailed?: boolean },
   ): Promise<DetailResponse[]>;
   hasCoolingRetryable(failedBefore: string): Promise<boolean>;
-  markClosed(id: string, closedAt: string): Promise<void>;
+  markClosed(id: string, closedAt: string, closed?: DetailRequestClosure): Promise<void>;
   markFailed(id: string, errorCode: string, attemptedAt: string): Promise<void>;
-  markSynced(id: string, syncedAt: string): Promise<void>;
+  markSynced(id: string, syncedAt: string, outcomes?: DetailAnswerOutcomes | null): Promise<void>;
   markSyncing(id: string, attemptedAt: string): Promise<number>;
   releaseClaim(id: string): Promise<void>;
   resetStaleSyncing(staleBefore: string): Promise<void>;
@@ -287,15 +295,23 @@ export function createDetailResponseSyncRepository(
         .get();
       return row !== undefined;
     },
-    markClosed: async (id, closedAt) => {
-      await update(
-        id,
-        { syncStatus: 'synced', lastSyncedAt: closedAt, lastSyncErrorCode: REQUEST_CLOSED_CODE, updatedAt: closedAt },
-        SYNC_TRANSITIONS.synced,
-      );
-      // The request is over too: retire it from attention, keep the saved answer.
-      const row = await database.select({ requestUuid: table.requestUuid }).from(table).where(ownedBy(id)).get();
-      if (row) await retireOpenDetailRequest(database, owner, row.requestUuid, closedAt);
+    markClosed: async (id, closedAt, closed = {}) => {
+      // The request is over: the answer leaves the queue as done and keeps its
+      // REQUEST_CLOSED code, so the saved draft stays visible as no longer answerable.
+      try {
+        database.transaction((transaction) => {
+          const row = transaction.select().from(table).where(ownedBy(id)).get();
+          if (!row) return;
+          transaction
+            .update(table)
+            .set({ syncStatus: 'synced', lastSyncedAt: closedAt, lastSyncErrorCode: REQUEST_CLOSED_CODE, updatedAt: closedAt })
+            .where(and(ownedBy(id), inArray(table.syncStatus, [...SYNC_TRANSITIONS.synced])))
+            .run();
+          retireClosedRequests(transaction, owner, row, closed, closedAt);
+        });
+      } catch (error: unknown) {
+        throw toStorageError(error, 'UPDATE_FAILED', 'Updating answer synchronization state failed.');
+      }
       emitSyncRecordsChanged();
     },
     markFailed: async (id, errorCode, attemptedAt) => {
@@ -305,12 +321,30 @@ export function createDetailResponseSyncRepository(
         SYNC_TRANSITIONS.failed,
       );
     },
-    markSynced: async (id, syncedAt) => {
-      await update(
-        id,
-        { syncStatus: 'synced', lastSyncedAt: syncedAt, lastSyncErrorCode: null, updatedAt: syncedAt },
-        SYNC_TRANSITIONS.synced,
-      );
+    markSynced: async (id, syncedAt, outcomes) => {
+      // The receipt's outcomes reach the local report in the same transaction
+      // that marks the answer synced; a replay finds it synced and changes nothing.
+      try {
+        database.transaction((transaction) => {
+          const moved = transaction
+            .update(table)
+            .set({
+              syncStatus: 'synced',
+              lastSyncedAt: syncedAt,
+              lastSyncErrorCode: null,
+              outcomesJson: outcomes ? JSON.stringify(outcomes) : null,
+              updatedAt: syncedAt,
+            })
+            .where(and(ownedBy(id), inArray(table.syncStatus, [...SYNC_TRANSITIONS.synced])))
+            .run();
+          if (moved.changes === 0 || !outcomes) return;
+          const row = transaction.select().from(table).where(ownedBy(id)).get();
+          if (row) applyOutcomesToReport(transaction, owner, row.reportRemoteId, outcomes, syncedAt);
+        });
+      } catch (error: unknown) {
+        throw toStorageError(error, 'UPDATE_FAILED', 'Updating answer synchronization state failed.');
+      }
+      emitSyncRecordsChanged();
     },
     markSyncing: (id, attemptedAt) =>
       update(
@@ -349,6 +383,69 @@ export function createDetailResponseSyncRepository(
       }
     },
   };
+}
+
+type WriteQueryable = Pick<CaneGuardDatabase, 'select' | 'update'>;
+
+/**
+ * Accepted values are already on the report from when the answer was saved;
+ * an ignored field takes the office's value, which won. "Doesn't know" accepted
+ * answers leave the column as it was.
+ */
+function applyOutcomesToReport(
+  transaction: WriteQueryable,
+  owner: string,
+  reportRemoteId: string,
+  outcomes: DetailAnswerOutcomes,
+  appliedAt: string,
+): void {
+  const columns: SQLiteUpdateSetSource<typeof fieldReports> = {};
+  for (const [field, outcome] of Object.entries(outcomes)) {
+    if (!isDetailRequestField(field) || !outcome) continue;
+    if (outcome.status === 'accepted') {
+      if (outcome.value !== null) columns[DETAIL_REQUEST_LOCAL_FIELD[field]] = outcome.value;
+    } else {
+      columns[DETAIL_REQUEST_LOCAL_FIELD[field]] = outcome.value;
+    }
+  }
+  if (Object.keys(columns).length === 0) return;
+  transaction
+    .update(fieldReports)
+    .set({ ...columns, updatedAt: appliedAt })
+    .where(and(eq(fieldReports.remoteId, reportRemoteId), eq(fieldReports.submitterIdentity, owner)))
+    .run();
+}
+
+/**
+ * A closed request ends, with the status the server gave (withdrawn when it did
+ * not say), and so does every other open request of the case except the one the
+ * server named as active. The saved answer is never removed.
+ */
+function retireClosedRequests(
+  transaction: Pick<CaneGuardDatabase, 'update'>,
+  owner: string,
+  response: FieldReportDetailResponseRow,
+  closed: DetailRequestClosure,
+  closedAt: string,
+): void {
+  const requests = fieldReportDetailRequests;
+  const scope = and(
+    eq(requests.ownerIdentity, owner),
+    eq(requests.status, 'open'),
+    eq(requests.reportRemoteId, response.reportRemoteId),
+  );
+  transaction
+    .update(requests)
+    .set({ status: closed.status && closed.status !== 'open' ? closed.status : 'withdrawn', cachedAt: closedAt })
+    .where(and(scope, eq(requests.id, response.requestUuid)))
+    .run();
+  if (closed.activeRequestUuid !== undefined) {
+    transaction
+      .update(requests)
+      .set({ status: 'withdrawn', cachedAt: closedAt })
+      .where(and(scope, ne(requests.id, closed.activeRequestUuid ?? '')))
+      .run();
+  }
 }
 
 /** Counts unsent answers for the sync badge. */

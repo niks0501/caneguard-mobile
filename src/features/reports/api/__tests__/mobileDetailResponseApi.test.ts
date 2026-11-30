@@ -32,7 +32,7 @@ describe('detail response API (mobile-report-detail-request-v1)', () => {
 
   it('posts the contract body to the response path', async () => {
     request.mockResolvedValueOnce(JSON.parse(JSON.stringify(FIXTURE.response)));
-    await expect(uploadDetailResponse(upload, 'token')).resolves.toEqual({ ignoredFields: [], replayed: false });
+    await expect(uploadDetailResponse(upload, 'token')).resolves.toEqual({ ignoredFields: [], outcomes: null, replayed: false });
     const [path, options] = request.mock.calls[0];
     expect(path).toBe(`/api/v1/mobile/reports/report-uuid/detail-requests/${upload.requestUuid}/response`);
     expect(options).toMatchObject({ method: 'POST', token: 'token' });
@@ -41,7 +41,7 @@ describe('detail response API (mobile-report-detail-request-v1)', () => {
 
   it('reads a replay', async () => {
     request.mockResolvedValueOnce(JSON.parse(JSON.stringify(FIXTURE.replay_response)));
-    await expect(uploadDetailResponse(upload, 'token')).resolves.toEqual({ ignoredFields: [], replayed: true });
+    await expect(uploadDetailResponse(upload, 'token')).resolves.toEqual({ ignoredFields: [], outcomes: null, replayed: true });
   });
 
   it('reports ignored fields', async () => {
@@ -72,5 +72,42 @@ describe('detail response API (mobile-report-detail-request-v1)', () => {
   it('refuses an unreadable success so the retry replays it', async () => {
     request.mockResolvedValueOnce({ data: {} });
     await expect(uploadDetailResponse(upload, 'token')).rejects.toBeInstanceOf(TypeError);
+  });
+});
+
+describe('detail response outcomes and late answers', () => {
+  beforeEach(() => request.mockReset());
+
+  it('reads per-field outcomes and ignores malformed ones', async () => {
+    const body = JSON.parse(JSON.stringify(FIXTURE.response));
+    body.data.outcomes = {
+      crop_age: { status: 'ignored', value: '9 months', reason: 'office_corrected' },
+      cane_class: { status: 'accepted', value: null },
+      bogus: { status: 'accepted', value: 'x' },
+    };
+    request.mockResolvedValueOnce(body);
+    expect((await uploadDetailResponse(upload, 'token')).outcomes).toEqual({
+      cane_class: { status: 'accepted', value: null },
+      crop_age: { reason: 'office_corrected', status: 'ignored', value: '9 months' },
+    });
+  });
+
+  it('reports no outcomes from an older server', async () => {
+    const body = JSON.parse(JSON.stringify(FIXTURE.response));
+    delete body.data.outcomes;
+    request.mockResolvedValueOnce(body);
+    expect((await uploadDetailResponse(upload, 'token')).outcomes).toBeNull();
+  });
+
+  it('carries active_request on REQUEST_CLOSED', async () => {
+    request.mockRejectedValueOnce(
+      new ApiHttpError(409, 'closed', {
+        body: { code: 'REQUEST_CLOSED', status: 'withdrawn', active_request: { uuid: 'B', status: 'open', revision: 2 } },
+      }),
+    );
+    await expect(uploadDetailResponse(upload, 'token')).rejects.toMatchObject({
+      activeRequest: { revision: 2, uuid: 'B' },
+      requestStatus: 'withdrawn',
+    });
   });
 });

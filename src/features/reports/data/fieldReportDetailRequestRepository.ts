@@ -1,4 +1,4 @@
-import { and, desc, eq, ne } from 'drizzle-orm';
+import { and, desc, eq, ne, or } from 'drizzle-orm';
 
 import type { CaneGuardDatabase } from '@/database/database';
 import { toStorageError } from '@/database/errors';
@@ -12,6 +12,7 @@ import {
   isDetailRequestStatus,
   type CachedDetailRequest,
   type DetailRequestField,
+  type DetailRequestStatus,
 } from '@/features/reports/domain/detailRequestTypes';
 import type { AuthorityReviewStatusUpdate } from '@/features/reports/domain/reportReviewTypes';
 
@@ -33,7 +34,10 @@ export function upsertDetailRequestsFromFeed(
   let written = 0;
   for (const update of updates) {
     const request = update.detailRequest;
-    if (!request) continue;
+    if (!request) {
+      written += retireSupersededRequests(transaction, owner, update, cachedAt);
+      continue;
+    }
     const local = transaction
       .select({ barangay: fieldReports.barangay })
       .from(fieldReports)
@@ -77,7 +81,7 @@ export function upsertDetailRequestsFromFeed(
     // The feed projects one request per report, so an open one here supersedes
     // any other open request cached for that report (the office withdrew it
     // while the phone was offline). Its saved answer, if any, stays on the phone.
-    if (request.status === 'open') {
+    if (request.status === 'open' && update.activeRequest === undefined) {
       transaction
         .update(fieldReportDetailRequests)
         .set({ status: 'withdrawn', cachedAt })
@@ -92,8 +96,49 @@ export function upsertDetailRequestsFromFeed(
         .run();
     }
     written += 1;
+    written += retireSupersededRequests(transaction, owner, update, cachedAt);
   }
   return written;
+}
+
+/**
+ * The feed's `active_request` is the only answerable request of a case: every
+ * other cached open request of it is retired, even one the phone never saw
+ * change (A replaced by B, then B closed, all while offline). `detail_requests`
+ * gives the terminal status; one it does not list reads as withdrawn. Rows are
+ * kept, and so is any saved answer. A server that sends neither key changes nothing.
+ */
+function retireSupersededRequests(
+  transaction: Queryable,
+  owner: string,
+  update: AuthorityReviewStatusUpdate,
+  cachedAt: string,
+): number {
+  if (update.activeRequest === undefined) return 0;
+  const open = transaction
+    .select({ id: fieldReportDetailRequests.id })
+    .from(fieldReportDetailRequests)
+    .where(
+      and(
+        eq(fieldReportDetailRequests.ownerIdentity, owner),
+        eq(fieldReportDetailRequests.status, 'open'),
+        or(
+          eq(fieldReportDetailRequests.reportClientId, update.clientUuid),
+          eq(fieldReportDetailRequests.reportRemoteId, update.remoteUuid),
+        ),
+      ),
+    )
+    .all()
+    .filter((row) => row.id !== update.activeRequest?.uuid);
+  for (const row of open) {
+    const listed = update.detailRequests?.find((ref) => ref.uuid === row.id)?.status;
+    transaction
+      .update(fieldReportDetailRequests)
+      .set({ status: listed && listed !== 'open' ? listed : 'withdrawn', cachedAt })
+      .where(eq(fieldReportDetailRequests.id, row.id))
+      .run();
+  }
+  return open.length;
 }
 
 /**
@@ -105,11 +150,12 @@ export async function retireOpenDetailRequest(
   ownerIdentity: string,
   requestUuid: string,
   retiredAt: string,
+  endedStatus: DetailRequestStatus = 'withdrawn',
 ): Promise<void> {
   try {
     await database
       .update(fieldReportDetailRequests)
-      .set({ status: 'withdrawn', cachedAt: retiredAt })
+      .set({ status: endedStatus === 'open' ? 'withdrawn' : endedStatus, cachedAt: retiredAt })
       .where(
         and(
           eq(fieldReportDetailRequests.id, requestUuid),

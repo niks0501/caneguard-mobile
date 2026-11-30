@@ -48,3 +48,22 @@ export interface CachedDetailRequest extends MobileDetailRequest {
   reportClientId: string;
   reportRemoteId: string;
 }
+
+/** A request as the feed's `detail_requests` lists it (newest first). */
+export interface DetailRequestRef {
+  revision: number;
+  status: DetailRequestStatus;
+  uuid: string;
+}
+
+/** The feed's `active_request`: the only request the phone may still answer. */
+export interface ActiveDetailRequestRef {
+  revision: number;
+  uuid: string;
+}
+
+/** What the office did with one answered field (mobile-report-detail-request-v1 `outcomes`). */
+export type DetailAnswerOutcome =
+  | { status: 'accepted'; value: string | null }
+  | { reason: 'office_corrected'; status: 'ignored'; value: string | null };
+export type DetailAnswerOutcomes = Partial<Record<DetailRequestField, DetailAnswerOutcome>>;

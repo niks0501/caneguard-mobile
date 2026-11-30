@@ -67,7 +67,7 @@ export async function syncDetailResponse({
     let retryIndex = 0;
     while (true) {
       try {
-        await upload(
+        const receipt = await upload(
           {
             answers: response.answers,
             clientUuid: response.id,
@@ -78,14 +78,17 @@ export async function syncDetailResponse({
         );
         const result: DetailResponseSyncResult = { reportId: responseId, remoteId: null, status: 'synced' };
         onOutcome?.(result);
-        await repository.markSynced(responseId, now().toISOString());
+        await repository.markSynced(responseId, now().toISOString(), receipt.outcomes);
         return result;
       } catch (error: unknown) {
         if (error instanceof DetailRequestClosedError) {
           // Leaves the queue as done; the row keeps REQUEST_CLOSED so the phone can say the office no longer needs it.
           const result: DetailResponseSyncResult = { reportId: responseId, remoteId: null, status: 'synced' };
           onOutcome?.(result);
-          await repository.markClosed(responseId, now().toISOString());
+          await repository.markClosed(responseId, now().toISOString(), {
+            activeRequestUuid: error.activeRequest === undefined ? undefined : (error.activeRequest?.uuid ?? null),
+            status: error.requestStatus,
+          });
           return result;
         }
         const syncError = isDetailResponseIdentityConflict(error)

@@ -1,0 +1,1 @@
+ALTER TABLE `field_report_detail_responses` ADD `outcomes_json` text;

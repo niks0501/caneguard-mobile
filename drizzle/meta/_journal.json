@@ -351,6 +351,13 @@
       "when": 1796039486736,
       "tag": "0049_cane_truckload_cross_check",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "6",
+      "when": 1796059834886,
+      "tag": "0050_detail_response_outcomes",
+      "breakpoints": true
     }
   ]
 }

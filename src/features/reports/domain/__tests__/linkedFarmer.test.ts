@@ -1,5 +1,8 @@
 import {
   canLookUpFarmers,
+  FARMER_LINK_LEGACY_UNRECORDED,
+  FARMER_LINK_RECEIPT_MISSING,
+  farmerLinkStateOf,
   linkedFarmerOf,
   parseLinkedFarmer,
 } from '@/features/reports/domain/linkedFarmer';
@@ -32,5 +35,41 @@ describe('linked farmer helpers', () => {
     });
     expect(linkedFarmerOf({ farmerUserUuid: null })).toBeNull();
     expect(linkedFarmerOf(null)).toBeNull();
+  });
+
+  describe('farmerLinkStateOf', () => {
+    const sent = { syncStatus: 'synced', farmerUserUuid: UUID } as const;
+
+    it('is null with no farmer or before the report is sent', () => {
+      expect(farmerLinkStateOf(null)).toBeNull();
+      expect(farmerLinkStateOf({ ...sent, farmerUserUuid: null })).toBeNull();
+      expect(farmerLinkStateOf({ ...sent, syncStatus: 'pending' })).toBeNull();
+    });
+
+    it('reads linked and rejected from the receipt', () => {
+      expect(farmerLinkStateOf({ ...sent, farmerLinkStatus: 'linked' })).toBe('linked');
+      expect(farmerLinkStateOf({ ...sent, farmerLinkStatus: 'rejected' })).toBe('rejected');
+      expect(farmerLinkStateOf({ ...sent, farmerLinkRejectedAt: '2026-08-10T00:00:00.000Z' })).toBe('rejected');
+    });
+
+    it('is unconfirmed when this build got no receipt, or a receipt that does not confirm a link', () => {
+      expect(farmerLinkStateOf({ ...sent, farmerLinkReasonCode: FARMER_LINK_RECEIPT_MISSING })).toBe('unconfirmed');
+      expect(farmerLinkStateOf({ ...sent, farmerLinkStatus: 'not_requested' })).toBe('unconfirmed');
+      expect(farmerLinkStateOf({ ...sent })).toBe('unconfirmed');
+    });
+
+    it('is not_recorded only for the legacy marker with no receipt', () => {
+      expect(farmerLinkStateOf({ ...sent, farmerLinkReasonCode: FARMER_LINK_LEGACY_UNRECORDED })).toBe('not_recorded');
+      expect(
+        farmerLinkStateOf({ ...sent, farmerLinkStatus: 'linked', farmerLinkReasonCode: FARMER_LINK_LEGACY_UNRECORDED }),
+      ).toBe('linked');
+      expect(
+        farmerLinkStateOf({
+          ...sent,
+          farmerLinkReasonCode: FARMER_LINK_LEGACY_UNRECORDED,
+          farmerLinkRejectedAt: '2026-08-10T00:00:00.000Z',
+        }),
+      ).toBe('rejected');
+    });
   });
 });

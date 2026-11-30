@@ -3180,6 +3180,11 @@ function FinalizedReportSummary({ fieldReport }: { fieldReport: FieldReport }) {
           {FARMER_LINK_COPY.unconfirmedNote}
         </Text>
       ) : null}
+      {linkedFarmer && linkState === 'not_recorded' ? (
+        <Text style={[styles.helpText, { color: theme.textSecondary }]} testID="field-report.farmer-link-not-recorded">
+          {FARMER_LINK_COPY.notRecordedNote}
+        </Text>
+      ) : null}
       <EvidenceRow label="Area" value={`${fieldReport.barangay ?? 'Not provided'}, ${fieldReport.municipality}, ${fieldReport.province}`} />
       <EvidenceRow
         label="Total plot"

@@ -30,6 +30,7 @@ import {
   setLocationUnavailable,
 } from '@/features/reports/data/fieldReportRepository';
 import { ApiTransportError } from '@/features/shared/api/apiClient';
+import { farmerLinkStateOf } from '@/features/reports/domain/linkedFarmer';
 import { readFarmerLinkOutcome } from '@/features/sync/api/mobileReportsApi';
 import { syncFieldReport } from '@/features/sync/services/syncFieldReport';
 import {
@@ -2668,13 +2669,16 @@ describe('registered farmer link on a Field Report', () => {
       native.close();
     });
 
-    it('keeps the outcome unknown for a legacy replay with no receipt and no warning', async () => {
+    it('marks a replay with no receipt and no warning as a missing receipt, never as legacy', async () => {
       const { database, native } = await sendWithLostFirstResponse({ data: { identity: { uuid: 'remote-1' } } });
       await expect(findFieldReportById(database, REPORT_ID, SUBMITTER_ID)).resolves.toMatchObject({
         syncStatus: 'synced',
         farmerLinkStatus: null,
+        farmerLinkReasonCode: 'receipt_missing',
         farmerLinkRejectedAt: null,
       });
+      const sent = await findFieldReportById(database, REPORT_ID, SUBMITTER_ID);
+      expect(farmerLinkStateOf(sent)).toBe('unconfirmed');
       native.close();
     });
 

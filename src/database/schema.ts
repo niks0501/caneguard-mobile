@@ -597,6 +597,7 @@ export const fieldReports = sqliteTable(
     farmerLinkRejectedAt: text('farmer_link_rejected_at'),
     /** The upload receipt's farmer-link outcome (`linked`, `rejected`, `not_requested`); null is unknown. */
     farmerLinkStatus: text('farmer_link_status').$type<'linked' | 'rejected' | 'not_requested'>(),
+    /** The receipt's reason code, or a marker for a null status: `legacy_unrecorded` (0048) or `receipt_missing`. */
     farmerLinkReasonCode: text('farmer_link_reason_code'),
     mismatchReported: integer('mismatch_reported', { mode: 'boolean' }),
     reporterSuspectedCondition: text('reporter_suspected_condition'),

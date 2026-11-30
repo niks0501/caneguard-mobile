@@ -3977,7 +3977,8 @@ describe('FieldReportScreen', () => {
       ['rejected receipt', { farmerLinkStatus: 'rejected' as const }, 'field-report.farmer-link-rejected', 'Report sent. Office needs to link farmer.'],
       ['linked receipt', { farmerLinkStatus: 'linked' as const }, 'field-report.farmer-link-linked', 'Report sent. Farmer linked.'],
       ['not_requested receipt', { farmerLinkStatus: 'not_requested' as const }, 'field-report.farmer-link-unconfirmed', 'Report sent. We could not confirm the farmer link; the office can check it.'],
-      ['legacy report with no receipt', {}, 'field-report.farmer-link-unconfirmed', 'Report sent. We could not confirm the farmer link; the office can check it.'],
+      ['missing receipt on this build', { farmerLinkReasonCode: 'receipt_missing' }, 'field-report.farmer-link-unconfirmed', 'Report sent. We could not confirm the farmer link; the office can check it.'],
+      ['legacy report sent before receipts', { farmerLinkReasonCode: 'legacy_unrecorded' }, 'field-report.farmer-link-not-recorded', "Farmer chosen on this phone. Link status wasn't recorded for reports sent before this update."],
     ])('shows the right state on a sent report for a %s', async (_name, receipt, testId, text) => {
       mockDraftState = {
         ...mockDraftState,
@@ -3985,7 +3986,7 @@ describe('FieldReportScreen', () => {
       };
       await render(<FieldReportScreen />);
       expect(screen.getByTestId(testId)).toHaveTextContent(text);
-      for (const other of ['rejected', 'linked', 'unconfirmed']) {
+      for (const other of ['rejected', 'linked', 'unconfirmed', 'not-recorded']) {
         if (`field-report.farmer-link-${other}` !== testId) {
           expect(screen.queryByTestId(`field-report.farmer-link-${other}`)).not.toBeOnTheScreen();
         }

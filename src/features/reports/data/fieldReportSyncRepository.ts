@@ -8,6 +8,7 @@ import { findScanRecordById } from '@/features/records/data/scanRecordRepository
 import type { ScanRecordDetails } from '@/features/records/domain/recordTypes';
 import { findFieldReportById } from '@/features/reports/data/fieldReportRepository';
 import type { FarmerLinkOutcome, FieldReport } from '@/features/reports/domain/fieldReportTypes';
+import { FARMER_LINK_RECEIPT_MISSING } from '@/features/reports/domain/linkedFarmer';
 import { AUTO_RETRYABLE_SYNC_ERROR_CODES } from '@/features/sync/errors/syncErrors';
 import { emitSyncRecordsChanged } from '@/features/sync/services/syncEvents';
 import { isUploadableSubmissionArtifact } from '@/features/sync/domain/submissionArtifacts';
@@ -296,15 +297,18 @@ export async function markFieldReportSynced(
       remoteId,
       lastSyncedAt: syncedAt,
       lastSyncErrorCode: null,
-      // The receipt says what happened to the chosen farmer. No receipt (a replay of an older
-      // report, or a 409 recovery) leaves the stored outcome as it was, i.e. unknown.
+      // The receipt says what happened to the chosen farmer. With no receipt (a replay of an older
+      // report, or a 409 recovery) a stored receipt is kept; otherwise this build records that the
+      // receipt was missing, so a null status is never mistaken for a report sent before receipts.
       ...(outcome.farmerLink
         ? {
             farmerLinkStatus: outcome.farmerLink.status,
             farmerLinkReasonCode: outcome.farmerLink.reasonCode,
             farmerLinkRejectedAt: outcome.farmerLink.status === 'rejected' ? syncedAt : null,
           }
-        : {}),
+        : {
+            farmerLinkReasonCode: sql`CASE WHEN ${fieldReports.farmerLinkStatus} IS NULL THEN ${FARMER_LINK_RECEIPT_MISSING} ELSE ${fieldReports.farmerLinkReasonCode} END`,
+          }),
       updatedAt: syncedAt,
     },
     SYNC_TRANSITIONS.synced,

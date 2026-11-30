@@ -49,23 +49,35 @@ export function linkedFarmerOf(
   });
 }
 
+/**
+ * Reason-code markers for a report whose upload receipt carries no farmer-link status.
+ * `legacy_unrecorded` is written only by migration 0048, for reports sent before receipts existed.
+ * `receipt_missing` is written when this build synced the report and the server sent no receipt
+ * (lost first response, 409 recovery, a replay of an older report). They are never mixed up.
+ */
+export const FARMER_LINK_LEGACY_UNRECORDED = 'legacy_unrecorded';
+export const FARMER_LINK_RECEIPT_MISSING = 'receipt_missing';
+
 /** What the sent report can honestly say about the chosen farmer: only the server's receipt confirms a link. */
-export type FarmerLinkState = 'linked' | 'rejected' | 'unconfirmed';
+export type FarmerLinkState = 'linked' | 'rejected' | 'unconfirmed' | 'not_recorded';
 
 /**
  * The link state to show for a sent report, or null when no farmer was chosen or the report has
- * not been sent. A missing receipt (older replay, 409 recovery) is `unconfirmed`, never linked.
+ * not been sent. A receipt that this build expected but never got is `unconfirmed`, never linked.
+ * A report sent before receipts existed is `not_recorded`: nothing failed, nothing was recorded.
  */
 export function farmerLinkStateOf(
   report: {
     syncStatus?: string;
     farmerUserUuid?: string | null;
     farmerLinkStatus?: 'linked' | 'rejected' | 'not_requested' | null;
+    farmerLinkReasonCode?: string | null;
     farmerLinkRejectedAt?: string | null;
   } | null | undefined,
 ): FarmerLinkState | null {
   if (!report?.farmerUserUuid || report.syncStatus !== 'synced') return null;
   if (report.farmerLinkStatus === 'linked') return 'linked';
   if (report.farmerLinkStatus === 'rejected' || report.farmerLinkRejectedAt) return 'rejected';
+  if (!report.farmerLinkStatus && report.farmerLinkReasonCode === FARMER_LINK_LEGACY_UNRECORDED) return 'not_recorded';
   return 'unconfirmed';
 }

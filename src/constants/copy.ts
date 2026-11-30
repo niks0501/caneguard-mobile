@@ -120,6 +120,7 @@ export const FARMER_LINK_COPY = {
   rejectedNote: 'Report sent. Office needs to link farmer.',
   linkedNote: 'Report sent. Farmer linked.',
   unconfirmedNote: 'Report sent. We could not confirm the farmer link; the office can check it.',
+  notRecordedNote: "Farmer chosen on this phone. Link status wasn't recorded for reports sent before this update.",
 } as const;
 
 /** Office requests for details the inspector skipped on a sent report. */

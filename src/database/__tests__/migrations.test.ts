@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import { LEGACY_UNASSIGNED_OWNER_IDENTITY } from '@/database/ownerIdentity';
+import { farmerLinkStateOf } from '@/features/reports/domain/linkedFarmer';
 import migrationBundle from '../../../drizzle/migrations';
 
 const migration0 = readMigration('0000_complex_johnny_blaze.sql');
@@ -721,6 +722,57 @@ describe('CaneGuard database migrations', () => {
     database.close();
   });
 
+  it('marks reports sent before farmer-link receipts as not recorded, and nothing else', () => {
+    const database = openDatabase();
+    const tags = migrationBundle.journal.entries.map((entry: { tag: string }) => entry.tag);
+    const upTo0047 = tags.slice(0, tags.indexOf('0048_farmer_link_legacy_marker'));
+    for (const tag of upTo0047) database.exec(readMigration(`${tag}.sql`));
+    for (const id of ['legacy', 'legacy-rejected', 'linked', 'no-farmer', 'pending']) {
+      insertScanRecord(database, id);
+    }
+    const FARMER = '0b6f5a3e-4d6a-4a83-9f1e-3f6d2c1a9b10';
+    const insert = database.prepare(`
+      INSERT INTO field_reports (
+        id, scan_record_id, observed_at, created_at, updated_at, authoring_state, sync_status,
+        farmer_user_uuid, farmer_user_name, farmer_link_status, farmer_link_reason_code, farmer_link_rejected_at
+      ) VALUES (?, ?, '2026-07-25T00:00:00.000Z', '2026-07-25T00:00:00.000Z', '2026-07-25T00:00:00.000Z',
+        ?, ?, ?, 'Ana', ?, ?, ?)
+    `);
+    database.exec('PRAGMA foreign_keys = OFF');
+    const rows: [string, string, string, string | null, string | null, string | null, string | null][] = [
+      ['legacy', 'finalized', 'synced', FARMER, null, null, null],
+      ['legacy-rejected', 'finalized', 'synced', FARMER, null, null, '2026-07-26T00:00:00.000Z'],
+      ['linked', 'finalized', 'synced', FARMER, 'linked', null, null],
+      ['no-farmer', 'finalized', 'synced', null, null, null, null],
+      ['pending', 'finalized', 'pending', FARMER, null, null, null],
+    ];
+    for (const [id, authoring, sync, farmer, status, reason, rejectedAt] of rows) {
+      insert.run(id, id, authoring, sync, farmer, status, reason, rejectedAt);
+    }
+
+    database.exec(readMigration('0048_farmer_link_legacy_marker.sql'));
+
+    // A report this build syncs afterwards with no receipt carries its own marker.
+    database
+      .prepare("UPDATE field_reports SET sync_status = 'synced', farmer_link_reason_code = 'receipt_missing' WHERE id = 'pending'")
+      .run();
+    type Row = { id: string } & NonNullable<Parameters<typeof farmerLinkStateOf>[0]>;
+    const result = database
+      .prepare(
+        'SELECT id, sync_status AS syncStatus, farmer_user_uuid AS farmerUserUuid, farmer_link_status AS farmerLinkStatus, farmer_link_reason_code AS farmerLinkReasonCode, farmer_link_rejected_at AS farmerLinkRejectedAt FROM field_reports',
+      )
+      .all() as unknown as Row[];
+    const states = Object.fromEntries(result.map((row) => [row.id, farmerLinkStateOf(row)]));
+    expect(states).toEqual({
+      legacy: 'not_recorded',
+      'legacy-rejected': 'rejected',
+      linked: 'linked',
+      'no-farmer': null,
+      pending: 'unconfirmed',
+    });
+    database.close();
+  });
+
   it('keeps the bundled migration module aligned with the journal and SQL files', () => {
     const consumedMigrations = migrationJournal.entries.map((entry) => {
       const key = `m${String(entry.idx).padStart(4, '0')}`;
@@ -782,6 +834,7 @@ describe('CaneGuard database migrations', () => {
       '0045_notification_phase2_state',
       '0046_farmer_user_link',
       '0047_farmer_link_receipt',
+      '0048_farmer_link_legacy_marker',
     ]);
     expect(Object.keys(migrationBundle.migrations)).toEqual([
       'm0000',
@@ -832,6 +885,7 @@ describe('CaneGuard database migrations', () => {
       'm0045',
       'm0046',
       'm0047',
+      'm0048',
     ]);
     expect(consumedMigrations.map(({ sql }) => sql)).toEqual([
       migration0,
@@ -882,6 +936,7 @@ describe('CaneGuard database migrations', () => {
       readMigration('0045_notification_phase2_state.sql'),
       readMigration('0046_farmer_user_link.sql'),
       readMigration('0047_farmer_link_receipt.sql'),
+      readMigration('0048_farmer_link_legacy_marker.sql'),
     ]);
   });
 });

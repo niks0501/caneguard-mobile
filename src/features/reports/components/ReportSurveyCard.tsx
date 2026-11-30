@@ -1,4 +1,5 @@
 import { Feather } from '@expo/vector-icons';
+import { formatMeasuredPercent } from '@/features/reports/domain/measuredPercent';
 import { useMemo, type ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -126,12 +127,10 @@ export function ReportSurveyCard({
             testID="field-report.survey-portion"
             label={FIELD_SURVEY_COPY.linkPortionLabel}
             value={
-              attachedMeasurements.affectedPortionPercent === null
-                ? FIELD_SURVEY_COPY.notMeasured
-                : FIELD_SURVEY_COPY.readoutPercent(
-                    attachedMeasurements.affectedPortionPercent,
-                    (attachedMeasurements.affectedAreaHectares ?? 0) > 0,
-                  )
+              formatMeasuredPercent(
+                attachedMeasurements.affectedPortionPercent,
+                FIELD_SURVEY_COPY.notMeasured,
+              )
             }
           />
         </View>

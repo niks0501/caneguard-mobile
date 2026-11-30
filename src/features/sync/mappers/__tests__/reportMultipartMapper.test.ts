@@ -338,6 +338,40 @@ describe('Field Report multipart mapper', () => {
     expect(values.get('field_notes')).toBe('Wet patches near the river side.');
   });
 
+  it('round-trips unmeasured, measured zero and a tiny positive portion as three distinct wire states', () => {
+    const wire = (affectedPortionPercent: number | null) => {
+      const parts = (map({
+        ...REPORT,
+        affectedAreaHectares: affectedPortionPercent === null ? null : 0.0001,
+        affectedAreaMeasurement: affectedPortionPercent === null ? 'not_measured' : 'measured',
+        affectedPortionPercent,
+        affectedPortionMeasurement: affectedPortionPercent === null ? 'not_measured' : 'measured',
+      }) as unknown as { _parts: [string, unknown][] })._parts;
+      return new Map(parts);
+    };
+
+    const unmeasured = wire(null);
+    expect(unmeasured.has('affected_portion_percent')).toBe(false);
+    expect(unmeasured.get('affected_portion_measurement')).toBe('not_measured');
+
+    const zero = wire(0);
+    expect(zero.get('affected_portion_percent')).toBe('0');
+    expect(zero.get('affected_portion_measurement')).toBe('measured');
+
+    const tiny = wire(0.001);
+    expect(tiny.get('affected_portion_percent')).toBe('0.001');
+    expect(tiny.get('affected_portion_measurement')).toBe('measured');
+  });
+
+  it('never sends a positive portion below the storable step as 0', () => {
+    const parts = (map({
+      ...REPORT,
+      affectedPortionPercent: 1e-7,
+      affectedPortionMeasurement: 'measured',
+    }) as unknown as { _parts: [string, unknown][] })._parts;
+    expect(new Map(parts).get('affected_portion_percent')).toBe('0.0001');
+  });
+
   it('omits null, absent, and whitespace-only detail fields', () => {
     const parts = (map({
       ...REPORT,

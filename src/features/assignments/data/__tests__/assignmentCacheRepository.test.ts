@@ -284,4 +284,27 @@ describe('field validation assignment cache', () => {
     expect(cached.officeCase).toEqual(officeCase);
     native.close();
   });
+  it('round-trips unmeasured, measured zero and a four-decimal positive portion through SQLite', async () => {
+    const { database, native } = openTestDatabase();
+    const withPortion = (suffix: string, value: number | null): FieldValidationAssignmentUpdate => ({
+      ...ASSIGNMENT,
+      id: `3fbd7f77-7d6b-4eb0-a1c7-b673f5a2f3${suffix}`,
+      reportUuid: `7e8c2e48-a2d4-4aca-9a50-9ca460fd7a${suffix}`,
+      case: { ...ASSIGNMENT.case, affectedAreaHectares: value === null ? null : 0.0001, affectedPortionPercent: value },
+    });
+
+    await replaceCachedFieldValidationAssignments(
+      database,
+      'owner-1',
+      [withPortion('a1', null), withPortion('a2', 0), withPortion('a3', 0.001)],
+      '2026-08-13T12:05:00.000Z',
+    );
+
+    const cached = await listCachedFieldValidationAssignments(database, 'owner-1');
+    const byId = new Map(cached.map((row) => [row.id.slice(-2), row.case.affectedPortionPercent]));
+    expect(byId.get('a1')).toBeNull();
+    expect(byId.get('a2')).toBe(0);
+    expect(byId.get('a3')).toBe(0.001);
+    native.close();
+  });
 });

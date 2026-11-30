@@ -44,6 +44,19 @@ describe('mobile field validation assignment API', () => {
     });
   });
 
+  it('keeps unmeasured, measured zero and a four-decimal positive portion distinct', async () => {
+    const [row] = MOBILE_FIELD_VALIDATION_ASSIGNMENTS_V1_FIXTURE.data;
+    const withPortion = (value: number | null) => ({ ...row, case: { ...row.case, affected_portion_percent: value } });
+    const parsed: (number | null)[] = [];
+    for (const value of [null, 0, 0.001]) {
+      request.mockResolvedValueOnce(page([withPortion(value)]));
+      const { assignments } = await fetchAllMobileFieldValidationAssignments({ token: 'secure-token' });
+      parsed.push(assignments[0].case.affectedPortionPercent);
+    }
+
+    expect(parsed).toEqual([null, 0, 0.001]);
+  });
+
   it('parses the optional previous visit block and tolerates a missing block as null', async () => {
     const previousVisit = {
       reference_code: 'CG-2026-0000',

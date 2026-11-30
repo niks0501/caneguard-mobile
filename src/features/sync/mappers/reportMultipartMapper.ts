@@ -1,5 +1,6 @@
 import { File } from 'expo-file-system';
 
+import { serializeMeasuredPercent } from '@/features/reports/domain/measuredPercent';
 import { CHECKLIST_OBSERVATIONS } from '@/features/detection/checklist/checklistConsistency';
 import {
   MODEL_LABELS,
@@ -140,7 +141,10 @@ export function mapFieldReportToMultipart(
   // D-01: the server stores explicit provenance, so the client never leaves the
   // measurement decision to be inferred from a blank field.
   form.append('affected_area_measurement', report.affectedAreaMeasurement);
-  appendNumber(form, 'affected_portion_percent', report.affectedPortionPercent);
+  // Measured percentages keep their precision: a tiny positive is never sent as 0 (see measuredPercent.ts).
+  if (report.affectedPortionPercent !== null && report.affectedPortionPercent !== undefined) {
+    form.append('affected_portion_percent', serializeMeasuredPercent(report.affectedPortionPercent));
+  }
   form.append('affected_portion_measurement', report.affectedPortionMeasurement);
   appendOptionalText(form, 'field_notes', report.fieldNotes);
   appendNumber(form, 'final_latitude', report.finalLatitude);

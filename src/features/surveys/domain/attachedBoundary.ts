@@ -1,4 +1,5 @@
 import type { FieldSurveyRow, MeasurementProvenance } from '@/database/schema';
+import { formatMeasuredPercent } from '@/features/reports/domain/measuredPercent';
 import {
   boundaryCanEdit,
   boundaryRetriesItself,
@@ -182,9 +183,8 @@ export function percentAffected(area: Pick<MeasuredBoundaryArea, 'affectedAreaSq
  * from a sub-0.01% positive patch (`<0.01%`) and formats ordinary shares to two decimals.
  */
 export function formatPercentAffected(percent: number, options?: { positiveArea?: boolean }): string {
-  if (percent === 0) return options?.positiveArea ? '<0.01%' : '0%';
-  if (percent > 0 && percent < 0.01) return '<0.01%';
-  return `${Number(percent.toFixed(2))}%`;
+  if (percent === 0 && options?.positiveArea) return '<0.01%';
+  return formatMeasuredPercent(percent);
 }
 
 /** True when affected-area points were drawn but never closed into an area, which is why the map reads "not measured". */

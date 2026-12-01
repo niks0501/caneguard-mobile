@@ -13,6 +13,12 @@ import {
   type OfficeAerialCheckMedia,
   type OfficeCase,
 } from '@/features/assignments/domain/assignmentTypes';
+import {
+  DEFAULT_ROUND_NUMBER,
+  normalizeRoundPurpose,
+  type AdvisoryContext,
+  type PriorRound,
+} from '@/features/assignments/domain/followUpRound';
 import type { PreviousVisitContext } from '@/features/assignments/domain/previousVisit';
 import {
   envelopeExpectedRows,
@@ -109,7 +115,7 @@ async function downloadAssignments(options: {
 }): Promise<MobileFieldValidationAssignmentsResult> {
   const initialPath = buildInitialPath(options.updatedAfter, options.since);
   const visited = new Set<string>();
-  const identities: AssignmentIdentityIndex = { ids: new Set(), reportIds: new Set() };
+  const identities: AssignmentIdentityIndex = { ids: new Set() };
   const assignments: FieldValidationAssignmentUpdate[] = [];
   let skippedCount = 0;
   let path: string | null = initialPath;
@@ -318,7 +324,7 @@ function parseAssignment(
   const reportUuid = requireUuid(value.report_uuid, 'report_uuid');
   const reportClientUuid = requireUuid(value.report_client_uuid, 'report_client_uuid');
   const referenceCode = requireString(value.reference_code, 'reference_code');
-  registerIdentity(identities, id, reportUuid);
+  registerIdentity(identities, id);
   const submitter = parsePerson(value.submitter, 'submitter');
   const assignee = parsePerson(value.assignee, 'assignee');
   const targetVisitDate = parseDate(value.target_visit_date, 'target_visit_date');
@@ -339,6 +345,10 @@ function parseAssignment(
     targetVisitDate,
     assignedAt,
     updatedAt,
+    roundNumber: parseRoundNumber(value.round_number),
+    purpose: normalizeRoundPurpose(value.purpose),
+    advisoryContext: parseAdvisoryContext(value.advisory_context),
+    priorRounds: parsePriorRounds(value.prior_rounds),
     case: {
       barangay: requireString(rawCase.barangay, 'case.barangay'),
       province: optionalString(rawCase.province, 'case.province'),
@@ -432,6 +442,59 @@ function parsePreviousVisit(value: unknown): PreviousVisitContext | null {
     // Field-born rows never carry a photo key; keep their parsed shape unchanged.
     ...(value.photo === undefined ? {} : { photo: parsePreviousVisitPhoto(value.photo) }),
   };
+}
+
+/** Additive field: an older server omits it, which reads as the first round. */
+function parseRoundNumber(value: unknown): number {
+  if (value === undefined || value === null) return DEFAULT_ROUND_NUMBER;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+    throw malformed('round_number');
+  }
+  return value;
+}
+
+/** Null when absent: a round without a triggering advisory carries no context. */
+function parseAdvisoryContext(value: unknown): AdvisoryContext | null {
+  if (value === undefined || value === null) return null;
+  if (!isRecord(value)) throw malformed('advisory_context');
+  return {
+    actionTaken: tolerantString(value.action_taken, 'advisory_context.action_taken'),
+    title: tolerantString(value.title, 'advisory_context.title'),
+    content: tolerantString(value.content, 'advisory_context.content'),
+    reviewerNotes: tolerantString(value.reviewer_notes, 'advisory_context.reviewer_notes'),
+    sentAt: tolerantTimestamp(value.sent_at, 'advisory_context.sent_at'),
+  };
+}
+
+function parsePriorRounds(value: unknown): PriorRound[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw malformed('prior_rounds');
+  return value.map((item, index) => {
+    const field = `prior_rounds[${index}]`;
+    if (!isRecord(item)) throw malformed(field);
+    return {
+      uuid: requireUuid(item.uuid, `${field}.uuid`),
+      roundNumber: parseRoundNumber(item.round_number ?? DEFAULT_ROUND_NUMBER),
+      purpose: normalizeRoundPurpose(item.purpose),
+      inspectorName: tolerantString(item.inspector_name, `${field}.inspector_name`),
+      visitedAt: requireTimestamp(item.visited_at, `${field}.visited_at`),
+      followUpOutcome: parseFollowUpOutcome(item.follow_up_outcome ?? null),
+      fieldObservation: tolerantString(item.field_observation, `${field}.field_observation`),
+      fieldFinding: tolerantString(item.field_finding, `${field}.field_finding`),
+      freshPhotoAvailable: item.fresh_photo_available === true,
+    };
+  });
+}
+
+function tolerantString(value: unknown, field: string): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string') throw malformed(field);
+  return value;
+}
+
+function tolerantTimestamp(value: unknown, field: string): string | null {
+  const text = tolerantString(value, field);
+  return text !== null && Number.isNaN(Date.parse(text)) ? null : text;
 }
 
 function parsePreviousVisitPhoto(value: unknown): PreviousVisitContext['photo'] {
@@ -596,26 +659,20 @@ function assertContinuationCheckpoint(path: string, syncBefore: string): void {
 
 interface AssignmentIdentityIndex {
   ids: Set<string>;
-  reportIds: Set<string>;
 }
 
 /** Checked for every record in the feed, including records skipped for unknown vocabulary. */
-function registerIdentity(
-  identities: AssignmentIdentityIndex,
-  id: string,
-  reportUuid: string,
-): void {
+function registerIdentity(identities: AssignmentIdentityIndex, id: string): void {
   // UUIDs are case-insensitive: compare their lowercase form.
   id = id.toLowerCase();
-  reportUuid = reportUuid.toLowerCase();
-  if (identities.ids.has(id) || identities.reportIds.has(reportUuid)) {
+  // Several rounds of one case may share a report_uuid; only the assignment uuid is unique.
+  if (identities.ids.has(id)) {
     throw new MobileFieldValidationAssignmentsApiError(
       'MALFORMED_RESPONSE',
       'The visit list contains duplicate identities.',
     );
   }
   identities.ids.add(id);
-  identities.reportIds.add(reportUuid);
 }
 
 function requireUuid(value: unknown, field: string): string {

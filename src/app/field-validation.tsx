@@ -24,7 +24,14 @@ import { DisclosureSection } from '@/components/ui/DisclosureSection';
 import { HelpHintGroup } from '@/components/ui/HelpHint';
 import { Row } from '@/components/ui/Row';
 import { TextField } from '@/components/ui/TextField';
-import { CASE_CLOSE_NOTICE, DECISION_SUPPORT_DISCLAIMER, FIELD_VALIDATION_UNAVAILABLE, NAMING, VISIT_CHIPS } from '@/constants/copy';
+import { CASE_CLOSE_NOTICE, DECISION_SUPPORT_DISCLAIMER, FIELD_VALIDATION_UNAVAILABLE, FOLLOW_UP_ROUND_COPY, NAMING, VISIT_CHIPS } from '@/constants/copy';
+import { OfficeAdvisoryRelayCard } from '@/features/assignments/components/OfficeAdvisoryRelayCard';
+import { PriorRoundsCard } from '@/features/assignments/components/PriorRoundsCard';
+import {
+  isFollowUpRound,
+  requiresFollowUpOutcome,
+  roundNumberOf,
+} from '@/features/assignments/domain/followUpRound';
 import { FollowUpOutcomeControl, OUTCOME_LABELS } from '@/features/assignments/components/FollowUpOutcomeControl';
 import { OfficeAerialCheckCard } from '@/features/assignments/components/OfficeAerialCheckCard';
 import { OfficeCaseCard } from '@/features/assignments/components/OfficeCaseCard';
@@ -71,6 +78,14 @@ export default function FieldValidationScreen() {
   const completionForDraft = state.completion;
   const saveDraftCheckpoint = state.saveDraftCheckpoint;
   const formDraft = state.formDraft;
+  // Round 2 and later exist to record whether the advice worked, so the outcome is required there.
+  const outcomeRequired = state.assignment
+    ? requiresFollowUpOutcome({ ...state.assignment, previousVisit: state.previousVisit })
+    : false;
+  const comparedWithAt =
+    state.previousVisit?.visitedAt ??
+    state.assignment?.priorRounds?.at(-1)?.visitedAt ??
+    null;
 
   // Restore the owner-scoped checkpoint once per assignment. A completed visit
   // is immutable and never hydrates a draft over its evidence. State is
@@ -240,8 +255,8 @@ export default function FieldValidationScreen() {
       showToast(msg, 'error');
       return false;
     }
-    if (!followUpOutcome && state.previousVisit) {
-      const msg = 'Choose the follow-up outcome before completing this visit.';
+    if (!followUpOutcome && outcomeRequired) {
+      const msg = FOLLOW_UP_ROUND_COPY.outcomeRequired;
       setFieldError(msg);
       showToast(msg, 'error');
       return false;
@@ -251,7 +266,7 @@ export default function FieldValidationScreen() {
   };
 
   const confirmSubmit = async () => {
-    if (!followUpOutcome && state.previousVisit) {
+    if (!followUpOutcome && outcomeRequired) {
       return;
     }
     photoAttempt.current += 1;
@@ -296,7 +311,7 @@ export default function FieldValidationScreen() {
       }}
       style={[styles.safe, { backgroundColor: theme.background }]} edges={['top', 'bottom']}>
       <View style={styles.root}>
-        <BrandedScreenHeader title={NAMING.visit} />
+        <BrandedScreenHeader title={state.assignment && isFollowUpRound(state.assignment) ? FOLLOW_UP_ROUND_COPY.headerTitle(roundNumberOf(state.assignment)) : NAMING.visit} />
         {state.loading && !state.assignment ? (
           <View style={styles.centered}><ActivityIndicator accessibilityLabel="Opening visit" color={theme.primary} /></View>
         ) : state.errorMessage && !state.assignment ? (
@@ -312,6 +327,7 @@ export default function FieldValidationScreen() {
             <View style={styles.content}>
               <VisitContext assignment={state.assignment} />
               <CaseUnderCheck assignment={state.assignment} />
+              <OfficeAdvisoryRelayCard assignment={state.assignment} />
               <OfficeCaseCard
                 accessToken={state.photoAccessToken}
                 assignment={state.assignment}
@@ -345,7 +361,8 @@ export default function FieldValidationScreen() {
                   finding={finding}
                   action={action}
                   followUpOutcome={followUpOutcome}
-                  previousVisitAt={state.previousVisit?.visitedAt ?? null}
+                  showOutcome={outcomeRequired}
+                  previousVisitAt={comparedWithAt}
                   photo={photo}
                   onObservationChange={setObservation}
                   onFindingChange={setFinding}
@@ -447,9 +464,10 @@ function VisitHistory({
     <DisclosureSection
       testID="field-validation.submitted-evidence"
       title="Previous visit and original report"
-      summary={previousVisit ? '1 previous visit · original report' : 'No previous visit · original report'}>
+      summary={previousVisit || assignment.priorRounds?.length ? 'Previous visits · original report' : 'No previous visit · original report'}>
       <Text style={[styles.help, { color: theme.textSecondary }]}>Recorded before this visit and submitted by the reporter. It is decision-support only, cannot be changed here, and is kept separate from your field findings.</Text>
       {completion ? <Row label="Visit time" value={formatTimestamp(completion.visitedAt)} /> : null}
+      <PriorRoundsCard priorRounds={assignment.priorRounds} />
       <PreviousVisitCard
         currentReporterConcern={currentReporterConcern}
         photoAccessToken={photoAccessToken}
@@ -537,9 +555,9 @@ function completeConfirmMessage({
 }
 
 function EvidenceForm({
-  observation, finding, action, followUpOutcome, previousVisitAt, photo, onObservationChange, onFindingChange, onActionChange, onCapturePhoto, onRemovePhoto, onFollowUpOutcomeChange,
+  observation, finding, action, followUpOutcome, showOutcome, previousVisitAt, photo, onObservationChange, onFindingChange, onActionChange, onCapturePhoto, onRemovePhoto, onFollowUpOutcomeChange,
 }: {
-  observation: string; finding: string; action: string; followUpOutcome: FieldValidationFollowUpOutcome | null; previousVisitAt: string | null; photo: ValidationPhotoSelection | null;
+  observation: string; finding: string; action: string; followUpOutcome: FieldValidationFollowUpOutcome | null; showOutcome: boolean; previousVisitAt: string | null; photo: ValidationPhotoSelection | null;
   onObservationChange: (value: string) => void; onFindingChange: (value: string) => void; onActionChange: (value: string) => void; onCapturePhoto: () => void; onRemovePhoto: () => void; onFollowUpOutcomeChange: (value: FieldValidationFollowUpOutcome) => void;
 }) {
   const theme = useTheme();
@@ -548,7 +566,7 @@ function EvidenceForm({
   return (
     <View testID="field-validation.form" style={[styles.card, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}>
       <HelpHintGroup>
-      {previousVisitAt ? (
+      {showOutcome ? (
         <FollowUpOutcomeControl previousVisitAt={previousVisitAt} value={followUpOutcome} onChange={onFollowUpOutcomeChange} />
       ) : null}
       <View style={styles.heading}><Feather name="edit-3" size={20} color={theme.primary} /><Text style={[styles.title, { color: theme.text }]}>What did you record on this visit?</Text></View>

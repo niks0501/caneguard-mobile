@@ -26,6 +26,32 @@ export const DECISION_SUPPORT_DISCLAIMER =
 export const CASE_CLOSE_NOTICE =
   'Completing this visit saves your field findings. It does not verify or close the case.';
 
+/** Advisory follow-up rounds on a visit: relay the office advice, then check whether it worked. */
+export const FOLLOW_UP_ROUND_COPY = {
+  roundBadge: (round: number) => `Follow-up · Round ${round}`,
+  headerTitle: (round: number) => `Follow-up visit · Round ${round}`,
+  relayTitle: 'Office Advisory to Relay & Verify',
+  relayTitleAssistance: 'Office Assistance to Relay & Verify',
+  assistanceSent: 'The office asked you to give technical assistance.',
+  step1Label: 'Step 1 · Relay to the farm owner',
+  step1Body: 'Share this guidance with the farm owner before you check the field.',
+  step1BodyAssistance: 'Give the farm owner the help the office described in its note.',
+  step2Label: (date: string | null) => (date ? `Step 2 · Check on ${date}` : 'Step 2 · Check whether it worked'),
+  step2Body: 'Revisit the field and record whether the guidance worked, then choose the follow-up outcome below.',
+  reviewerNote: 'Office note',
+  offlineNote: 'Saved on this phone, so you can read it without a signal.',
+  sentOn: (date: string) => `Sent ${date}`,
+  priorRoundsTitle: 'Earlier rounds on this case',
+  priorRoundsSummary: (count: number) => `${count} earlier ${count === 1 ? 'round' : 'rounds'}`,
+  priorRoundLine: (round: number, name: string | null, date: string) =>
+    `Round ${round} · ${date}${name ? ` · ${name}` : ''}`,
+  priorOutcome: 'Outcome',
+  priorFinding: 'Finding',
+  priorPhotoNote: 'A photo was recorded on this visit.',
+  outcomeRequired: 'Choose the follow-up outcome before completing this visit.',
+  outcomeComparedWith: 'Compared with the earlier visit',
+} as const;
+
 /**
  * Visit form chips: each one writes a plain sentence into its field. The
  * inspector can edit the sentence; observation, finding and action stay apart.
@@ -1292,6 +1318,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         },
         reasons: {
           follow_up_due: { inspector: "You're assigned to visit {reference_code}, and its target date has passed." },
+          follow_up_reminder: { inspector: "You're assigned to visit {reference_code} soon, to check whether the office advice worked." },
           field_validation_assigned: { inspector: "You're assigned to visit {reference_code}." },
           details_requested: { inspector: 'You sent the report for {reference_code}, so the office asked you for the details.' },
           new_case_submitted: { inspector: 'A new case, {reference_code}, came in for review.' },
@@ -1325,6 +1352,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       },
       eventText: {
         follow_up_due: { title: 'Follow-up visit due: {reference_code}', message: 'Visit this field again by {target_visit_date}.' },
+        follow_up_reminder: { title: 'Follow-up visit coming up: {reference_code}', message: 'Check whether the advice worked by {target_visit_date}.' },
         field_validation_assigned: { title: 'New field visit assigned: {reference_code}' },
         details_requested: { title: 'The office needs more details: {reference_code}' },
         new_case_submitted: { title: 'New case to review: {reference_code}' },
@@ -1940,6 +1968,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         },
         reasons: {
           follow_up_due: { inspector: 'Nakatalaga sa iyo ang pagbisita sa {reference_code}, at lumampas na ang target na petsa.' },
+          follow_up_reminder: { inspector: 'Nakatalaga sa iyo ang malapit nang pagbisita sa {reference_code} para tingnan kung gumana ang payo ng opisina.' },
           field_validation_assigned: { inspector: 'Nakatalaga ka na bumisita sa {reference_code}.' },
           details_requested: { inspector: 'Ikaw ang nagpadala ng ulat para sa {reference_code}, kaya sa iyo humingi ng detalye ang opisina.' },
           new_case_submitted: { inspector: 'May bagong kaso, {reference_code}, na kailangang suriin.' },
@@ -1973,6 +2002,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       },
       eventText: {
         follow_up_due: { title: 'Kailangan nang balikan: {reference_code}', message: 'Bisitahin muli ang bukid bago ang {target_visit_date}.' },
+        follow_up_reminder: { title: 'Malapit na ang balik-pagbisita: {reference_code}', message: 'Tingnan kung gumana ang payo bago ang {target_visit_date}.' },
         field_validation_assigned: { title: 'May bagong pagbisita sa bukid: {reference_code}' },
         details_requested: { title: 'Humihingi ng dagdag na detalye ang opisina: {reference_code}' },
         new_case_submitted: { title: 'Bagong kasong dapat suriin: {reference_code}' },
@@ -2794,7 +2824,7 @@ export const PUSH_COPY: Record<FarmerLanguage, PushCopy> = {
         action_needed: { title: 'Action needed', description: 'New field visits, requests for details and follow-ups that are due' },
         advisory: { title: 'Advisories', description: 'Advice the office shares with you' },
         update: { title: 'Updates', description: 'Review results and assignment changes' },
-        reminder: { title: 'Reminders', description: 'Reminders about open work' },
+        reminder: { title: 'Reminders', description: 'Reminders about open work, such as a follow-up visit coming up' },
       },
       inAppAlwaysOn: 'Always on',
       pushSwitch: 'Push',
@@ -2848,7 +2878,7 @@ export const PUSH_COPY: Record<FarmerLanguage, PushCopy> = {
         action_needed: { title: 'Kailangan ng aksyon', description: 'Bagong field visit, hiling na detalye at follow-up na due na' },
         advisory: { title: 'Mga payo', description: 'Payong ibinabahagi ng opisina' },
         update: { title: 'Mga update', description: 'Resulta ng review at pagbabago sa atas' },
-        reminder: { title: 'Mga paalala', description: 'Paalala tungkol sa mga bukas na gawain' },
+        reminder: { title: 'Mga paalala', description: 'Paalala tungkol sa mga bukas na gawain, tulad ng paparating na balik-pagbisita' },
       },
       inAppAlwaysOn: 'Laging naka-on',
       pushSwitch: 'Push',

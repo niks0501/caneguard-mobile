@@ -241,13 +241,22 @@ export const fieldValidationAssignments = sqliteTable(
     previousVisitJson: text('previous_visit_json'),
     officeCaseJson: text('office_case_json'),
     aerialCheckJson: text('aerial_check_json'),
+    /** Position of this visit on its case; a case now holds sequential rounds. */
+    roundNumber: integer('round_number').notNull().default(1),
+    /** `initial_validation`, `advisory_follow_up` or `field_check`; unknown values read as a plain visit. */
+    purpose: text('purpose').notNull().default('initial_validation'),
+    /** Advisory or assistance the office sent with this round, frozen when it was sent. */
+    advisoryContextJson: text('advisory_context_json'),
+    /** Completed earlier rounds on the same case, whichever inspector made them. */
+    priorRoundsJson: text('prior_rounds_json'),
   },
   (table) => [
     index('field_validation_assignments_owner_updated_at_idx').on(
       table.ownerIdentity,
       table.updatedAt,
     ),
-    uniqueIndex('field_validation_assignments_owner_report_uuid_unique').on(
+    // Not unique: a case holds several rounds, keyed by the assignment id.
+    index('field_validation_assignments_owner_report_uuid_idx').on(
       table.ownerIdentity,
       table.reportUuid,
     ),

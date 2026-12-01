@@ -358,6 +358,13 @@
       "when": 1796059834886,
       "tag": "0050_detail_response_outcomes",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "6",
+      "when": 1796141251544,
+      "tag": "0051_follow_up_case_rounds",
+      "breakpoints": true
     }
   ]
 }

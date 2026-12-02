@@ -139,6 +139,7 @@ const MIGRATIONS = [
   '0026_scan_follow_up_check.sql',
   '0028_field_report_survey_link.sql',
   '0029_scan_personal_place.sql',
+  '0052_scan_saved_for_report.sql',
   '0030_field_validation_snapshot_skipped.sql',
   '0031_gorgeous_ben_grimm.sql',
   '0032_office_case_projection.sql',

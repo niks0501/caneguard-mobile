@@ -1,0 +1,1 @@
+ALTER TABLE `scan_records` ADD `saved_for_report` integer DEFAULT false NOT NULL;

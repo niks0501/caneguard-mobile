@@ -252,6 +252,28 @@ export async function listScanThreadRows(
   }
 }
 
+/**
+ * Flags a scan saved only to start a Field Report, so discarding that unsent
+ * report can discard the scan with it. Never called for a scan the user saved
+ * on its own.
+ */
+export function markScanSavedForReport(
+  database: CaneGuardDatabase,
+  id: string,
+  submitterIdentity: string,
+): void {
+  const owner = requireOwnerIdentity(submitterIdentity);
+  try {
+    database
+      .update(scanRecords)
+      .set({ savedForReport: true })
+      .where(and(eq(scanRecords.id, id), eq(scanRecords.ownerIdentity, owner)))
+      .run();
+  } catch (error: unknown) {
+    throw toStorageError(error, 'UPDATE_FAILED', 'Marking the scan for its report failed.');
+  }
+}
+
 export async function deleteScanRecordById(
   database: CaneGuardDatabase,
   id: string,

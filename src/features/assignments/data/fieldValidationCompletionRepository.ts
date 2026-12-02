@@ -14,8 +14,10 @@ import type { SQLiteUpdateSetSource } from 'drizzle-orm/sqlite-core/query-builde
 import type { CaneGuardDatabase } from '@/database/database';
 import { StorageError, toStorageError } from '@/database/errors';
 import {
+  FIELD_VALIDATION_FOLLOW_UP_OUTCOMES,
   fieldValidationCompletions,
   type FieldValidationCompletionRow,
+  type FieldValidationFollowUpOutcome,
   type SyncStatus,
 } from '@/database/schema';
 import type {
@@ -284,6 +286,43 @@ export async function markFieldValidationCompletionPending(
     lastSyncErrorCode: null,
     updatedAt: new Date().toISOString(),
   }, SYNC_TRANSITIONS.pending);
+}
+
+/**
+ * Gives a visit the office refused for a missing follow-up outcome its answer and
+ * puts it back in the queue. Only that refusal can be edited: every other saved
+ * visit stays immutable. The observation, finding, action and photo are untouched.
+ * Returns 0 when the visit is not waiting on an outcome.
+ */
+export async function resubmitFieldValidationCompletionWithOutcome(
+  database: CaneGuardDatabase,
+  ownerIdentity: string,
+  assignmentId: string,
+  outcome: FieldValidationFollowUpOutcome,
+): Promise<number> {
+  if (!(FIELD_VALIDATION_FOLLOW_UP_OUTCOMES as readonly string[]).includes(outcome)) {
+    throw new StorageError('INVALID_FIELD_VALIDATION_COMPLETION', 'Choose one of the follow-up outcomes.');
+  }
+  try {
+    const result = await database
+      .update(fieldValidationCompletions)
+      .set({
+        followUpOutcome: outcome,
+        syncStatus: 'pending',
+        lastSyncErrorCode: null,
+        updatedAt: new Date().toISOString(),
+      })
+      .where(and(
+        eq(fieldValidationCompletions.ownerIdentity, requireOwner(ownerIdentity)),
+        eq(fieldValidationCompletions.assignmentId, assignmentId),
+        eq(fieldValidationCompletions.syncStatus, 'failed'),
+        eq(fieldValidationCompletions.lastSyncErrorCode, 'FOLLOW_UP_OUTCOME_REQUIRED'),
+      ));
+    emitSyncRecordsChanged();
+    return result.changes;
+  } catch (error: unknown) {
+    throw toStorageError(error, 'UPDATE_FAILED', 'Saving the follow-up outcome failed.');
+  }
 }
 
 /** Puts failed visit evidence whose last error is one of `codes` back in the queue. */

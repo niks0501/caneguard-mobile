@@ -228,6 +228,60 @@ describe('useHomeAttention', () => {
     expect(result.current.total).toBe(1);
   });
 
+  it('keeps a visit waiting on its follow-up outcome in the work Home owes', async () => {
+    mockUseAssignments.mockReturnValue({
+      assignments: [
+        visitAssignment('assign-done', '2026-09-01'),
+        visitAssignment('assign-waiting', '2026-09-10'),
+        visitAssignment('assign-next', '2026-09-21'),
+      ],
+      ready: true,
+      failed: false,
+      canRead: true,
+      capabilityUnavailable: false,
+      errorMessage: null,
+      lastSuccessfulAt: null,
+      refreshing: false,
+      skippedCount: 0,
+      sessionKey: 'key',
+      refresh: jest.fn(async () => true),
+      refreshOutcome: jest.fn(async () => 'ok' as const),
+    });
+    mockUseNotifications.mockReturnValue({
+      archive: jest.fn(async () => undefined),
+      capable: false,
+      setRead: jest.fn(async () => undefined),
+      syncBefore: null,
+      unarchive: jest.fn(async () => undefined),
+      capabilityUnavailable: false,
+      errorMessage: null,
+      lastSuccessfulAt: null,
+      markAllRead: jest.fn(async () => undefined),
+      markRead: mockMarkRead,
+      notifications: [],
+      partial: false,
+      readActionError: null,
+      refreshing: false,
+      refresh: jest.fn(async () => true),
+      sessionKey: 'key',
+      unreadCount: 0,
+    });
+    mockUseDestinations.mockReturnValue(new Map());
+    mockUsePhoneCompletionSnapshot.mockReturnValue({
+      failed: false,
+      ready: true,
+      states: new Map<string, PhoneCompletionState>([
+        ['assign-done', 'sent'],
+        ['assign-waiting', 'needs-outcome'],
+      ]),
+    });
+
+    const { result } = await renderHook(() => useHomeAttention());
+
+    expect(result.current.items.map((item) => item.id)).toEqual(['assignment-assign-waiting', 'assignment-assign-next']);
+    expect(result.current.total).toBe(2);
+  });
+
   it('holds visit work back until the saved visits read is current', async () => {
     mockUseAssignments.mockReturnValue({
       assignments: [visitAssignment('assign-next', '2026-09-21')],

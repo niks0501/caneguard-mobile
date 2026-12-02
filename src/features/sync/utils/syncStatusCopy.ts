@@ -105,6 +105,11 @@ export const VISIT_END_STATE_COPY = {
     label: 'Visit cancelled',
     nextStep: 'The office cancelled this visit. Your saved visit stays here. No further action is needed.',
   },
+  // The one end state the inspector can fix: pick the outcome, then send again.
+  'needs-outcome': {
+    label: 'Pick the outcome',
+    nextStep: 'The office needs the follow-up outcome. Open this visit, pick it and send again. Your saved visit and photos stay here.',
+  },
 } as const;
 
 /** Delete warning for a scan whose finalized field report has not reached the office. */

@@ -15,6 +15,7 @@ import {
   markFieldValidationCompletionPending,
   markFieldValidationCompletionSynced,
   markFieldValidationCompletionSyncing,
+  resubmitFieldValidationCompletionWithOutcome,
   saveFieldValidationCompletion,
 } from '@/features/assignments/data/fieldValidationCompletionRepository';
 import type { SaveFieldValidationCompletionInput } from '@/features/assignments/domain/fieldValidationCompletionTypes';
@@ -48,6 +49,8 @@ function openDatabase(): { database: CaneGuardDatabase; native: DatabaseSync } {
     '0013_v1_local_scan_migration.sql',
     '0014_safe_songbird.sql',
     '0015_sour_riptide.sql',
+    // Makes follow_up_outcome optional, as it is for every visit saved before round 2.
+    '0027_loud_rachel_grey.sql',
     '0038_net3_visit_provenance.sql',
   ]) native.exec(migration(filename));
   return { database: createDatabase(native), native };
@@ -175,6 +178,76 @@ describe('field validation completion repository', () => {
     await expect(markFieldValidationCompletionFailed(database, COMPLETION, OWNER, 'NETWORK_REQUEST_FAILED', '2026-09-02T04:06:31.123Z')).resolves.toBe(1);
     await expect(markFieldValidationCompletionFailed(database, COMPLETION, 'other-owner', 'X', '2026-09-02T04:06:32.123Z')).resolves.toBe(0);
     native.close();
+  });
+
+  describe('a visit queued without its follow-up outcome', () => {
+    const PHOTO = 'file:///managed/visit-photo.jpg';
+    async function refusedForMissingOutcome() {
+      const opened = openDatabase();
+      await saveFieldValidationCompletion(opened.database, input({
+        followUpOutcome: null,
+        freshPhotoUri: PHOTO,
+        freshPhotoMimeType: 'image/jpeg',
+        freshPhotoSizeBytes: 2048,
+      }));
+      await markFieldValidationCompletionSyncing(opened.database, COMPLETION, OWNER, '2026-09-02T04:06:00.123Z');
+      await markFieldValidationCompletionFailed(opened.database, COMPLETION, OWNER, 'FOLLOW_UP_OUTCOME_REQUIRED', '2026-09-02T04:06:01.123Z');
+      return opened;
+    }
+
+    // Proves: the inspector's pick is saved, the visit goes back to the queue, and nothing else about it changes.
+    it('takes the picked outcome, re-queues the visit and keeps its evidence and photo', async () => {
+      const { database, native } = await refusedForMissingOutcome();
+      await expect(resubmitFieldValidationCompletionWithOutcome(database, OWNER, ASSIGNMENT, 'worsened')).resolves.toBe(1);
+      await expect(findFieldValidationCompletion(database, OWNER, ASSIGNMENT)).resolves.toMatchObject({
+        id: COMPLETION,
+        followUpOutcome: 'worsened',
+        syncStatus: 'pending',
+        lastSyncErrorCode: null,
+        fieldObservation: 'Fresh leaves show rust-like lesions.',
+        visitedAt: '2026-09-02T04:05:06.123Z',
+        freshPhotoUri: PHOTO,
+        freshPhotoSizeBytes: 2048,
+      });
+      native.close();
+    });
+
+    // Proves: only the missing-outcome refusal is editable; every other saved visit stays immutable.
+    it('refuses to edit a visit that was not refused for its outcome', async () => {
+      const { database, native } = openDatabase();
+      await saveFieldValidationCompletion(database, input({ followUpOutcome: null }));
+      await expect(resubmitFieldValidationCompletionWithOutcome(database, OWNER, ASSIGNMENT, 'improved')).resolves.toBe(0);
+      await markFieldValidationCompletionSyncing(database, COMPLETION, OWNER, '2026-09-02T04:06:00.123Z');
+      await markFieldValidationCompletionFailed(database, COMPLETION, OWNER, 'VISIT_MOVED', '2026-09-02T04:06:01.123Z');
+      await expect(resubmitFieldValidationCompletionWithOutcome(database, OWNER, ASSIGNMENT, 'improved')).resolves.toBe(0);
+      await expect(findFieldValidationCompletion(database, OWNER, ASSIGNMENT)).resolves.toMatchObject({
+        followUpOutcome: null,
+        syncStatus: 'failed',
+        lastSyncErrorCode: 'VISIT_MOVED',
+      });
+      native.close();
+    });
+
+    it('does not let another account change it and rejects an unknown outcome', async () => {
+      const { database, native } = await refusedForMissingOutcome();
+      await expect(resubmitFieldValidationCompletionWithOutcome(database, 'other-owner', ASSIGNMENT, 'improved')).resolves.toBe(0);
+      await expect(
+        resubmitFieldValidationCompletionWithOutcome(database, OWNER, ASSIGNMENT, 'great' as never),
+      ).rejects.toThrow();
+      await expect(findFieldValidationCompletion(database, OWNER, ASSIGNMENT)).resolves.toMatchObject({
+        followUpOutcome: null,
+        syncStatus: 'failed',
+      });
+      native.close();
+    });
+
+    it('reports the visit to the list overlay with the refusal code until it is re-queued', async () => {
+      const { database, native } = await refusedForMissingOutcome();
+      await expect(listFieldValidationCompletionSummaries(database, OWNER)).resolves.toEqual([
+        expect.objectContaining({ assignmentId: ASSIGNMENT, syncStatus: 'failed', lastSyncErrorCode: 'FOLLOW_UP_OUTCOME_REQUIRED' }),
+      ]);
+      native.close();
+    });
   });
 
   it('declares the statuses each guarded update may start from', () => {

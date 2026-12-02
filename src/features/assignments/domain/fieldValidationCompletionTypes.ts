@@ -47,7 +47,9 @@ export type PhoneCompletionState =
   | 'moved'
   | 'case-closed'
   | 'done-by-someone'
-  | 'visit-cancelled';
+  | 'visit-cancelled'
+  /** Queued before the app asked for the follow-up outcome; the inspector picks it and sends again. */
+  | 'needs-outcome';
 
 export function toPhoneCompletionState(row: {
   lastSyncErrorCode?: string | null;
@@ -63,6 +65,8 @@ export function toPhoneCompletionState(row: {
       return 'done-by-someone';
     case 'VISIT_CANCELLED':
       return 'visit-cancelled';
+    case 'FOLLOW_UP_OUTCOME_REQUIRED':
+      return 'needs-outcome';
     default:
       return 'waiting';
   }

@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull } from 'drizzle-orm';
 
 import type { CaneGuardDatabase } from '@/database/database';
 import { StorageError, toStorageError } from '@/database/errors';
@@ -10,6 +10,12 @@ import type {
   OfficeCase,
 } from '@/features/assignments/domain/assignmentTypes';
 import { NO_AI_SCAN_CACHE_LABEL } from '@/features/assignments/domain/assignmentTypes';
+import {
+  DEFAULT_ROUND_NUMBER,
+  normalizeRoundPurpose,
+  type AdvisoryContext,
+  type PriorRound,
+} from '@/features/assignments/domain/followUpRound';
 import type { PreviousVisitContext } from '@/features/assignments/domain/previousVisit';
 import { writeSyncCheckpoint, type SyncCheckpoint } from '@/features/sync/data/syncCheckpointRepository';
 import { emitSyncRecordsChanged } from '@/features/sync/services/syncEvents';
@@ -88,6 +94,11 @@ export async function findCachedFieldValidationAssignmentForCase(
             isNotNull(fieldValidationAssignments.officeCaseJson),
           ),
         )
+        .orderBy(
+          desc(fieldValidationAssignments.roundNumber),
+          asc(fieldValidationAssignments.id),
+        )
+        .limit(1)
         .get();
       if (byCaseUuid) return toAssignment(byCaseUuid);
     }
@@ -103,6 +114,7 @@ export async function findCachedFieldValidationAssignmentForCase(
           ),
         )
         .orderBy(
+          desc(fieldValidationAssignments.roundNumber),
           asc(fieldValidationAssignments.updatedAt),
           asc(fieldValidationAssignments.id),
         )
@@ -362,6 +374,10 @@ function toRow(
     previousVisitJson: update.previousVisit ? JSON.stringify(update.previousVisit) : null,
     officeCaseJson: update.officeCase ? JSON.stringify(update.officeCase) : null,
     aerialCheckJson: update.aerialCheck ? JSON.stringify(update.aerialCheck) : null,
+    roundNumber: update.roundNumber ?? DEFAULT_ROUND_NUMBER,
+    purpose: normalizeRoundPurpose(update.purpose),
+    advisoryContextJson: update.advisoryContext ? JSON.stringify(update.advisoryContext) : null,
+    priorRoundsJson: update.priorRounds?.length ? JSON.stringify(update.priorRounds) : null,
   };
 }
 
@@ -379,6 +395,10 @@ function toAssignment(
     submitterIsAssignee: row.submitterIsAssignee,
     targetVisitDate: row.targetVisitDate,
     fieldValidationState: row.fieldValidationState,
+    roundNumber: row.roundNumber >= 1 ? row.roundNumber : DEFAULT_ROUND_NUMBER,
+    purpose: normalizeRoundPurpose(row.purpose),
+    advisoryContext: parseJsonObject<AdvisoryContext>(row.advisoryContextJson),
+    priorRounds: parsePriorRounds(row.priorRoundsJson),
     assignedAt: row.assignedAt,
     updatedAt: row.updatedAt,
     cachedAt: row.cachedAt,
@@ -399,6 +419,27 @@ function toAssignment(
     officeCase: parseOfficeCase(row.officeCaseJson),
     aerialCheck: parseAerialCheck(row.aerialCheckJson),
   };
+}
+
+function parseJsonObject<T>(value: string | null): T | null {
+  if (!value) return null;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed as T;
+  } catch {
+    return null;
+  }
+}
+
+function parsePriorRounds(value: string | null): PriorRound[] {
+  if (!value) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? (parsed as PriorRound[]) : [];
+  } catch {
+    return [];
+  }
 }
 
 function parseAerialCheck(value: string | null): OfficeAerialCheck | null {

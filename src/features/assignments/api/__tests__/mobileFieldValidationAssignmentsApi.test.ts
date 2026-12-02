@@ -220,16 +220,46 @@ describe('mobile field validation assignment API', () => {
       message: expect.stringContaining(`record reference ${first.reference_code}`),
     });
 
+    // Rounds of one case share a report_uuid; only the assignment uuid must be unique.
     request.mockReset().mockResolvedValueOnce(page([
       first,
+      { ...first, uuid: '9cc6a6a0-b20f-4ca8-bb7e-1a34cd191e0f', round_number: 2 },
+    ]));
+    await expect(fetchAllMobileFieldValidationAssignments({ token: 'secure-token' })).resolves.toMatchObject({
+      assignments: [expect.objectContaining({ roundNumber: 1 }), expect.objectContaining({ roundNumber: 2 })],
+    });
+  });
+
+  it('parses additive follow-up round fields and defaults them for older servers', async () => {
+    const first = MOBILE_FIELD_VALIDATION_ASSIGNMENTS_V1_FIXTURE.data[0];
+    request.mockResolvedValueOnce(page([
       {
         ...first,
-        uuid: '9cc6a6a0-b20f-4ca8-bb7e-1a34cd191e0f',
-        field_validation_state: 'escalated',
+        round_number: 2,
+        purpose: 'advisory_follow_up',
+        advisory_context: {
+          action_taken: 'advisory_provided', title: 'Ratoon destruction', content: 'Uproot the row.',
+          reviewer_notes: 'Confirm borders', sent_at: '2026-12-01T02:00:00.000Z',
+        },
+        prior_rounds: [{
+          uuid: '9cc6a6a0-b20f-4ca8-bb7e-1a34cd191e0f', round_number: 1, purpose: 'initial_validation',
+          inspector_name: 'L. Bautista', visited_at: '2026-11-27T02:00:00.000Z', follow_up_outcome: 'unchanged',
+          field_observation: 'whips', field_finding: 'smut', fresh_photo_available: true,
+        }],
       },
     ]));
-    await expect(fetchAllMobileFieldValidationAssignments({ token: 'secure-token' })).rejects.toMatchObject({
-      code: 'MALFORMED_RESPONSE',
+    const { assignments } = await fetchAllMobileFieldValidationAssignments({ token: 'secure-token' });
+    expect(assignments[0]).toMatchObject({
+      roundNumber: 2,
+      purpose: 'advisory_follow_up',
+      advisoryContext: { title: 'Ratoon destruction', content: 'Uproot the row.' },
+      priorRounds: [{ roundNumber: 1, inspectorName: 'L. Bautista', followUpOutcome: 'unchanged', freshPhotoAvailable: true }],
+    });
+
+    request.mockReset().mockResolvedValueOnce(page([{ ...first, purpose: 'brand_new_kind' }]));
+    const older = await fetchAllMobileFieldValidationAssignments({ token: 'secure-token' });
+    expect(older.assignments[0]).toMatchObject({
+      roundNumber: 1, purpose: 'initial_validation', advisoryContext: null, priorRounds: [],
     });
   });
 

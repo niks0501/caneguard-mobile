@@ -1,4 +1,9 @@
 import type { FieldValidationAssignmentState } from '@/database/schema';
+import type {
+  AdvisoryContext,
+  FollowUpRoundPurpose,
+  PriorRound,
+} from '@/features/assignments/domain/followUpRound';
 import type { PreviousVisitContext } from '@/features/assignments/domain/previousVisit';
 
 /** Stored when the server sends a predicted_label this app version does not know. */
@@ -68,6 +73,14 @@ export interface FieldValidationAssignment {
   submitterIsAssignee: boolean;
   targetVisitDate: string | null;
   fieldValidationState: FieldValidationAssignmentState;
+  /** Position on the case; absent (older rows or servers) reads as 1. */
+  roundNumber?: number;
+  /** Absent reads as a plain first visit. */
+  purpose?: FollowUpRoundPurpose;
+  /** What the office sent to relay and verify; absent or null when the round carries none. */
+  advisoryContext?: AdvisoryContext | null;
+  /** Completed earlier rounds on the same case, oldest first; absent reads as none. */
+  priorRounds?: PriorRound[];
   assignedAt: string;
   updatedAt: string;
   cachedAt: string;

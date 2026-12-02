@@ -92,7 +92,7 @@ describe('aerial check migration and cache persistence', () => {
 
   it('persists and reads back aerialCheck on cached assignments', async () => {
     const native = new DatabaseSync(':memory:');
-    for (const file of [...PRE_AERIAL_MIGRATIONS, '0040_aerial_check_brief.sql']) {
+    for (const file of [...PRE_AERIAL_MIGRATIONS, '0040_aerial_check_brief.sql', '0051_follow_up_case_rounds.sql']) {
       native.exec(readMigration(file));
     }
     const client = {

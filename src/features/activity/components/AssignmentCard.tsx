@@ -4,13 +4,14 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { DiseasePill, type DiseasePillVariant } from '@/components/ui/DiseasePill';
-import { ASSIGNMENT_PHOTO_PLACEHOLDER, NAMING, UNFINISHED_COPY, UNRECOGNIZED_LABEL_TEXT } from '@/constants/copy';
+import { ASSIGNMENT_PHOTO_PLACEHOLDER, FOLLOW_UP_ROUND_COPY, NAMING, UNFINISHED_COPY, UNRECOGNIZED_LABEL_TEXT } from '@/constants/copy';
 import { Radius, Spacing, Typography } from '@/constants/theme';
 import { useAssignmentPhotoUri } from '@/features/activity/hooks/useAssignmentPhoto';
 import {
   UNKNOWN_PREDICTED_LABEL,
   type FieldValidationAssignment,
 } from '@/features/assignments/domain/assignmentTypes';
+import { isFollowUpRound, roundNumberOf } from '@/features/assignments/domain/followUpRound';
 import type { PhoneCompletionState } from '@/features/assignments/domain/fieldValidationCompletionTypes';
 import {
   formatTodayDueLine,
@@ -93,9 +94,13 @@ export function AssignmentCard({
             numberOfLines={1}
             ellipsizeMode="tail"
             style={[styles.reference, { color: theme.textSecondary }]}>
-            {progress === 'Assigned'
-              ? assignment.referenceCode
-              : `${assignment.referenceCode} · ${progress}`}
+            {[
+              assignment.referenceCode,
+              isFollowUpRound(assignment) ? FOLLOW_UP_ROUND_COPY.roundBadge(roundNumberOf(assignment)) : null,
+              progress === 'Assigned' ? null : progress,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
           </Text>
           {endState ? (
             <Text

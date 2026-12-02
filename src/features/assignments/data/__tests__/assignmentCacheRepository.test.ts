@@ -45,6 +45,7 @@ function openTestDatabase(): { database: CaneGuardDatabase; native: DatabaseSync
     '0034_authority_workflow_status.sql',
     '0035_authority_status_redownload.sql',
     '0040_aerial_check_brief.sql',
+    '0051_follow_up_case_rounds.sql',
   ]) native.exec(readMigration(migration));
 
   const client = {
@@ -114,6 +115,44 @@ const OFFICE_ASSIGNMENT: FieldValidationAssignmentUpdate = {
 };
 
 describe('field validation assignment cache', () => {
+  it('caches several rounds of one case and round-trips the follow-up fields', async () => {
+    const { database, native } = openTestDatabase();
+    const round2: FieldValidationAssignmentUpdate = {
+      ...OFFICE_ASSIGNMENT,
+      id: '9cc6a6a0-b20f-4ca8-bb7e-1a34cd191e0f',
+      roundNumber: 2,
+      purpose: 'advisory_follow_up',
+      targetVisitDate: '2026-12-11',
+      advisoryContext: {
+        actionTaken: 'advisory_provided', title: 'Buffer isolation', content: 'Clear the border rows.',
+        reviewerNotes: null, sentAt: '2026-12-01T02:00:00.000Z',
+      },
+      priorRounds: [{
+        uuid: ASSIGNMENT.id, roundNumber: 1, purpose: 'initial_validation', inspectorName: 'L. Bautista',
+        visitedAt: '2026-11-27T02:00:00.000Z', followUpOutcome: null, fieldObservation: 'whips',
+        fieldFinding: 'smut', freshPhotoAvailable: false,
+      }],
+    };
+    await replaceCachedFieldValidationAssignments(
+      database, 'owner-1', [{ ...OFFICE_ASSIGNMENT, fieldValidationState: 'completed' }, round2], '2026-12-02T00:00:00.000Z',
+    );
+    const rows = await listCachedFieldValidationAssignments(database, 'owner-1');
+    expect(rows).toHaveLength(2);
+    expect(rows.find((row) => row.id === round2.id)).toMatchObject({
+      roundNumber: 2, purpose: 'advisory_follow_up', advisoryContext: { title: 'Buffer isolation' },
+      priorRounds: [{ inspectorName: 'L. Bautista' }],
+    });
+    // A case lookup prefers the newest round.
+    await expect(
+      findCachedFieldValidationAssignmentForCase(database, 'owner-1', { caseUuid: ASSIGNMENT.reportUuid, referenceCode: null }),
+    ).resolves.toMatchObject({ id: round2.id });
+    // A row without the additive fields reads as a first round.
+    expect(rows.find((row) => row.id === ASSIGNMENT.id)).toMatchObject({
+      roundNumber: 1, purpose: 'initial_validation', advisoryContext: null, priorRounds: [],
+    });
+    native.close();
+  });
+
   it('stores a complete owner snapshot and removes assignments no longer owned', async () => {
     const { database, native } = openTestDatabase();
 

@@ -150,6 +150,7 @@ const MIGRATIONS = [
   '0038_net3_visit_provenance.sql',
   '0039_field_map_label_outline.sql',
   '0040_aerial_check_brief.sql',
+  '0051_follow_up_case_rounds.sql',
   '0041_aerial_check_outbox.sql',
   '0042_farmer_care_loop.sql',
   '0043_measured_zero_plot_area.sql',

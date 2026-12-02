@@ -3,6 +3,7 @@ import { getNotificationPresentation } from '@/features/notifications/domain/not
 describe('getNotificationPresentation', () => {
   it.each([
     ['follow_up_due', 'action_needed', 'urgent', 'clock'],
+    ['follow_up_reminder', 'reminder', 'normal', 'bell'],
     ['field_validation_assigned', 'action_needed', 'high', 'map-pin'],
     ['details_requested', 'action_needed', 'high', 'message-square'],
     ['new_case_submitted', 'action_needed', 'high', 'inbox'],

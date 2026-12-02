@@ -24,6 +24,7 @@ export interface NotificationPresentationOverrides {
 
 const BY_EVENT_TYPE: Record<string, NotificationPresentation> = {
   follow_up_due: { category: 'action_needed', priority: 'urgent', icon: 'clock' },
+  follow_up_reminder: { category: 'reminder', priority: 'normal', icon: 'bell' },
   field_validation_assigned: { category: 'action_needed', priority: 'high', icon: 'map-pin' },
   details_requested: { category: 'action_needed', priority: 'high', icon: 'message-square' },
   new_case_submitted: { category: 'action_needed', priority: 'high', icon: 'inbox' },

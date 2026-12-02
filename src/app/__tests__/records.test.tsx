@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 import { router } from 'expo-router';
 
 import RecordsScreen from '@/app/records';
+import { AuthContext } from '@/features/auth/providers/AuthProvider';
 import type { ScanRecordListItem } from '@/features/records/domain/recordTypes';
 import { usePaginatedScanRecords } from '@/features/records/hooks/useRecords';
 
@@ -17,6 +18,11 @@ let mockRecordsState: ReturnType<typeof usePaginatedScanRecords> = {
   refresh: mockRefresh,
 };
 
+const mockDatabase = {};
+jest.mock('@/database/DatabaseProvider', () => ({
+  ...jest.requireActual('@/database/DatabaseProvider'),
+  useCaneGuardDatabase: () => mockDatabase,
+}));
 jest.mock('@/features/records/hooks/useRecords', () => ({
   usePaginatedScanRecords: jest.fn(() => mockRecordsState),
 }));
@@ -100,7 +106,12 @@ describe('legacy records route', () => {
 
   it('keeps old records links on Activity and retains scan discovery', async () => {
     mockRecordsState = { ...mockRecordsState, data: [RECORD] };
-    await render(<RecordsScreen />);
+    await render(
+      <AuthContext.Provider
+        value={{ user: { uuid: 'owner-1', role: 'field_reporter', capabilities: ['report:submit'] } } as never}>
+        <RecordsScreen />
+      </AuthContext.Provider>,
+    );
 
     expect(screen.getByTestId('activity.screen')).toBeOnTheScreen();
     expect(screen.getByRole('header')).toHaveTextContent('Activity');
@@ -117,7 +128,12 @@ describe('legacy records route', () => {
   });
 
   it('retains the Activity filter contract through the old route', async () => {
-    await render(<RecordsScreen />);
+    await render(
+      <AuthContext.Provider
+        value={{ user: { uuid: 'owner-1', role: 'field_reporter', capabilities: ['report:submit'] } } as never}>
+        <RecordsScreen />
+      </AuthContext.Provider>,
+    );
 
     for (const label of ['All', 'Reports', 'Scans']) {
       expect(screen.getByText(label)).toBeOnTheScreen();

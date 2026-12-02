@@ -732,6 +732,49 @@ export type OfflineUnlockVariantCopy = {
   protectedSessionLabel: string; protectedSessionOff: string;
 };
 
+/** Words for selecting and deleting unsent scans and draft reports from a list. */
+export interface RecordDeleteCopy {
+  select: string;
+  cancelSelect: string;
+  selectAll: string;
+  clearAll: string;
+  selectedCount: (count: number) => string;
+  deleteSelected: (count: number) => string;
+  /** Why a card cannot be ticked, read aloud on the locked card. */
+  locked: string;
+  /** One line under the list header explaining what can be deleted. */
+  hint: string;
+  confirmTitle: (count: number) => string;
+  confirmMessage: (count: number) => string;
+  confirmAction: string;
+  cancel: string;
+  deleting: string;
+  deleted: (count: number) => string;
+  partlyDeleted: (deleted: number, refused: number) => string;
+  deleteFailed: string;
+}
+
+export const RECORD_DELETE_COPY: RecordDeleteCopy = {
+  select: 'Select',
+  cancelSelect: 'Cancel',
+  selectAll: 'Select all',
+  clearAll: 'Clear',
+  selectedCount: (count) => `${count} selected`,
+  deleteSelected: (count) => `Delete (${count})`,
+  locked: 'Already sent or waiting to send, so it cannot be deleted',
+  hint: 'You can delete scans and unfinished report drafts. Reports that are sent or waiting to send stay.',
+  confirmTitle: (count) => (count === 1 ? 'Delete 1 item?' : `Delete ${count} items?`),
+  confirmMessage: (count) =>
+    `${count === 1 ? 'This removes 1 scan' : `This removes ${count} scans`} from this phone, with their saved photos and any unfinished report drafts and plot maps made from them. Reports already sent to the office are not affected. This cannot be undone.`,
+  confirmAction: 'Delete',
+  cancel: 'Cancel',
+  deleting: 'Deleting…',
+  deleted: (count) => (count === 1 ? '1 item deleted' : `${count} items deleted`),
+  partlyDeleted: (deleted, refused) =>
+    `${deleted} deleted. ${refused} could not be deleted because they were sent or are waiting to send.`,
+  deleteFailed: 'Could not delete — please try again',
+};
+
 export type FarmerLanguage = 'en' | 'tl';
 
 export type FarmerResultName = 'healthy' | 'mosaic' | 'rust' | 'smut' | 'rssi' | 'unknown';
@@ -1181,6 +1224,7 @@ export type FarmerCopyBlock = {
     retryLoad: string;
     loadMore: string;
     startScan: string;
+    deleteRecords: RecordDeleteCopy;
   };
   care: {
     ask: {
@@ -1828,6 +1872,26 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       retryLoad: 'Try again',
       loadMore: 'Show more',
       startScan: 'Start a scan',
+      deleteRecords: {
+        select: 'Select',
+        cancelSelect: 'Cancel',
+        selectAll: 'Select all',
+        clearAll: 'Clear',
+        selectedCount: (count) => `${count} selected`,
+        deleteSelected: (count) => `Delete (${count})`,
+        locked: 'This one is already with the office, so it cannot be deleted',
+        hint: 'You can delete scans you have not sent. Ones already with the office stay.',
+        confirmTitle: (count) => (count === 1 ? 'Delete 1 scan?' : `Delete ${count} scans?`),
+        confirmMessage: (count) =>
+          `${count === 1 ? 'This removes 1 scan' : `This removes ${count} scans`} and their photos from this phone. Anything already sent to the office is not affected. This cannot be undone.`,
+        confirmAction: 'Delete',
+        cancel: 'Cancel',
+        deleting: 'Deleting…',
+        deleted: (count) => (count === 1 ? '1 scan deleted' : `${count} scans deleted`),
+        partlyDeleted: (deleted, refused) =>
+          `${deleted} deleted. ${refused} could not be deleted because they are with the office.`,
+        deleteFailed: 'Could not delete — please try again',
+      },
     },
     care: {
       ask: {
@@ -2480,6 +2544,26 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       retryLoad: 'Subukan muli',
       loadMore: 'Magpakita pa',
       startScan: 'Mag-scan',
+      deleteRecords: {
+        select: 'Pumili',
+        cancelSelect: 'Kanselahin',
+        selectAll: 'Piliin lahat',
+        clearAll: 'Alisin',
+        selectedCount: (count) => `${count} ang napili`,
+        deleteSelected: (count) => `Burahin (${count})`,
+        locked: 'Nasa opisina na ito, kaya hindi na mabubura',
+        hint: 'Mabubura mo ang mga scan na hindi pa naipapadala. Ang mga nasa opisina na ay mananatili.',
+        confirmTitle: (count) => (count === 1 ? 'Burahin ang 1 scan?' : `Burahin ang ${count} scan?`),
+        confirmMessage: (count) =>
+          `Aalisin nito ang ${count} scan at ang mga litrato nito sa teleponong ito. Hindi maaapektuhan ang anumang naipadala na sa opisina. Hindi na ito maibabalik.`,
+        confirmAction: 'Burahin',
+        cancel: 'Kanselahin',
+        deleting: 'Binubura…',
+        deleted: (count) => `${count} scan ang nabura`,
+        partlyDeleted: (deleted, refused) =>
+          `${deleted} ang nabura. ${refused} ang hindi nabura dahil nasa opisina na.`,
+        deleteFailed: 'Hindi nabura — subukan muli',
+      },
     },
     care: {
       ask: {

@@ -2394,23 +2394,20 @@ describe('findScanRecordIdForCase', () => {
   });
 
   describe('deleteFieldReportDraft', () => {
-    it('deletes an existing draft field report and keeps the underlying scan record', async () => {
+    it('deletes an existing draft field report together with its unsent scan', async () => {
       const { database, native } = openTestDatabase();
       await createOrGetFieldReportDraft(database, createDraftInput());
       expect(await findFieldReportByScanRecordId(database, SCAN_ID, SUBMITTER_ID)).not.toBeNull();
 
-      await deleteFieldReportDraft(database, REPORT_ID, SUBMITTER_ID);
+      await deleteFieldReportDraft(database, REPORT_ID, SUBMITTER_ID, { deleteImage: jest.fn() });
 
       expect(await findFieldReportByScanRecordId(database, SCAN_ID, SUBMITTER_ID)).toBeNull();
-      const scanRow = native.prepare('SELECT id FROM scan_records WHERE id = ?').get(SCAN_ID);
-      expect(scanRow).toBeDefined();
+      expect(native.prepare('SELECT id FROM scan_records WHERE id = ?').get(SCAN_ID)).toBeUndefined();
       native.close();
     });
 
-    describe('when the report flow created the scan and the plot map', () => {
+    describe('what a discard removes and what it never touches', () => {
       const SURVEY_UUID = '0d3c0a62-7a0b-4c8e-8d5e-6a1a3f6a9b11';
-      const savedForReport = (native: DatabaseSync, value: 0 | 1) =>
-        native.prepare('UPDATE scan_records SET saved_for_report = ? WHERE id = ?').run(value, SCAN_ID);
       const scanCount = (native: DatabaseSync) =>
         (native.prepare('SELECT COUNT(*) AS n FROM scan_records WHERE id = ?').get(SCAN_ID) as { n: number }).n;
       const surveyCount = (native: DatabaseSync) =>
@@ -2432,10 +2429,9 @@ describe('findScanRecordIdForCase', () => {
         });
       }
 
-      it('removes the scan saved only for the report, its image files and the draft plot', async () => {
+      it('removes the scan, its image files and the draft plot map', async () => {
         const { database, native } = openTestDatabase();
         await draftWithPlot(database);
-        savedForReport(native, 1);
         const deleteImage = jest.fn();
 
         await deleteFieldReportDraft(database, REPORT_ID, SUBMITTER_ID, { deleteImage });
@@ -2449,28 +2445,18 @@ describe('findScanRecordIdForCase', () => {
         native.close();
       });
 
-      it('keeps a scan the user saved on its own, but still drops the draft plot', async () => {
+      it('refuses when the scan is already with the office, and removes nothing', async () => {
         const { database, native } = openTestDatabase();
         await draftWithPlot(database);
-        const deleteImage = jest.fn();
-
-        await deleteFieldReportDraft(database, REPORT_ID, SUBMITTER_ID, { deleteImage });
-
-        expect(scanCount(native)).toBe(1);
-        expect(surveyCount(native)).toBe(0);
-        expect(deleteImage).not.toHaveBeenCalled();
-        native.close();
-      });
-
-      it('keeps a scan that was already sent, even when flagged', async () => {
-        const { database, native } = openTestDatabase();
-        await draftWithPlot(database);
-        savedForReport(native, 1);
         native.prepare("UPDATE scan_records SET remote_id = 'remote-1' WHERE id = ?").run(SCAN_ID);
 
-        await deleteFieldReportDraft(database, REPORT_ID, SUBMITTER_ID, { deleteImage: jest.fn() });
+        await expect(
+          deleteFieldReportDraft(database, REPORT_ID, SUBMITTER_ID, { deleteImage: jest.fn() }),
+        ).rejects.toMatchObject({ code: 'DELETE_FAILED' });
 
         expect(scanCount(native)).toBe(1);
+        expect(surveyCount(native)).toBe(1);
+        expect(await findFieldReportById(database, REPORT_ID, SUBMITTER_ID)).not.toBeNull();
         native.close();
       });
 
@@ -2482,13 +2468,13 @@ describe('findScanRecordIdForCase', () => {
         await deleteFieldReportDraft(database, REPORT_ID, SUBMITTER_ID, { deleteImage: jest.fn() });
 
         expect(surveyCount(native)).toBe(1);
+        expect(scanCount(native)).toBe(0);
         native.close();
       });
 
-      it("never touches another submitter's scan", async () => {
+      it("never touches another submitter's draft or scan", async () => {
         const { database, native } = openTestDatabase();
         await draftWithPlot(database);
-        savedForReport(native, 1);
 
         await deleteFieldReportDraft(database, REPORT_ID, OTHER_SUBMITTER_ID, { deleteImage: jest.fn() });
 

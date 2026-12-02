@@ -47,8 +47,6 @@ import { WhatNowCard } from '@/features/records/components/WhatNowCard';
 import { SavedScanCard } from '@/features/records/components/ScanCard';
 import { useSaveCompletedScan } from '@/features/records/hooks/useSaveCompletedScan';
 import { useToast } from '@/components/ui/Toast';
-import { useCaneGuardDatabase } from '@/database/DatabaseProvider';
-import { markScanSavedForReport } from '@/features/records/data/scanRecordRepository';
 import { useTheme } from '@/hooks/use-theme';
 import { FarmerAskOffice } from '@/features/farmer-care/components/FarmerAskOffice';
 import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
@@ -108,7 +106,6 @@ export default function AnalysisResultScreen() {
   const isFollowUp = isFarmer && Boolean(state.followUpOf);
   const saveRecord = useSaveCompletedScan(state);
   const draft = useScanDraft();
-  const database = useCaneGuardDatabase();
   const [openingReport, setOpeningReport] = useState(false);
   const [keepingDraft, setKeepingDraft] = useState(false);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
@@ -207,19 +204,10 @@ export default function AnalysisResultScreen() {
       return;
     }
     setOpeningReport(true);
-    // A scan already saved on its own stays a scan if this report is discarded.
-    const alreadySaved = Boolean(savedRecord.current) || saveRecord.status === 'saved';
     const saved = await persistScanForOutcome();
     if (!saved) {
       setOpeningReport(false);
       return;
-    }
-    if (!alreadySaved && draft.ownerIdentity) {
-      try {
-        markScanSavedForReport(database, saved.id, draft.ownerIdentity);
-      } catch {
-        // The scan is kept if this fails; discarding the report then leaves it as a saved scan.
-      }
     }
     router.push({
       pathname: '/field-report',

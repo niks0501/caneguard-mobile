@@ -101,7 +101,6 @@ describe('listUnfinishedDrafts', () => {
       authorRole: 'field_reporter', capturedAt: NOW, clientUuid: 'plot-1', districtCode: 'D1', ownerIdentity: OWNER, waypoints: [],
     });
     await saveFieldReportDraft(database, reportId, OWNER, { fieldSurveyClientUuid: 'plot-1', updatedAt: NOW });
-    native.exec(`UPDATE scan_records SET saved_for_report = 1 WHERE id = '${SCAN_ID}'`);
     expect(await listUnfinishedDrafts(database, OWNER)).toHaveLength(1);
 
     await deleteFieldReportDraft(database, reportId, OWNER, { deleteImage: jest.fn() });

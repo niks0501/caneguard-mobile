@@ -16,6 +16,15 @@ const mockRecords: { data: ScanRecordListItem[] } = { data: [] };
 let mockThreadStatus: 'loading' | 'ready' | 'error' = 'ready';
 let mockLanguage: 'en' | 'tl' = 'en';
 
+const mockDatabase = {};
+const mockDeleteUnsentScans = jest.fn();
+jest.mock('@/database/DatabaseProvider', () => ({
+  ...jest.requireActual('@/database/DatabaseProvider'),
+  useCaneGuardDatabase: () => mockDatabase,
+}));
+jest.mock('@/features/records/data/unsentScanDeletion', () => ({
+  deleteUnsentScans: (...args: unknown[]) => mockDeleteUnsentScans(...args),
+}));
 jest.mock('@/features/records/hooks/useRecords', () => ({
   usePaginatedScanRecords: () => ({
     data: mockRecords.data,
@@ -144,5 +153,45 @@ describe('My Scans language preference', () => {
       'Kailangang suriin',
     );
     expect(screen.queryByText('Needs checking')).toBeNull();
+  });
+
+  describe('deleting unsent scans', () => {
+    const MINE: ScanRecordListItem = { ...base, deletable: true, id: 'scan-mine' };
+    const WITH_OFFICE: ScanRecordListItem = { ...base, deletable: false, id: 'scan-sent', createdAt: '2026-11-02T05:30:00.000Z' };
+
+    beforeEach(() => {
+      mockDeleteUnsentScans.mockReset();
+      mockRecords.data = [MINE, WITH_OFFICE];
+      mockThreads.set('scan-mine', { originalId: 'scan-mine' });
+      mockThreads.set('scan-sent', { originalId: 'scan-sent' });
+    });
+
+    it('lets a farmer tick only scans not yet with the office and confirm in their language', async () => {
+      mockLanguage = 'tl';
+      mockDeleteUnsentScans.mockReturnValue({ deletedIds: ['scan-mine'], refusedIds: [] });
+      await renderAsFarmer();
+      await fireEvent.press(screen.getByTestId('my-scans.select'));
+
+      await fireEvent.press(screen.getByTestId('my-scans.item.scan-sent'));
+      expect(screen.getByText('0 ang napili')).toBeOnTheScreen();
+
+      await fireEvent.press(screen.getByTestId('my-scans.item.scan-mine'));
+      await fireEvent.press(screen.getByTestId('records.delete-selected'));
+      expect(screen.getByTestId('my-scans.confirm-delete')).toHaveTextContent(/Burahin ang 1 scan\?/);
+
+      await fireEvent.press(screen.getByTestId('my-scans.confirm-delete.confirm'));
+
+      expect(mockDeleteUnsentScans).toHaveBeenCalledWith(mockDatabase, 'u1', ['scan-mine']);
+    });
+
+    it('deletes nothing when cancelled', async () => {
+      await renderAsFarmer();
+      await fireEvent.press(screen.getByTestId('my-scans.select'));
+      await fireEvent.press(screen.getByTestId('records.select-all'));
+      await fireEvent.press(screen.getByTestId('records.delete-selected'));
+      await fireEvent.press(screen.getByTestId('my-scans.confirm-delete.cancel'));
+
+      expect(mockDeleteUnsentScans).not.toHaveBeenCalled();
+    });
   });
 });

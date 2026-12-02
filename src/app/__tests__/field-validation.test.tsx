@@ -221,6 +221,67 @@ describe('FieldValidationScreen', () => {
     expect(screen.queryByText('93%')).not.toBeOnTheScreen();
   });
 
+  describe('a queued round 2+ visit the office refused for its missing outcome', () => {
+    const refusedCompletion = {
+      id: '9cc6a6a0-b20f-4ca8-bb7e-1a34cd191e0f',
+      assignmentId: state.assignment.id,
+      visitedAt: '2026-09-02T04:05:06.123Z',
+      gpsOutcome: 'resolved' as const,
+      followUpOutcome: null,
+      syncStatus: 'failed' as const,
+      lastSyncErrorCode: 'FOLLOW_UP_OUTCOME_REQUIRED',
+    };
+    afterEach(() => {
+      jest.mocked(useFieldValidationAssignment).mockReturnValue({ ...state, complete } as never);
+    });
+
+    // Proves: the inspector sees a named recoverable state, not a generic failure, and the form stays hidden so the saved visit is untouched.
+    it('names the state and asks for the outcome without reopening the saved visit', async () => {
+      const resubmitWithOutcome = jest.fn(async () => true);
+      jest.mocked(useFieldValidationAssignment).mockReturnValue({
+        ...state, complete, completion: refusedCompletion, resubmitWithOutcome,
+      } as never);
+      await render(<FieldValidationScreen />);
+
+      expect(screen.getByTestId('field-validation.outcome-needed')).toBeOnTheScreen();
+      expect(screen.getByText('Pick the follow-up outcome')).toBeOnTheScreen();
+      expect(screen.getByText(/saved visit and photos are safe on this phone/)).toBeOnTheScreen();
+      expect(screen.queryByTestId('field-validation.completion-status')).toBeNull();
+      expect(screen.queryByTestId('field-validation.observation-input')).toBeNull();
+      expect(screen.queryByTestId('field-validation.error')).toBeNull();
+      // Nothing is sent until an outcome is picked.
+      expect(screen.getByTestId('field-validation.resubmit-outcome')).toBeDisabled();
+      await fireEvent.press(screen.getByTestId('field-validation.resubmit-outcome'));
+      expect(resubmitWithOutcome).not.toHaveBeenCalled();
+    });
+
+    // Proves: picking an outcome and sending again hands the pick to the hook, which re-queues the same saved visit.
+    it('resubmits the same visit with the picked outcome', async () => {
+      const resubmitWithOutcome = jest.fn(async () => true);
+      jest.mocked(useFieldValidationAssignment).mockReturnValue({
+        ...state, complete, completion: refusedCompletion, resubmitWithOutcome,
+      } as never);
+      await render(<FieldValidationScreen />);
+
+      await fireEvent.press(screen.getByTestId('field-validation.outcome.worsened'));
+      await fireEvent.press(screen.getByTestId('field-validation.resubmit-outcome'));
+
+      expect(resubmitWithOutcome).toHaveBeenCalledTimes(1);
+      expect(resubmitWithOutcome).toHaveBeenCalledWith('worsened');
+      expect(complete).not.toHaveBeenCalled();
+    });
+
+    // Proves: an ordinary unsent visit keeps its plain "saved on this device" card.
+    it('keeps the plain waiting card for any other failure', async () => {
+      jest.mocked(useFieldValidationAssignment).mockReturnValue({
+        ...state, complete, completion: { ...refusedCompletion, lastSyncErrorCode: 'NETWORK_REQUEST_FAILED' },
+      } as never);
+      await render(<FieldValidationScreen />);
+      expect(screen.getByTestId('field-validation.completion-status')).toBeOnTheScreen();
+      expect(screen.queryByTestId('field-validation.outcome-needed')).toBeNull();
+    });
+  });
+
   it('hides the follow-up question on a first visit', async () => {
     await render(<FieldValidationScreen />);
     expect(screen.queryByTestId('field-validation.outcome-group')).toBeNull();

@@ -50,6 +50,12 @@ export const FOLLOW_UP_ROUND_COPY = {
   priorPhotoNote: 'A photo was recorded on this visit.',
   outcomeRequired: 'Choose the follow-up outcome before completing this visit.',
   outcomeComparedWith: 'Compared with the earlier visit',
+  outcomeNeededTitle: 'Pick the follow-up outcome',
+  outcomeNeededBody:
+    'The office needs to know whether the advice worked before it can take this visit. Your saved visit and photos are safe on this phone. Pick the outcome and send it again.',
+  outcomeNeededSend: 'Send visit again',
+  outcomeNeededSent: 'Outcome saved. Sending the visit again.',
+  outcomeNeededFailed: 'The outcome could not be saved. Try again.',
 } as const;
 
 /**

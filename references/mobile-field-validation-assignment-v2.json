@@ -106,7 +106,9 @@
         "affected_portion_percent",
         "captured_at",
         "observed_at",
-        "submitted_at"
+        "submitted_at",
+        "predicted_label",
+        "confidence"
       ],
       "additional_properties": false,
       "properties": {
@@ -119,8 +121,8 @@
         "captured_at": { "type": "date-time", "required": true, "nullable": false },
         "observed_at": { "type": "date-time", "required": true, "nullable": true },
         "submitted_at": { "type": "date-time", "required": true, "nullable": false },
-        "predicted_label": { "type": "string", "required": false, "nullable": true, "enum": ["healthy", "mosaic", "rust", "smut"], "note": "Absent or null only on an office-born case with no AI scan, and only for requests that send supports=no_ai_scan." },
-        "confidence": { "type": "number", "required": false, "nullable": true, "minimum": 0, "maximum": 1, "note": "Null exactly when predicted_label is null." },
+        "predicted_label": { "type": "string", "required": true, "nullable": true, "enum": ["healthy", "mosaic", "rust", "smut"], "note": "Null only on an office-born case with no AI scan, and only for requests that send supports=no_ai_scan." },
+        "confidence": { "type": "number", "required": true, "nullable": true, "minimum": 0, "maximum": 1, "note": "Null exactly when predicted_label is null." },
         "origin": { "type": "string", "required": false, "nullable": false, "enum": ["office"], "note": "Present only on office-born cases; absent means field-born." },
         "version": { "type": "number", "required": false, "nullable": false, "minimum": 0, "note": "Report lock_version. Office-born cases only." },
         "status": {
@@ -206,6 +208,46 @@
             "bytes": { "type": "number", "required": true, "nullable": true, "minimum": 0 }
           }
         }
+      }
+    },
+    "round_number": {
+      "type": "number",
+      "required": false,
+      "nullable": false,
+      "minimum": 1,
+      "note": "Additive. 1 for a first visit; each later follow-up round on the same case increments it. Absent on older producers: treat as 1."
+    },
+    "purpose": {
+      "type": "string",
+      "required": false,
+      "nullable": false,
+      "enum": ["initial_validation", "advisory_follow_up", "field_check"],
+      "note": "Additive. advisory_follow_up means the office sent an advisory or assistance to relay and verify; field_check is a later visit sent without one. Unknown values are treated as a plain visit."
+    },
+    "advisory_context": {
+      "type": "object",
+      "required": false,
+      "nullable": true,
+      "required_keys": ["action_taken", "title", "content", "reviewer_notes", "sent_at"],
+      "additional_properties": false,
+      "note": "Additive. The advisory or assistance this round was sent to relay and verify, frozen when the office sent it. Null when the round has no triggering decision.",
+      "properties": {
+        "action_taken": { "type": "string", "required": true, "nullable": true },
+        "title": { "type": "string", "required": true, "nullable": true },
+        "content": { "type": "string", "required": true, "nullable": true },
+        "reviewer_notes": { "type": "string", "required": true, "nullable": true },
+        "sent_at": { "type": "date-time", "required": true, "nullable": true }
+      }
+    },
+    "prior_rounds": {
+      "type": "array",
+      "required": false,
+      "nullable": false,
+      "note": "Additive. Completed earlier rounds on the same case, oldest first, whichever inspector made them. Empty for a first round.",
+      "items": {
+        "type": "object",
+        "required_keys": ["uuid", "round_number", "purpose", "inspector_name", "visited_at", "follow_up_outcome", "field_observation", "field_finding", "fresh_photo_available"],
+        "additional_properties": false
       }
     }
   },

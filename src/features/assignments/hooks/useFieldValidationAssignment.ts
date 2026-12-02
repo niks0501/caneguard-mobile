@@ -17,6 +17,7 @@ import {
 } from '@/features/assignments/data/aerialAnalysisOutboxRepository';
 import {
   findFieldValidationCompletion,
+  resubmitFieldValidationCompletionWithOutcome,
   saveFieldValidationCompletion,
 } from '@/features/assignments/data/fieldValidationCompletionRepository';
 import type { FieldValidationFollowUpOutcome } from '@/database/schema';
@@ -355,6 +356,28 @@ export function useFieldValidationAssignment(assignmentId: string | null) {
     }
   }, [canComplete, refresh, state.completion, sync]);
 
+  // A visit the office refused only for its missing outcome: add the answer, keep the saved visit and photo.
+  const resubmitWithOutcome = useCallback(async (outcome: FieldValidationFollowUpOutcome) => {
+    if (!canComplete || !state.completion || !session) return false;
+    setState((current) => ({ ...current, errorMessage: null, saving: true }));
+    try {
+      const changed = await resubmitFieldValidationCompletionWithOutcome(
+        database,
+        session.user.uuid,
+        state.completion.assignmentId,
+        outcome,
+      );
+      if (changed > 0 && sync.isOnline === true) {
+        await sync.retryFieldValidationCompletion(state.completion.id);
+      }
+      await refresh();
+      return changed > 0;
+    } catch (error: unknown) {
+      if (mounted.current) setState((current) => ({ ...current, errorMessage: getStorageErrorMessage(toStorageError(error, 'UPDATE_FAILED', 'Saving the follow-up outcome failed.')), saving: false }));
+      return false;
+    }
+  }, [canComplete, database, refresh, session, state.completion, sync]);
+
   const attachAerialPhoto = useCallback(
     async (asset: ImagePickerAsset): Promise<{ queued: boolean; errorMessage: string | null }> => {
       if (!canComplete || !state.assignment || !session) {
@@ -495,6 +518,7 @@ export function useFieldValidationAssignment(assignmentId: string | null) {
         : null,
     refresh,
     removeQueuedAerialPhoto,
+    resubmitWithOutcome,
     retry,
     retryAerialPhoto,
   };

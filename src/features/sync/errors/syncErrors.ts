@@ -43,6 +43,14 @@ export const VISIT_REFUSAL_SYNC_ERROR_CODES = [
 export const ACCESS_REFUSAL_SYNC_ERROR_CODES = ['CAPABILITY_REVOKED'] as const;
 
 /**
+ * A visit completion the office refused only because the follow-up outcome is
+ * missing (a round 2+ visit queued before the app asked for it). Its own code,
+ * never retried automatically and never swept up by "Send all again": sending
+ * the same record again fails the same way until the inspector picks the outcome.
+ */
+export const OUTCOME_REFUSAL_SYNC_ERROR_CODES = ['FOLLOW_UP_OUTCOME_REQUIRED'] as const;
+
+/**
  * Aerial refusals: the office turned aerial canopy check off. Saved drone
  * photos remain on this device; automatic background retries stop until the
  * user chooses to retry or remove the queued upload.
@@ -53,6 +61,7 @@ export type SyncErrorCode =
   | (typeof SYNC_ERROR_CODES)[number]
   | (typeof VISIT_REFUSAL_SYNC_ERROR_CODES)[number]
   | (typeof ACCESS_REFUSAL_SYNC_ERROR_CODES)[number]
+  | (typeof OUTCOME_REFUSAL_SYNC_ERROR_CODES)[number]
   | (typeof AERIAL_REFUSAL_SYNC_ERROR_CODES)[number];
 
 /** Web reason code on a refused visit completion -> the phone's end state. */
@@ -75,6 +84,18 @@ export function bodyNamesCapabilityRevoked(body: unknown): boolean {
   return [record.code, record.reason_code, record.reason, nested.code, nested.reason_code, nested.reason].some(
     (candidate) =>
       typeof candidate === 'string' && candidate.trim().toUpperCase() === 'CAPABILITY_REVOKED',
+  );
+}
+
+/** True when a Laravel-style 422 body names `follow_up_outcome` among its validation errors. */
+export function bodyNamesFollowUpOutcomeRequired(body: unknown): boolean {
+  if (!body || typeof body !== 'object') return false;
+  const errors = (body as Record<string, unknown>).errors;
+  return (
+    !!errors &&
+    typeof errors === 'object' &&
+    !Array.isArray(errors) &&
+    Object.prototype.hasOwnProperty.call(errors, 'follow_up_outcome')
   );
 }
 
@@ -241,6 +262,13 @@ export function toSyncError(
       if (refusal) {
         return new SyncError(refusal, getSyncErrorMessage(refusal) ?? '');
       }
+      if (error.status === 422 && bodyNamesFollowUpOutcomeRequired(error.body)) {
+        return new SyncError(
+          'FOLLOW_UP_OUTCOME_REQUIRED',
+          getSyncErrorMessage('FOLLOW_UP_OUTCOME_REQUIRED') ?? '',
+          { detail: extractValidationDetail(error.body) },
+        );
+      }
       return new SyncError(
         'API_VALIDATION_FAILED',
         'The server rejected this report. Review its saved details before retrying.',
@@ -341,6 +369,8 @@ export function getSyncErrorMessage(code: string | null): string | null {
       return 'Someone else already finished this visit.';
     case 'VISIT_CANCELLED':
       return 'The office cancelled this visit.';
+    case 'FOLLOW_UP_OUTCOME_REQUIRED':
+      return 'Pick the follow-up outcome, then send this visit again. Your saved visit and photos stay here.';
     case 'AERIAL_DISABLED':
       return 'Aerial canopy checks are turned off by the office. Your saved drone photo stays on this device.';
     default:

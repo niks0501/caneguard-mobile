@@ -42,7 +42,7 @@ import { PreviousVisitCard } from '@/features/assignments/components/PreviousVis
 import { ComponentTokens, Layout, Radius, Spacing, Typography } from '@/constants/theme';
 import type { FieldValidationAssignment } from '@/features/assignments/domain/assignmentTypes';
 import type { FieldValidationFollowUpOutcome } from '@/database/schema';
-import type { FieldValidationCompletion } from '@/features/assignments/domain/fieldValidationCompletionTypes';
+import { toPhoneCompletionState, type FieldValidationCompletion } from '@/features/assignments/domain/fieldValidationCompletionTypes';
 import type { PreviousVisitContext as PreviousVisitContextValue } from '@/features/assignments/domain/previousVisit';
 import { FIELD_VALIDATION_TEXT_MAX_LENGTH } from '@/features/assignments/domain/fieldValidationCompletionValidation';
 import { useFieldValidationAssignment } from '@/features/assignments/hooks/useFieldValidationAssignment';
@@ -345,7 +345,13 @@ export default function FieldValidationScreen() {
                 uploading={state.aerialSaving}
               />
               {state.completion ? (
-                <CompletionStatus completion={state.completion} onRetry={() => void state.retry()} />
+                <CompletionStatus
+                  comparedWithAt={comparedWithAt}
+                  completion={state.completion}
+                  onResubmitWithOutcome={state.resubmitWithOutcome}
+                  onRetry={() => void state.retry()}
+                  saving={state.saving}
+                />
               ) : (
                 <>
                 <OfficeFieldMapCard accessToken={state.photoAccessToken} assignmentId={state.assignment.id} />
@@ -602,10 +608,36 @@ function EvidenceForm({
   );
 }
 
-function CompletionStatus({ completion, onRetry }: { completion: FieldValidationCompletion; onRetry: () => void }) {
+function CompletionStatus({ comparedWithAt, completion, onResubmitWithOutcome, onRetry, saving }: {
+  comparedWithAt: string | null;
+  completion: FieldValidationCompletion;
+  onResubmitWithOutcome: (outcome: FieldValidationFollowUpOutcome) => Promise<boolean>;
+  onRetry: () => void;
+  saving: boolean;
+}) {
   const theme = useTheme();
   const { showToast } = useToast();
+  const [pickedOutcome, setPickedOutcome] = useState<FieldValidationFollowUpOutcome | null>(null);
   const pending = completion.syncStatus !== 'synced';
+
+  // Queued before the app asked for the outcome: the office refused only that, and the saved visit is kept.
+  if (toPhoneCompletionState(completion) === 'needs-outcome') {
+    const handleResubmit = async () => {
+      if (!pickedOutcome) return;
+      const resubmitted = await onResubmitWithOutcome(pickedOutcome);
+      showToast(resubmitted ? FOLLOW_UP_ROUND_COPY.outcomeNeededSent : FOLLOW_UP_ROUND_COPY.outcomeNeededFailed, resubmitted ? 'info' : 'error');
+    };
+    return (
+      <View testID="field-validation.outcome-needed" accessibilityValue={{ text: 'sync=needs-outcome' }} style={[styles.card, { backgroundColor: theme.warningBg, borderColor: theme.warning }]}>
+        <Feather name="alert-circle" size={24} color={theme.warning} />
+        <Text style={[styles.title, { color: theme.text }]}>{FOLLOW_UP_ROUND_COPY.outcomeNeededTitle}</Text>
+        <Text style={[styles.help, { color: theme.textSecondary }]}>{FOLLOW_UP_ROUND_COPY.outcomeNeededBody}</Text>
+        <Row label="Visit time" value={formatTimestamp(completion.visitedAt)} />
+        <FollowUpOutcomeControl previousVisitAt={comparedWithAt} value={pickedOutcome} onChange={setPickedOutcome} />
+        <AppButton testID="field-validation.resubmit-outcome" onPress={() => void handleResubmit()} disabled={!pickedOutcome || saving} leadingIcon="send">{FOLLOW_UP_ROUND_COPY.outcomeNeededSend}</AppButton>
+      </View>
+    );
+  }
 
   const handleRetry = async () => {
     try {

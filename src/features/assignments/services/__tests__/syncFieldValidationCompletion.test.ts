@@ -86,6 +86,30 @@ describe('field validation completion synchronization', () => {
     expect(repo.markFailed).not.toHaveBeenCalled();
   });
 
+  // Proves: a queued round 2+ visit with no outcome is kept as a named failure after one attempt, not retried or dropped.
+  it('keeps a visit the office refused for its missing follow-up outcome, with one attempt and its saved evidence', async () => {
+    const repo = repository();
+    jest.mocked(apiRequest).mockRejectedValueOnce(
+      new ApiHttpError(422, 'The follow-up outcome is required for a follow-up round.', {
+        body: { errors: { follow_up_outcome: ['The follow-up outcome is required for a follow-up round.'] } },
+      }),
+    );
+    const delay = jest.fn(async () => undefined);
+
+    const result = await syncFieldValidationCompletion({
+      completionId: COMPLETION.id,
+      delay,
+      repository: repo,
+      token: 'secure-token',
+    });
+
+    expect(result).toMatchObject({ reportId: COMPLETION.id, status: 'failed', error: { code: 'FOLLOW_UP_OUTCOME_REQUIRED' } });
+    expect(apiRequest).toHaveBeenCalledTimes(1);
+    expect(delay).not.toHaveBeenCalled();
+    expect(repo.markFailed).toHaveBeenCalledWith(COMPLETION.id, 'FOLLOW_UP_OUTCOME_REQUIRED', expect.any(String));
+    expect(repo.markSynced).not.toHaveBeenCalled();
+  });
+
   it('keeps offline evidence after a network failure and synchronizes the same completion on reconnect', async () => {
     const firstRepository = repository();
     const upload = jest.fn(async () => {

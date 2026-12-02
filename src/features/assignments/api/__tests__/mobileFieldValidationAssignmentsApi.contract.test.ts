@@ -83,10 +83,12 @@ describe('mobile-field-validation-assignment-v2 producer contract', () => {
     expect(artifact.caseProperties.confidence).toMatchObject({ nullable: true });
 
     const fieldBornRow = MOBILE_FIELD_VALIDATION_ASSIGNMENTS_V1_FIXTURE.data[0];
-    // A scanless office row omits both AI fields entirely.
-    const officeCase: Record<string, unknown> = { ...fieldBornRow.case };
-    delete officeCase.predicted_label;
-    delete officeCase.confidence;
+    // The API always sends both AI keys; a scanless office row carries them as null.
+    const officeCase: Record<string, unknown> = {
+      ...fieldBornRow.case,
+      predicted_label: null,
+      confidence: null,
+    };
     officeCase.origin = 'office';
     officeCase.version = 3;
     officeCase.status = {

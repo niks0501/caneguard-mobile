@@ -53,7 +53,11 @@ export function useHomeAttention(): HomeAttention {
   const visits = useMemo(
     () =>
       completions.ready
-        ? selectTodayVisits(assignments.assignments, new Set(completions.states.keys()))
+        ? selectTodayVisits(
+            assignments.assignments,
+            // A visit waiting on its follow-up outcome is still the inspector's to finish.
+            new Set([...completions.states].filter(([, state]) => state !== 'needs-outcome').map(([id]) => id)),
+          )
         : NO_VISITS,
     [assignments.assignments, completions],
   );

@@ -150,6 +150,14 @@ export const scanRecords = sqliteTable(
     personalNote: text('personal_note'),
     /** Optional place in the farmer's own words; never GPS, never uploaded. */
     personalPlace: text('personal_place'),
+    /**
+     * True when this scan was saved only to start a Field Report (Report to office), so
+     * discarding that unsent report discards the scan too. A scan the user saved on its own
+     * is never flagged and always survives a report discard.
+     */
+    savedForReport: integer('saved_for_report', { mode: 'boolean' })
+      .notNull()
+      .default(false),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },

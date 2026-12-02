@@ -9,7 +9,7 @@ import type { CaneGuardDatabase } from '@/database/database';
 import { saveLocalDraft } from '@/database/localDraftRepository';
 import * as schema from '@/database/schema';
 import { listUnfinishedDrafts } from '@/features/activity/data/unfinishedWorkRepository';
-import { createOrGetFieldReportDraft } from '@/features/reports/data/fieldReportRepository';
+import { createOrGetFieldReportDraft, deleteFieldReportDraft, saveFieldReportDraft } from '@/features/reports/data/fieldReportRepository';
 import { saveFieldSurveyDraft } from '@/features/surveys/data/fieldSurveyRepository';
 
 const OWNER = 'a66e3cc9-6c21-4c66-98e2-f63eb0b2ff17';
@@ -29,7 +29,7 @@ function openDatabase(): { database: CaneGuardDatabase; native: DatabaseSync } {
     '0020_nasty_captain_midlands.sql', '0021_field_survey_affected_areas.sql',
     '0022_peaceful_titania.sql', '0023_affected_area_waypoints.sql',
     '0024_active_affected_waypoints.sql', '0025_field_survey_author_role.sql',
-    '0028_field_report_survey_link.sql', '0029_scan_personal_place.sql', '0034_authority_workflow_status.sql',
+    '0028_field_report_survey_link.sql', '0029_scan_personal_place.sql', '0052_scan_saved_for_report.sql', '0034_authority_workflow_status.sql',
     '0036_net3_report_provenance.sql', '0037_net3_survey_provenance.sql', '0039_field_map_label_outline.sql',
     '0043_measured_zero_plot_area.sql',
     '0046_farmer_user_link.sql',
@@ -91,6 +91,23 @@ describe('listUnfinishedDrafts', () => {
       ['report', SCAN_ID],
       ['visit', 'assignment-9'],
     ]);
+  });
+
+  it('lists nothing to resume once a report draft is discarded, plot map included', async () => {
+    const { database, native } = openDatabase();
+    const reportId = '7ea3e6f0-b893-4fd3-b414-0b797e62ec8e';
+    await createOrGetFieldReportDraft(database, draftInput(reportId, SCAN_ID));
+    await saveFieldSurveyDraft(database, {
+      authorRole: 'field_reporter', capturedAt: NOW, clientUuid: 'plot-1', districtCode: 'D1', ownerIdentity: OWNER, waypoints: [],
+    });
+    await saveFieldReportDraft(database, reportId, OWNER, { fieldSurveyClientUuid: 'plot-1', updatedAt: NOW });
+    native.exec(`UPDATE scan_records SET saved_for_report = 1 WHERE id = '${SCAN_ID}'`);
+    expect(await listUnfinishedDrafts(database, OWNER)).toHaveLength(1);
+
+    await deleteFieldReportDraft(database, reportId, OWNER, { deleteImage: jest.fn() });
+
+    expect(await listUnfinishedDrafts(database, OWNER)).toEqual([]);
+    expect(native.prepare('SELECT COUNT(*) AS n FROM scan_records WHERE id = ?').get(SCAN_ID)).toEqual({ n: 0 });
   });
 
   it('lists a plot the office does not have yet, including queued and retrying work', async () => {

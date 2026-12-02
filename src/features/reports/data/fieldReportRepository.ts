@@ -1,4 +1,4 @@
-import { and, eq, ne } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 
 import type { CaneGuardDatabase } from '@/database/database';
 import { StorageError, toStorageError } from '@/database/errors';
@@ -21,7 +21,6 @@ import {
   deleteManagedScanImage,
   getSubmissionImageUri,
   isManagedScanImageUri,
-  managedDisplayImageUri,
   managedImageExists,
 } from '@/features/records/services/scanImageStorage';
 import type {
@@ -34,7 +33,10 @@ import type {
   SaveManualMapLocationInput,
 } from '@/features/reports/domain/fieldReportTypes';
 import { queueAttachedFieldSurvey } from '@/features/surveys/data/fieldSurveyRepository';
-import { boundaryCanDelete, boundaryState } from '@/features/surveys/domain/boundaryState';
+import {
+  deleteImagesBestEffort,
+  deleteUnsentScanInTransaction,
+} from '@/features/records/data/unsentScanDeletion';
 import {
   deriveReportMeasurementsFromSurvey,
   UNMEASURED_REPORT_MEASUREMENTS,
@@ -1227,11 +1229,9 @@ export async function saveFieldReportDraft(
 }
 
 /**
- * Discards an unsent Draft Field Report and whatever its flow created: the scan
- * saved only to start it (never one the user saved on its own, never one already
- * sent) and a plot map attached only to it that is still a draft. All rows go in
- * one transaction; image files are removed afterwards, best effort, so a file
- * error never resurrects a discarded draft.
+ * Discards an unsent Draft Field Report together with the scan and plot map it
+ * was made from (see `deleteUnsentScanInTransaction` for the exact rule). A
+ * finalized report is refused.
  */
 export async function deleteFieldReportDraft(
   database: CaneGuardDatabase,
@@ -1240,14 +1240,12 @@ export async function deleteFieldReportDraft(
   dependencies: { deleteImage?: typeof deleteManagedScanImage } = {},
 ): Promise<void> {
   const owner = requireOwnerIdentity(submitterIdentity);
-  const deleteImage = dependencies.deleteImage ?? deleteManagedScanImage;
 
   try {
     const imageUris = database.transaction((transaction) => {
       const existing = transaction
         .select({
           authoringState: fieldReports.authoringState,
-          fieldSurveyClientUuid: fieldReports.fieldSurveyClientUuid,
           scanRecordId: fieldReports.scanRecordId,
         })
         .from(fieldReports)
@@ -1268,112 +1266,10 @@ export async function deleteFieldReportDraft(
           'Only a Draft Field Report can be discarded.',
         );
       }
-
-      transaction
-        .delete(fieldReports)
-        .where(
-          and(
-            eq(fieldReports.id, id),
-            eq(fieldReports.submitterIdentity, owner),
-          ),
-        )
-        .run();
-
-      // A plot map still in Draft is finished and sent with its report, so with
-      // the report gone and no other report using it, it would resurface as
-      // unfinished work. Sent or queued maps are left alone.
-      const surveyUuid = existing.fieldSurveyClientUuid;
-      if (surveyUuid) {
-        const stillLinked = transaction
-          .select({ id: fieldReports.id })
-          .from(fieldReports)
-          .where(eq(fieldReports.fieldSurveyClientUuid, surveyUuid))
-          .get();
-        const survey = stillLinked
-          ? undefined
-          : transaction
-              .select()
-              .from(fieldSurveys)
-              .where(
-                and(
-                  eq(fieldSurveys.clientUuid, surveyUuid),
-                  eq(fieldSurveys.ownerIdentity, owner),
-                ),
-              )
-              .get();
-        if (survey && boundaryCanDelete(boundaryState(survey))) {
-          transaction
-            .delete(fieldSurveys)
-            .where(
-              and(
-                eq(fieldSurveys.clientUuid, surveyUuid),
-                eq(fieldSurveys.ownerIdentity, owner),
-                eq(fieldSurveys.status, survey.status),
-              ),
-            )
-            .run();
-        }
-      }
-
-      const scan = transaction
-        .select({
-          managedImageUri: scanRecords.managedImageUri,
-          remoteId: scanRecords.remoteId,
-          savedForReport: scanRecords.savedForReport,
-          submissionImageUri: scanRecords.submissionImageUri,
-          syncStatus: scanRecords.syncStatus,
-        })
-        .from(scanRecords)
-        .where(
-          and(
-            eq(scanRecords.id, existing.scanRecordId),
-            eq(scanRecords.ownerIdentity, owner),
-          ),
-        )
-        .get();
-      if (
-        !scan ||
-        !scan.savedForReport ||
-        scan.remoteId ||
-        scan.syncStatus !== 'local_only'
-      ) {
-        return [];
-      }
-
-      const others = transaction
-        .select({
-          managedImageUri: scanRecords.managedImageUri,
-          submissionImageUri: scanRecords.submissionImageUri,
-        })
-        .from(scanRecords)
-        .where(ne(scanRecords.id, existing.scanRecordId))
-        .all();
-      const referenced = new Set(
-        others.flatMap((row) =>
-          [row.managedImageUri, row.submissionImageUri].filter(
-            (uri): uri is string => Boolean(uri),
-          ),
-        ),
-      );
-      transaction
-        .delete(scanRecords)
-        .where(eq(scanRecords.id, existing.scanRecordId))
-        .run();
-      return [scan.managedImageUri, scan.submissionImageUri]
-        .filter((uri): uri is string => Boolean(uri) && !referenced.has(uri as string))
-        .flatMap((uri) => {
-          const display = managedDisplayImageUri(uri);
-          return display ? [uri, display] : [uri];
-        });
+      return deleteUnsentScanInTransaction(transaction, owner, existing.scanRecordId);
     });
 
-    for (const uri of new Set(imageUris)) {
-      try {
-        deleteImage(uri, owner);
-      } catch {
-        // An orphaned owner-partitioned file is better than a resurrected draft.
-      }
-    }
+    deleteImagesBestEffort(imageUris, owner, dependencies.deleteImage);
     emitSyncRecordsChanged();
   } catch (error: unknown) {
     throw toStorageError(

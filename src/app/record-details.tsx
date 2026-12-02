@@ -5,7 +5,6 @@ import { router, useLocalSearchParams, type Href } from 'expo-router';
 import { useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -45,7 +44,7 @@ import { returnToTab } from '@/features/navigation/returnToTab';
 import type { ScanRecordDetails } from '@/features/records/domain/recordTypes';
 import type { SyncStatus } from '@/database/schema';
 import { useScanRecordDetails } from '@/features/records/hooks/useRecords';
-import { deleteScanRecord } from '@/features/records/services/deleteScanRecord';
+import { deleteUnsentScans } from '@/features/records/data/unsentScanDeletion';
 import { useFieldReportForScan } from '@/features/reports/hooks/useFieldReportDraft';
 import type { FieldReport } from '@/features/reports/domain/fieldReportTypes';
 import { deriveOutboxState, visibleSyncErrorCode } from '@/features/sync/domain/outboxState';
@@ -53,7 +52,6 @@ import {
   getOutboxStateSentence,
   getReportSyncAttemptOutcome,
   isServerUnavailable,
-  UNSYNCED_REPORT_DELETE_WARNING,
 } from '@/features/sync/utils/syncStatusCopy';
 import { getSyncErrorMessage } from '@/features/sync/errors/syncErrors';
 import { useSync } from '@/features/sync/hooks/useSync';
@@ -89,8 +87,6 @@ export default function RecordDetailsScreen() {
     id: record.data?.id ?? '',
     followsUpScanId: record.data?.followsUpScanId ?? null,
   });
-  const deleteBlockedByLinkedReport =
-    !canReportToOffice && record.data?.hasLinkedFieldReport === true;
   const sync = useSync();
   const outboxSentence =
     fieldReport.data && fieldReport.data.syncStatus !== 'synced' && fieldReport.data.syncStatus !== 'local_only'
@@ -104,11 +100,15 @@ export default function RecordDetailsScreen() {
           }),
         )
       : null;
-  const deleteLookupUnknown = Boolean(fieldReport.errorMessage);
-  const deleteLosesUnsentReport =
-    deleteLookupUnknown ||
-    (fieldReport.data?.authoringState === 'finalized' &&
-      fieldReport.data.syncStatus !== 'synced');
+  // The same rule the data layer enforces: a scan with no report, or whose
+  // report is still an unfinished Draft. Sent, waiting or sending reports stay.
+  const canDeleteLocally =
+    !fieldReport.loading &&
+    !fieldReport.errorMessage &&
+    (fieldReport.data
+      ? fieldReport.data.authoringState === 'draft'
+      : record.data?.hasLinkedFieldReport !== true) &&
+    record.data?.syncStatus !== 'synced';
   const [imageUnavailable, setImageUnavailable] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -169,38 +169,22 @@ export default function RecordDetailsScreen() {
   };
 
   const performDelete = async () => {
-    if (!id || !user || deleting || fieldReport.loading || deleteBlockedByLinkedReport) {
+    if (!id || !user || deleting || !canDeleteLocally) {
       return;
     }
     setShowDeleteConfirm(false);
     setDeleting(true);
     setDeleteError(null);
 
-    try {
-      const result = await deleteScanRecord(database, id, user.uuid, {
-        allowLinkedFieldReportDeletion: canReportToOffice,
-      });
-      if (result.imageCleanupError) {
-        Alert.alert(
-          isFarmer ? copy.deleted : 'Record deleted',
-          isFarmer
-            ? copy.imageCleanupFailed
-            : 'The database record was removed, but the saved image could not be cleaned up. CaneGuard can identify it for later maintenance.',
-        );
-      }
+    const { deletedIds } = deleteUnsentScans(database, user.uuid, [id]);
+    if (deletedIds.length === 1) {
       showToast(isFarmer ? copy.deleted : 'Record deleted', 'success');
       returnToTab('/activity');
-    } catch (error: unknown) {
-      const storageError = toStorageError(
-        error,
-        'DELETE_FAILED',
-        'Deleting a scan record failed.',
-      );
-      const msg = getStorageErrorMessage(storageError);
-      setDeleteError(isFarmer ? copy.deleteFailed : msg);
-      showToast(isFarmer ? copy.deleteFailed : 'Could not delete record — please try again', 'error');
-      setDeleting(false);
+      return;
     }
+    setDeleteError(isFarmer ? copy.deleteFailed : 'Could not delete record — it may already be sent or waiting to send.');
+    showToast(isFarmer ? copy.deleteFailed : 'Could not delete record — please try again', 'error');
+    setDeleting(false);
   };
 
   return (
@@ -386,27 +370,13 @@ export default function RecordDetailsScreen() {
               ) : null}
               <ConfirmDialog
                 visible={showDeleteConfirm}
-                title={
-                  deleteLosesUnsentReport
-                    ? UNSYNCED_REPORT_DELETE_WARNING.title
-                    : isFarmer
-                      ? copy.deleteConfirmTitle
-                      : 'Delete local record?'
-                }
+                title={isFarmer ? copy.deleteConfirmTitle : 'Delete local record?'}
                 message={
-                  deleteLosesUnsentReport
-                    ? UNSYNCED_REPORT_DELETE_WARNING.message
-                    : isFarmer
-                      ? copy.deleteConfirmMessage
-                      : 'This removes the scan, its saved image, and any associated Field Report from this device. This action cannot be undone.'
+                  isFarmer
+                    ? copy.deleteConfirmMessage
+                    : 'This removes the scan, its saved image, and its unfinished report draft and plot map from this device. This action cannot be undone.'
                 }
-                confirmLabel={
-                  deleteLosesUnsentReport
-                    ? UNSYNCED_REPORT_DELETE_WARNING.confirmLabel
-                    : isFarmer
-                      ? copy.deleteConfirm
-                      : 'Delete'
-                }
+                confirmLabel={isFarmer ? copy.deleteConfirm : 'Delete'}
                 cancelLabel={isFarmer ? copy.cancel : 'Cancel'}
                 destructive
                 onConfirm={() => {
@@ -415,7 +385,7 @@ export default function RecordDetailsScreen() {
                 onCancel={() => setShowDeleteConfirm(false)}
                 testID="records.confirm-delete"
               />
-              {deleteBlockedByLinkedReport ? null : (
+              {canDeleteLocally ? (
                 <AppButton
                   onPress={confirmDelete}
                   busy={deleting}
@@ -433,7 +403,7 @@ export default function RecordDetailsScreen() {
                       ? 'Deleting...'
                       : 'Delete Local Record'}
                 </AppButton>
-              )}
+              ) : null}
 
               {isFarmer ? null : (
               <Section title="Observation context">

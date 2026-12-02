@@ -29,6 +29,8 @@ export interface ScanRecordListItem {
   barangay: string | null;
   confidence: number;
   createdAt: string;
+  /** Never sent and no finalized report: the only scans a person may delete on this phone. */
+  deletable?: boolean;
   hasFieldReport?: boolean;
   /** The linked Field Report is still an unfinished draft on this device. */
   reportDraft?: boolean;

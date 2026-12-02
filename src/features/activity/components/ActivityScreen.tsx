@@ -27,7 +27,12 @@ import { useRefreshAll } from '@/features/activity/hooks/useRefreshAll';
 import type { FieldValidationAssignment } from '@/features/assignments/domain/assignmentTypes';
 import { RecordCard } from '@/components/ui/RecordCard';
 import { AppButton } from '@/components/ui/AppButton';
-import { assignmentsSkippedMessage, NAMING, OFFICE_UPDATES_OPEN_LABEL } from '@/constants/copy';
+import {
+  assignmentsSkippedMessage,
+  NAMING,
+  OFFICE_UPDATES_OPEN_LABEL,
+  RECORD_DELETE_COPY,
+} from '@/constants/copy';
 import { BrandedScreenHeader } from '@/components/ui/BrandedScreenHeader';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { SyncStatusPanel } from '@/components/ui/SyncStatusPanel';
@@ -47,6 +52,11 @@ import { useFieldValidationAssignments } from '@/features/assignments/hooks/useF
 import { usePhoneCompletionStates } from '@/features/assignments/hooks/usePhoneCompletionStates';
 import { DEFAULT_RECORD_PAGE_SIZE } from '@/features/records/domain/recordTypes';
 import { usePaginatedScanRecords } from '@/features/records/hooks/useRecords';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { useAuth } from '@/features/auth/hooks/useAuth';
+import { RecordSelectionBar } from '@/features/records/components/RecordSelectionBar';
+import { useDeleteSelectedRecords } from '@/features/records/hooks/useDeleteSelectedRecords';
+import { useRecordSelection } from '@/features/records/hooks/useRecordSelection';
 import { useAuthorityReviewStatus } from '@/features/reports/hooks/useAuthorityReviewStatus';
 import { useMobileNotifications } from '@/features/notifications/hooks/useMobileNotifications';
 import { useOfficeUpdates } from '@/features/notifications/providers/OfficeUpdatesProvider';
@@ -114,6 +124,13 @@ function InspectorActivityScreen() {
     DEFAULT_RECORD_PAGE_SIZE,
   );
   const authorityStatus = useAuthorityReviewStatus(activeFilter !== 'assignments');
+  const { user } = useAuth();
+  const selection = useRecordSelection();
+  const { active: selecting, selected, toggle } = selection;
+  const deletion = useDeleteSelectedRecords(user?.uuid ?? null, RECORD_DELETE_COPY, () => {
+    selection.exit();
+    void records.refresh({ force: true });
+  });
   const assignments = useFieldValidationAssignments();
   const phoneCompletionStates = usePhoneCompletionStates();
   const unfinishedDrafts = useUnfinishedDrafts();
@@ -168,6 +185,10 @@ function InspectorActivityScreen() {
         second.id.localeCompare(first.id),
     ),
   [visibleAssignments, visiblePlotDrafts, visibleRecords]);
+  const deletableIds = useMemo(
+    () => visibleRecords.filter((record) => record.deletable === true).map((record) => record.id),
+    [visibleRecords],
+  );
   const hasFilters = activeFilter !== 'all' || Boolean(submittedSearch);
   const latestVisibleRecordId = timeline.find((item) => item.kind === 'record')?.id;
   const activityCount = timeline.length;
@@ -241,17 +262,28 @@ function InspectorActivityScreen() {
             }
             activityType={getActivityItemKind(item.record.hasFieldReport)}
             record={item.record}
+            selection={
+              selecting
+                ? {
+                    deletable: item.record.deletable === true,
+                    lockedLabel: RECORD_DELETE_COPY.locked,
+                    selected: selected.has(item.record.id),
+                  }
+                : undefined
+            }
             onPress={() =>
-              router.push({
-                pathname: '/record-details',
-                params: { id: item.record.id },
-              } as unknown as Href)
+              selecting
+                ? toggle(item.record.id)
+                : router.push({
+                    pathname: '/record-details',
+                    params: { id: item.record.id },
+                  } as unknown as Href)
             }
           />
         )}
       </View>
     ),
-    [latestVisibleRecordId, phoneCompletionStates, unfinishedVisitIds],
+    [latestVisibleRecordId, phoneCompletionStates, selected, selecting, toggle, unfinishedVisitIds],
   );
 
   const submitSearch = () => {
@@ -387,6 +419,26 @@ function InspectorActivityScreen() {
         })}
       </ScrollView>
 
+      {selecting ? (
+        <RecordSelectionBar
+          copy={RECORD_DELETE_COPY}
+          selectedCount={selected.size}
+          deletableCount={deletableIds.length}
+          onSelectAll={() => selection.selectAll(deletableIds)}
+          onClear={selection.clear}
+          onDelete={deletion.ask}
+          onCancel={selection.exit}
+        />
+      ) : visibleRecords.length > 0 ? (
+        <AppButton
+          testID="activity.select"
+          variant="secondary"
+          leadingIcon="check-square"
+          onPress={selection.enter}>
+          {RECORD_DELETE_COPY.select}
+        </AppButton>
+      ) : null}
+
       {activityState ?? (
         <Text testID="activity.count" style={[styles.count, { color: theme.textSecondary }]}>
           {formatActivityCount(activityCount, activeFilter)}
@@ -500,6 +552,7 @@ function InspectorActivityScreen() {
             getItemType={getItemType}
             ItemSeparatorComponent={TimelineSeparator}
             keyExtractor={keyExtractor}
+            extraData={selected}
             keyboardShouldPersistTaps="handled"
             ListFooterComponent={listFooter}
             ListHeaderComponent={listHeader}
@@ -507,6 +560,20 @@ function InspectorActivityScreen() {
             showsVerticalScrollIndicator={false}
           />
         </KeyboardAvoidingView>
+        <ConfirmDialog
+          visible={deletion.confirming}
+          overlay
+          destructive
+          busy={deletion.busy}
+          busyLabel={RECORD_DELETE_COPY.deleting}
+          title={RECORD_DELETE_COPY.confirmTitle(selected.size)}
+          message={RECORD_DELETE_COPY.confirmMessage(selected.size)}
+          confirmLabel={RECORD_DELETE_COPY.confirmAction}
+          cancelLabel={RECORD_DELETE_COPY.cancel}
+          onConfirm={() => deletion.confirm([...selected])}
+          onCancel={deletion.cancel}
+          testID="activity.confirm-delete"
+        />
       </View>
     </SafeAreaView>
   );

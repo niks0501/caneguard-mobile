@@ -7,7 +7,7 @@ import { ToastProvider } from '@/components/ui/Toast';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import type { ScanRecordDetails } from '@/features/records/domain/recordTypes';
 import { useScanRecordDetails } from '@/features/records/hooks/useRecords';
-import { deleteScanRecord } from '@/features/records/services/deleteScanRecord';
+import { deleteUnsentScans } from '@/features/records/data/unsentScanDeletion';
 import type { FieldReport } from '@/features/reports/domain/fieldReportTypes';
 
 const RECORD_ID = '2b4666c0-ad10-4d0d-a233-cf9f8ef73ed2';
@@ -40,8 +40,8 @@ jest.mock('@/features/detection/context/useScanSession', () => ({
 jest.mock('@/providers/LanguagePreferenceProvider', () => ({
   useFarmerCopy: () => jest.requireActual('@/constants/copy').FARMER_COPY[mockLanguage],
 }));
-jest.mock('@/features/records/services/deleteScanRecord', () => ({
-  deleteScanRecord: jest.fn(),
+jest.mock('@/features/records/data/unsentScanDeletion', () => ({
+  deleteUnsentScans: jest.fn(),
 }));
 jest.mock('@/features/reports/hooks/useFieldReportDraft', () => ({
   useFieldReportForScan: () => mockFieldReportState,
@@ -55,7 +55,7 @@ jest.mock('@/features/sync/hooks/useSync', () => ({
 }));
 
 const mockUseLocalSearchParams = jest.mocked(useLocalSearchParams);
-const mockDeleteScanRecord = jest.mocked(deleteScanRecord);
+const mockDeleteScanRecord = jest.mocked(deleteUnsentScans);
 const mockRouterDismissTo = router.dismissTo as jest.Mock;
 const mockRouterPush = router.push as jest.Mock;
 const UNSYNCED_REPORT_BASE = {
@@ -121,6 +121,8 @@ const DETAILS: ScanRecordDetails = {
 describe('RecordDetailsScreen', () => {
   beforeEach(() => {
     mockLanguage = 'en';
+    mockDeleteScanRecord.mockReset();
+    mockDeleteScanRecord.mockReturnValue({ deletedIds: [RECORD_ID], refusedIds: [] });
     jest.mocked(useAuth).mockReturnValue({
       user: { uuid: SUBMITTER_ID, role: 'field_reporter', capabilities: ['report:submit'] },
     } as never);
@@ -138,10 +140,6 @@ describe('RecordDetailsScreen', () => {
       loading: false,
       refresh: jest.fn(),
     };
-    mockDeleteScanRecord.mockResolvedValue({
-      id: RECORD_ID,
-      imageCleanupError: null,
-    });
     jest.spyOn(Alert, 'alert').mockImplementation(jest.fn());
   });
 
@@ -423,19 +421,14 @@ describe('RecordDetailsScreen', () => {
     );
     await fireEvent.press(screen.getByTestId('records.confirm-delete.confirm'));
 
-    expect(mockDeleteScanRecord).toHaveBeenCalledWith(
-      mockDatabase,
-      RECORD_ID,
-      SUBMITTER_ID,
-      { allowLinkedFieldReportDeletion: false },
-    );
+    expect(mockDeleteScanRecord).toHaveBeenCalledWith(mockDatabase, SUBMITTER_ID, [RECORD_ID]);
   });
 
-  it('tells a farmer when scan deletion leaves its photo behind', async () => {
+  it('tells a farmer when the scan could not be deleted and stays on the screen', async () => {
     jest.mocked(useAuth).mockReturnValue({
       user: { uuid: SUBMITTER_ID, role: 'farmer' },
     } as never);
-    mockDeleteScanRecord.mockResolvedValue({ id: RECORD_ID, imageCleanupError: new Error('cleanup') as never });
+    mockDeleteScanRecord.mockReturnValue({ deletedIds: [], refusedIds: [RECORD_ID] });
 
     await render(
       <ToastProvider>
@@ -445,10 +438,8 @@ describe('RecordDetailsScreen', () => {
     await fireEvent.press(screen.getByLabelText('Delete this scan and its saved photo'));
     await fireEvent.press(screen.getByTestId('records.confirm-delete.confirm'));
 
-    expect(jest.mocked(Alert.alert)).toHaveBeenCalledWith(
-      'Scan deleted',
-      'The scan was deleted, but its photo could not be removed from this phone.',
-    );
+    expect(screen.getByTestId('app-toast')).toHaveTextContent(/Could not delete the scan/);
+    expect(mockRouterDismissTo).not.toHaveBeenCalled();
   });
 
   it('requires one confirmation and deletes before returning to records', async () => {
@@ -468,23 +459,17 @@ describe('RecordDetailsScreen', () => {
 
     await fireEvent.press(screen.getByTestId('records.confirm-delete.confirm'));
 
-    expect(mockDeleteScanRecord).toHaveBeenCalledWith(
-      mockDatabase,
-      RECORD_ID,
-      SUBMITTER_ID,
-      { allowLinkedFieldReportDeletion: true },
-    );
+    expect(mockDeleteScanRecord).toHaveBeenCalledWith(mockDatabase, SUBMITTER_ID, [RECORD_ID]);
     expect(screen.getByTestId('app-toast')).toBeOnTheScreen();
     expect(screen.getByTestId('app-toast')).toHaveTextContent('Record deleted');
     expect(mockRouterDismissTo).toHaveBeenCalledWith('/activity');
   });
 
   it.each([
-    ['finalized', 'pending', true],
-    ['finalized', 'failed', true],
-    ['finalized', 'synced', false],
-    ['draft', 'local_only', false],
-  ] as const)('warns before deleting a %s report that is %s: %s', async (authoringState, syncStatus, warns) => {
+    ['finalized', 'pending'],
+    ['finalized', 'failed'],
+    ['finalized', 'synced'],
+  ] as const)('offers no delete for a %s report that is %s', async (authoringState, syncStatus) => {
     mockFieldReportState = {
       ...mockFieldReportState,
       data: {
@@ -499,23 +484,34 @@ describe('RecordDetailsScreen', () => {
         <RecordDetailsScreen />
       </ToastProvider>,
     );
-    await fireEvent.press(
-      screen.getByLabelText('Delete this local record and saved image'),
-    );
 
-    const dialog = screen.getByTestId('records.confirm-delete');
-    if (warns) {
-      expect(dialog).toHaveTextContent(/has not reached the office/);
-      expect(screen.getByTestId('records.confirm-delete.confirm')).toHaveTextContent('Delete anyway');
-    } else {
-      expect(dialog).not.toHaveTextContent(/has not reached the office/);
-    }
-    // A warning, not a block: confirming still deletes.
-    await fireEvent.press(screen.getByTestId('records.confirm-delete.confirm'));
-    expect(mockDeleteScanRecord).toHaveBeenCalledTimes(1);
+    expect(screen.queryByLabelText('Delete this local record and saved image')).toBeNull();
+    expect(mockDeleteScanRecord).not.toHaveBeenCalled();
   });
 
-  it('keeps delete unavailable while the Field Report lookup is loading', async () => {
+  it('deletes an unfinished draft report with its scan after one confirmation', async () => {
+    mockFieldReportState = {
+      ...mockFieldReportState,
+      data: {
+        ...UNSYNCED_REPORT_BASE,
+        authoringState: 'draft',
+        syncStatus: 'local_only',
+      } as unknown as FieldReport,
+    };
+
+    await render(
+      <ToastProvider>
+        <RecordDetailsScreen />
+      </ToastProvider>,
+    );
+    await fireEvent.press(screen.getByLabelText('Delete this local record and saved image'));
+    expect(screen.getByTestId('records.confirm-delete')).toHaveTextContent(/unfinished report draft/);
+    await fireEvent.press(screen.getByTestId('records.confirm-delete.confirm'));
+
+    expect(mockDeleteScanRecord).toHaveBeenCalledWith(mockDatabase, SUBMITTER_ID, [RECORD_ID]);
+  });
+
+  it('offers no delete while the Field Report lookup is loading', async () => {
     mockFieldReportState = {
       ...mockFieldReportState,
       loading: true,
@@ -527,9 +523,7 @@ describe('RecordDetailsScreen', () => {
       </ToastProvider>,
     );
 
-    const deleteButton = screen.getByLabelText('Delete this local record and saved image');
-    expect(deleteButton).toBeDisabled();
-    await fireEvent.press(deleteButton);
+    expect(screen.queryByLabelText('Delete this local record and saved image')).toBeNull();
     expect(screen.queryByTestId('records.confirm-delete')).toBeNull();
     expect(mockDeleteScanRecord).not.toHaveBeenCalled();
   });
@@ -563,7 +557,7 @@ describe('RecordDetailsScreen', () => {
     expect(mockDeleteScanRecord).not.toHaveBeenCalled();
   });
 
-  it('warns before deleting when the Field Report lookup fails', async () => {
+  it('offers no delete when the Field Report lookup fails, since the rule cannot be checked', async () => {
     mockFieldReportState = {
       ...mockFieldReportState,
       errorMessage: 'Reading the Field Report failed.',
@@ -574,14 +568,8 @@ describe('RecordDetailsScreen', () => {
         <RecordDetailsScreen />
       </ToastProvider>,
     );
-    await fireEvent.press(
-      screen.getByLabelText('Delete this local record and saved image'),
-    );
 
-    expect(screen.getByTestId('records.confirm-delete')).toHaveTextContent(
-      /has not reached the office/,
-    );
-    await fireEvent.press(screen.getByTestId('records.confirm-delete.cancel'));
+    expect(screen.queryByLabelText('Delete this local record and saved image')).toBeNull();
     expect(mockDeleteScanRecord).not.toHaveBeenCalled();
   });
 

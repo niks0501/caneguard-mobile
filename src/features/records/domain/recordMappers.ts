@@ -25,6 +25,7 @@ export function mapScanRecordListItem(
     | 'syncStatus'
   > &
     {
+      deletable?: boolean | number | null;
       hasFieldReport?: boolean | number | null;
       reportDraft?: boolean | number | null;
     } &
@@ -62,6 +63,7 @@ export function mapScanRecordListItem(
     barangay: row.barangay,
     syncStatus: row.syncStatus,
     createdAt: row.createdAt,
+    deletable: Boolean(row.deletable),
     hasFieldReport: Boolean(row.hasFieldReport),
     reportDraft: Boolean(row.reportDraft),
   };

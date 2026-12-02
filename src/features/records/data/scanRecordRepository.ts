@@ -102,6 +102,14 @@ export async function listScanRecords(
         reportDraft: includeFieldReports
           ? sql<number>`case when ${fieldReports.authoringState} = 'draft' then 1 else 0 end`
           : sql<number>`0`,
+        // The unsent-work delete rule, readable even when report columns are hidden:
+        // never sent, and no finalized report (waiting, sending, failed or sent).
+        deletable: sql<number>`case when ${scanRecords.remoteId} is null
+          and ${scanRecords.syncStatus} = 'local_only'
+          and not exists (
+            select 1 from field_reports as fr
+            where fr.scan_record_id = ${scanRecords.id} and fr.authoring_state <> 'draft'
+          ) then 1 else 0 end`,
         id: scanRecords.id,
         managedImageUri: scanRecords.managedImageUri,
         predictedLabel: scanRecords.predictedLabel,
@@ -249,28 +257,6 @@ export async function listScanThreadRows(
       .where(eq(scanRecords.ownerIdentity, owner));
   } catch (error: unknown) {
     throw toStorageError(error, 'QUERY_FAILED', 'Reading scan states failed.');
-  }
-}
-
-/**
- * Flags a scan saved only to start a Field Report, so discarding that unsent
- * report can discard the scan with it. Never called for a scan the user saved
- * on its own.
- */
-export function markScanSavedForReport(
-  database: CaneGuardDatabase,
-  id: string,
-  submitterIdentity: string,
-): void {
-  const owner = requireOwnerIdentity(submitterIdentity);
-  try {
-    database
-      .update(scanRecords)
-      .set({ savedForReport: true })
-      .where(and(eq(scanRecords.id, id), eq(scanRecords.ownerIdentity, owner)))
-      .run();
-  } catch (error: unknown) {
-    throw toStorageError(error, 'UPDATE_FAILED', 'Marking the scan for its report failed.');
   }
 }
 

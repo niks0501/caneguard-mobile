@@ -1,5 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { router } from 'expo-router';
+import type React from 'react';
+
+import { AuthContext } from '@/features/auth/providers/AuthProvider';
 
 import ActivityScreen from '@/app/(tabs)/activity';
 import type { ScanRecordListItem } from '@/features/records/domain/recordTypes';
@@ -19,6 +22,22 @@ let mockRecordsState: ReturnType<typeof usePaginatedScanRecords> = {
   refresh: mockRefresh,
 };
 
+const AuthWrap = ({ children }: { children: React.ReactNode }) => (
+  <AuthContext.Provider
+    value={{ user: { uuid: 'owner-1', role: 'field_reporter', capabilities: ['report:submit'] } } as never}>
+    {children}
+  </AuthContext.Provider>
+);
+const renderAsInspector = (ui: React.ReactElement) => render(<AuthWrap>{ui}</AuthWrap>);
+const mockDatabase = {};
+const mockDeleteUnsentScans = jest.fn();
+jest.mock('@/database/DatabaseProvider', () => ({
+  ...jest.requireActual('@/database/DatabaseProvider'),
+  useCaneGuardDatabase: () => mockDatabase,
+}));
+jest.mock('@/features/records/data/unsentScanDeletion', () => ({
+  deleteUnsentScans: (...args: unknown[]) => mockDeleteUnsentScans(...args),
+}));
 jest.mock('@/features/records/hooks/useRecords', () => ({
   usePaginatedScanRecords: jest.fn(() => mockRecordsState),
 }));
@@ -199,7 +218,7 @@ describe('ActivityScreen', () => {
   });
 
   it('shows one timeline with All, Reports, Visits, and Scans filters', async () => {
-    await render(<ActivityScreen />);
+    await renderAsInspector(<ActivityScreen />);
 
     expect(screen.getByTestId('activity.screen')).toBeOnTheScreen();
     expect(screen.getByRole('header')).toHaveTextContent('Activity');
@@ -222,7 +241,7 @@ describe('ActivityScreen', () => {
       notifications: [NOTIFICATION],
       unreadCount: 1,
     };
-    await render(<ActivityScreen />);
+    await renderAsInspector(<ActivityScreen />);
 
     expect(screen.queryByTestId('activity.notifications')).not.toBeOnTheScreen();
     expect(screen.queryByTestId('activity.needs-attention')).not.toBeOnTheScreen();
@@ -242,7 +261,7 @@ describe('ActivityScreen', () => {
   });
 
   it('runs one Refresh all scope that covers every eligible subsystem once', async () => {
-    await render(<ActivityScreen />);
+    await renderAsInspector(<ActivityScreen />);
     await fireEvent.press(screen.getByLabelText('Show Report status'));
 
     expect(screen.queryByLabelText('Refresh notifications')).not.toBeOnTheScreen();
@@ -263,7 +282,7 @@ describe('ActivityScreen', () => {
     mockRefreshAssignments.mockResolvedValue(false);
     mockRefresh.mockResolvedValue(false);
 
-    await render(<ActivityScreen />);
+    await renderAsInspector(<ActivityScreen />);
     await fireEvent.press(screen.getByLabelText('Show Report status'));
     await fireEvent.press(screen.getByTestId('activity.refresh-all'));
 
@@ -273,7 +292,7 @@ describe('ActivityScreen', () => {
 
   it('warns how many assigned cases this app version could not show', async () => {
     mockAssignmentsState = { ...mockAssignmentsState, skippedCount: 2 };
-    await render(<ActivityScreen />);
+    await renderAsInspector(<ActivityScreen />);
     await fireEvent.press(screen.getByLabelText('Show Report status'));
 
     expect(screen.getByTestId('activity.assignments-skipped')).toHaveTextContent(
@@ -290,7 +309,7 @@ describe('ActivityScreen', () => {
         referenceCode: `CG-2026-000${index}`,
       })),
     };
-    await render(<ActivityScreen />);
+    await renderAsInspector(<ActivityScreen />);
 
     expect(screen.queryByTestId('activity.needs-attention')).not.toBeOnTheScreen();
     expect(screen.queryByLabelText(/attention items/)).not.toBeOnTheScreen();
@@ -299,7 +318,7 @@ describe('ActivityScreen', () => {
   });
 
   it('orders history timeline by reverse chronological timestamp', async () => {
-    await render(<ActivityScreen />);
+    await renderAsInspector(<ActivityScreen />);
 
     expect(screen.getByTestId('activity.timeline')).toBeOnTheScreen();
     expect(screen.queryByTestId('activity.needs-attention')).not.toBeOnTheScreen();
@@ -325,7 +344,7 @@ describe('ActivityScreen', () => {
       data: largeHistory(300),
     };
 
-    await render(<ActivityScreen />);
+    await renderAsInspector(<ActivityScreen />);
 
     expect(screen.getByText('301 activity items')).toBeOnTheScreen();
     // Newest row is drawn, and the tail of the history stays unmounted.
@@ -340,7 +359,7 @@ describe('ActivityScreen', () => {
       data: largeHistory(300),
     };
 
-    await render(<ActivityScreen />);
+    await renderAsInspector(<ActivityScreen />);
     const firstWindow = mountedHistoryRows().map((node) => node.props.testID);
     expect(firstWindow.length).toBeLessThan(40);
 
@@ -359,7 +378,7 @@ describe('ActivityScreen', () => {
   });
 
   it('opens a cached assignment in the field validation flow', async () => {
-    await render(<ActivityScreen />);
+    await renderAsInspector(<ActivityScreen />);
 
     await fireEvent.press(screen.getByTestId(`activity.assignment.${ASSIGNMENT.id}`));
 
@@ -370,7 +389,7 @@ describe('ActivityScreen', () => {
   });
 
   it('filters assignments independently from local report and scan activity', async () => {
-    const view = await render(<ActivityScreen />);
+    const view = await renderAsInspector(<ActivityScreen />);
 
     await fireEvent.press(screen.getByTestId('activity.filter.reports'));
     expect(mockUsePaginatedScanRecords).toHaveBeenLastCalledWith(
@@ -379,7 +398,7 @@ describe('ActivityScreen', () => {
     );
 
     mockRecordsState = { ...mockRecordsState, data: [REPORT] };
-    await view.rerender(<ActivityScreen />);
+    await view.rerender(<AuthWrap><ActivityScreen /></AuthWrap>);
     expect(screen.getByLabelText('Field Report activity')).toBeOnTheScreen();
     expect(screen.queryByLabelText('Scan activity')).not.toBeOnTheScreen();
 
@@ -403,7 +422,7 @@ describe('ActivityScreen', () => {
         { ...ASSIGNMENT, id: 'assignment-2', referenceCode: 'CG-2026-0002' },
       ],
     };
-    await render(<ActivityScreen />);
+    await renderAsInspector(<ActivityScreen />);
 
     await fireEvent.press(screen.getByTestId('activity.filter.assignments'));
 
@@ -411,7 +430,7 @@ describe('ActivityScreen', () => {
   });
 
   it('opens saved activity in the existing record detail flow', async () => {
-    await render(<ActivityScreen />);
+    await renderAsInspector(<ActivityScreen />);
 
     await fireEvent.press(
       screen.getByLabelText(/Open Possible Condition: Rust report saved/),
@@ -424,7 +443,7 @@ describe('ActivityScreen', () => {
   });
 
   it('exposes the newest visible record as activity.latest-record', async () => {
-    await render(<ActivityScreen />);
+    await renderAsInspector(<ActivityScreen />);
 
     const latest = screen.getByTestId('activity.latest-record');
     expect(latest).toBeOnTheScreen();
@@ -436,10 +455,10 @@ describe('ActivityScreen', () => {
   });
 
   it('moves the latest-record target when the visible record set changes', async () => {
-    const view = await render(<ActivityScreen />);
+    const view = await renderAsInspector(<ActivityScreen />);
 
     mockRecordsState = { ...mockRecordsState, data: [SCAN] };
-    await view.rerender(<ActivityScreen />);
+    await view.rerender(<AuthWrap><ActivityScreen /></AuthWrap>);
 
     const latest = screen.getByTestId('activity.latest-record');
     expect(latest).toBeOnTheScreen();
@@ -450,7 +469,7 @@ describe('ActivityScreen', () => {
   });
 
   it('keeps search and empty states scoped to Activity', async () => {
-    const view = await render(<ActivityScreen />);
+    const view = await renderAsInspector(<ActivityScreen />);
 
     await fireEvent.changeText(screen.getByLabelText('Search activity'), 'Wawa');
     await fireEvent.press(screen.getByLabelText('Submit activity search'));
@@ -463,7 +482,7 @@ describe('ActivityScreen', () => {
       ...mockRecordsState,
       data: [],
     };
-    await view.rerender(<ActivityScreen />);
+    await view.rerender(<AuthWrap><ActivityScreen /></AuthWrap>);
     expect(screen.getByText('No matching activity')).toBeOnTheScreen();
     await fireEvent.press(screen.getByText('Clear Filters'));
     expect(mockUsePaginatedScanRecords).toHaveBeenLastCalledWith(
@@ -478,7 +497,7 @@ describe('ActivityScreen', () => {
       notifications: [NOTIFICATION],
       unreadCount: 1,
     };
-    await render(<ActivityScreen />);
+    await renderAsInspector(<ActivityScreen />);
 
     expect(screen.getByTestId('activity.timeline')).toBeOnTheScreen();
     // Status panels stay behind their taps: the list leads.
@@ -491,5 +510,72 @@ describe('ActivityScreen', () => {
     const tree = JSON.stringify(screen.toJSON());
     const order = ['testID":"activity.timeline', 'testID":"activity.refresh-scope'];
     expect([...order].sort((a, b) => tree.indexOf(a) - tree.indexOf(b))).toEqual(order);
+  });
+
+  describe('deleting unsent scans and draft reports', () => {
+    const DELETABLE: ScanRecordListItem = { ...SCAN, deletable: true };
+    const DRAFT_REPORT: ScanRecordListItem = {
+      ...SCAN,
+      deletable: true,
+      hasFieldReport: true,
+      id: 'draft-report-scan',
+      reportDraft: true,
+    };
+    const SENT: ScanRecordListItem = { ...REPORT, deletable: false };
+
+    beforeEach(() => {
+      mockDeleteUnsentScans.mockReset();
+      mockRecordsState = { ...mockRecordsState, data: [DELETABLE, DRAFT_REPORT, SENT] };
+    });
+
+    it('ticks only what can be deleted, and select all skips sent reports', async () => {
+      await renderAsInspector(<ActivityScreen />);
+      await fireEvent.press(screen.getByTestId('activity.select'));
+
+      expect(screen.getByText('0 selected')).toBeOnTheScreen();
+      expect(screen.getByTestId('records.delete-selected')).toBeDisabled();
+
+      await fireEvent.press(screen.getByTestId('activity.latest-record'));
+      expect(screen.getByText('0 selected')).toBeOnTheScreen();
+
+      await fireEvent.press(screen.getByTestId('records.select-all'));
+      expect(screen.getByText('2 selected')).toBeOnTheScreen();
+    });
+
+    it('asks first, then deletes exactly the ticked records for this owner', async () => {
+      mockDeleteUnsentScans.mockReturnValue({ deletedIds: [DELETABLE.id], refusedIds: [] });
+      await renderAsInspector(<ActivityScreen />);
+      await fireEvent.press(screen.getByTestId('activity.select'));
+      await fireEvent.press(screen.getByTestId(`activity.item.${DELETABLE.id}`));
+      await fireEvent.press(screen.getByTestId('records.delete-selected'));
+
+      expect(screen.getByTestId('activity.confirm-delete')).toHaveTextContent(/Delete 1 item\?/);
+      expect(screen.getByTestId('activity.confirm-delete')).toHaveTextContent(/cannot be undone/);
+      expect(mockDeleteUnsentScans).not.toHaveBeenCalled();
+
+      await fireEvent.press(screen.getByTestId('activity.confirm-delete.confirm'));
+
+      expect(mockDeleteUnsentScans).toHaveBeenCalledWith(mockDatabase, 'owner-1', [DELETABLE.id]);
+      expect(mockRefresh).toHaveBeenCalled();
+      expect(screen.queryByTestId('records.selection-bar')).toBeNull();
+    });
+
+    it('deletes nothing when the confirmation is cancelled', async () => {
+      await renderAsInspector(<ActivityScreen />);
+      await fireEvent.press(screen.getByTestId('activity.select'));
+      await fireEvent.press(screen.getByTestId('records.select-all'));
+      await fireEvent.press(screen.getByTestId('records.delete-selected'));
+      await fireEvent.press(screen.getByTestId('activity.confirm-delete.cancel'));
+
+      expect(mockDeleteUnsentScans).not.toHaveBeenCalled();
+      expect(screen.getByText('2 selected')).toBeOnTheScreen();
+    });
+
+    it('opens a record on press when not selecting', async () => {
+      await renderAsInspector(<ActivityScreen />);
+      await fireEvent.press(screen.getByTestId(`activity.item.${DELETABLE.id}`));
+
+      expect(mockRouterPush).toHaveBeenCalled();
+    });
   });
 });

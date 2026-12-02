@@ -17,6 +17,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppButton } from '@/components/ui/AppButton';
 import { BrandedScreenHeader } from '@/components/ui/BrandedScreenHeader';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { RecordCard } from '@/components/ui/RecordCard';
 import {
@@ -31,6 +32,10 @@ import {
   FARMER_SCAN_STATES,
   type FarmerScanState,
 } from '@/features/records/domain/scanState';
+import { useAuth } from '@/features/auth/hooks/useAuth';
+import { RecordSelectionBar } from '@/features/records/components/RecordSelectionBar';
+import { useDeleteSelectedRecords } from '@/features/records/hooks/useDeleteSelectedRecords';
+import { useRecordSelection } from '@/features/records/hooks/useRecordSelection';
 import { usePaginatedScanRecords } from '@/features/records/hooks/useRecords';
 import { possibleConditionLine } from '@/features/records/components/possibleConditionLine';
 import { useFarmerScans } from '@/features/records/hooks/useScanStates';
@@ -64,6 +69,13 @@ export default function MyScansScreen() {
     DEFAULT_RECORD_PAGE_SIZE,
   );
   const { states, threads, status: threadStatus, refresh: refreshThreads } = useFarmerScans();
+  const { user } = useAuth();
+  const selection = useRecordSelection();
+  const deleteCopy = copy.deleteRecords;
+  const deletion = useDeleteSelectedRecords(user?.uuid ?? null, deleteCopy, () => {
+    selection.exit();
+    void records.refresh({ force: true });
+  });
   const stateLabel = useCallback(
     (state: FarmerScanState) => copy[STATE_COPY_KEY[state]],
     [copy],
@@ -88,6 +100,12 @@ export default function MyScansScreen() {
     ...FARMER_SCAN_STATES.map((state) => ({ key: state, label: stateLabel(state) })),
   ];
 
+  const deletableIds = useMemo(
+    () => visible.filter((record) => record.deletable === true).map((record) => record.id),
+    [visible],
+  );
+  const { active: selecting, selected, toggle } = selection;
+
   const renderItem = useCallback(
     ({ item }: ListRenderItemInfo<ScanRecordListItem>) => {
       const state = states.get(item.id);
@@ -102,17 +120,28 @@ export default function MyScansScreen() {
               openLabel: copy.openScan,
               result: possibleConditionLine(farmerCopy, item.predictedLabel),
             }}
+            selection={
+              selecting
+                ? {
+                    deletable: item.deletable === true,
+                    lockedLabel: deleteCopy.locked,
+                    selected: selected.has(item.id),
+                  }
+                : undefined
+            }
             onPress={() =>
-              router.push({
-                pathname: '/record-details',
-                params: { id: item.id },
-              } as unknown as Href)
+              selecting
+                ? toggle(item.id)
+                : router.push({
+                    pathname: '/record-details',
+                    params: { id: item.id },
+                  } as unknown as Href)
             }
           />
         </View>
       );
     },
-    [copy, farmerCopy, language, stateLabel, states],
+    [copy, deleteCopy.locked, farmerCopy, language, selected, selecting, stateLabel, states, toggle],
   );
 
   const submitSearch = () => setSubmittedSearch(searchInput.trim());
@@ -234,6 +263,25 @@ export default function MyScansScreen() {
           );
         })}
       </ScrollView>
+ {selecting ? (
+        <RecordSelectionBar
+          copy={deleteCopy}
+          selectedCount={selected.size}
+          deletableCount={deletableIds.length}
+          onSelectAll={() => selection.selectAll(deletableIds)}
+          onClear={selection.clear}
+          onDelete={deletion.ask}
+          onCancel={selection.exit}
+        />
+      ) : visible.length > 0 ? (
+        <AppButton
+          testID="my-scans.select"
+          variant="secondary"
+          leadingIcon="check-square"
+          onPress={selection.enter}>
+          {deleteCopy.select}
+        </AppButton>
+      ) : null}
       {status ?? (
         <Text testID="my-scans.count" style={[styles.count, { color: theme.textSecondary }]}>
           {visible.length === 1
@@ -275,6 +323,7 @@ export default function MyScansScreen() {
             data={visible}
             ItemSeparatorComponent={TimelineSeparator}
             keyExtractor={(item) => item.id}
+            extraData={selection.selected}
             keyboardShouldPersistTaps="handled"
             ListFooterComponent={footer}
             ListHeaderComponent={header}
@@ -282,6 +331,20 @@ export default function MyScansScreen() {
             showsVerticalScrollIndicator={false}
           />
         </KeyboardAvoidingView>
+        <ConfirmDialog
+          visible={deletion.confirming}
+          overlay
+          destructive
+          busy={deletion.busy}
+          busyLabel={deleteCopy.deleting}
+          title={deleteCopy.confirmTitle(selected.size)}
+          message={deleteCopy.confirmMessage(selected.size)}
+          confirmLabel={deleteCopy.confirmAction}
+          cancelLabel={deleteCopy.cancel}
+          onConfirm={() => deletion.confirm([...selected])}
+          onCancel={deletion.cancel}
+          testID="my-scans.confirm-delete"
+        />
       </View>
     </SafeAreaView>
   );

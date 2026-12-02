@@ -67,11 +67,6 @@ jest.mock('@/features/records/hooks/useRecords', () => ({
   useScanRecordDetails: () => ({ data: mockScanCardRecord, loading: false, errorMessage: null }),
 }));
 
-const mockMarkScanSavedForReport = jest.fn();
-jest.mock('@/features/records/data/scanRecordRepository', () => ({
-  markScanSavedForReport: (...args: unknown[]) => mockMarkScanSavedForReport(...args),
-}));
-
 jest.mock('@/features/records/hooks/useSaveCompletedScan', () => ({
   useSaveCompletedScan: () => mockSaveRecordState,
 }));
@@ -210,8 +205,6 @@ function findRenderedParent(
 describe('AnalysisResultScreen', () => {
   beforeEach(() => {
     mockSaveRecord.mockReset();
-    mockMarkScanSavedForReport.mockReset();
-    mockDraftValue.ownerIdentity = null;
     mockUserRole = 'field_reporter';
     mockSaveRecordError = null;
     mockSaveRecordState = {
@@ -701,35 +694,6 @@ describe('AnalysisResultScreen', () => {
     });
     expect(mockDispatch).not.toHaveBeenCalledWith({ type: 'RESET_SCAN' });
     expect(screen.getByTestId('scan.result-screen')).toBeOnTheScreen();
-  });
-
-  it('flags a scan saved only to start a report, so discarding that report can drop it', async () => {
-    mockDraftValue.ownerIdentity = 'user-1' as never;
-    mockSaveRecord.mockResolvedValue({ id: '2b4666c0-ad10-4d0d-a233-cf9f8ef73ed2' });
-
-    await renderResult(createCompletedState('rust', ['rust']));
-    await fireEvent.press(screen.getByLabelText('Report this scan to the office'));
-
-    expect(mockMarkScanSavedForReport).toHaveBeenCalledWith(
-      expect.anything(),
-      '2b4666c0-ad10-4d0d-a233-cf9f8ef73ed2',
-      'user-1',
-    );
-  });
-
-  it('never flags a scan the user already saved on its own', async () => {
-    mockDraftValue.ownerIdentity = 'user-1' as never;
-    mockSaveRecordState = {
-      ...mockSaveRecordState,
-      status: 'saved',
-      recordId: '2b4666c0-ad10-4d0d-a233-cf9f8ef73ed2',
-    };
-
-    await renderResult(createCompletedState('rust', ['rust']));
-    await fireEvent.press(screen.getByLabelText('Report this scan to the office'));
-
-    expect(mockMarkScanSavedForReport).not.toHaveBeenCalled();
-    expect(mockRouterPush).toHaveBeenCalled();
   });
 
   it('keeps the result on screen after saving and finalizes it only when left', async () => {

@@ -36,6 +36,11 @@ type RecordCardProps = {
    * label in their language.
    */
   farmerText?: { language: FarmerLanguage; openLabel: string; result: string };
+  /**
+   * Checklist mode: the card shows a tick box and a press toggles it. A card
+   * that cannot be deleted shows a lock and ignores the press.
+   */
+  selection?: { deletable: boolean; lockedLabel: string; selected: boolean };
   testID?: string;
 };
 
@@ -51,6 +56,7 @@ export function RecordCard({
   onPress,
   record,
   scanState,
+  selection,
   testID,
 }: RecordCardProps) {
   const theme = useTheme();
@@ -69,13 +75,21 @@ export function RecordCard({
 
   return (
     <Pressable
-      accessibilityRole="button"
+      accessibilityRole={selection ? 'checkbox' : 'button'}
+      accessibilityState={
+        selection ? { checked: selection.selected, disabled: !selection.deletable } : undefined
+      }
       accessibilityLabel={
-        farmerText
-          ? `${farmerText.openLabel}: ${farmerText.result}, ${savedAt}`
-          : `Open ${getResultLabel(record.predictedLabel)} ${itemLabel} saved ${savedAt}`
+        selection
+          ? `${farmerText ? farmerText.result : getResultLabel(record.predictedLabel)}, ${savedAt}${
+              selection.deletable ? '' : `. ${selection.lockedLabel}`
+            }`
+          : farmerText
+            ? `${farmerText.openLabel}: ${farmerText.result}, ${savedAt}`
+            : `Open ${getResultLabel(record.predictedLabel)} ${itemLabel} saved ${savedAt}`
       }
       testID={testID}
+      disabled={selection ? !selection.deletable : false}
       onPress={onPress}
       style={({ pressed }) => [
         styles.card,
@@ -84,7 +98,17 @@ export function RecordCard({
           borderColor: theme.border,
         },
         pressed && styles.pressed,
+        selection && !selection.deletable && styles.locked,
       ]}>
+      {selection ? (
+        <View style={styles.tick}>
+          <Feather
+            name={selection.deletable ? (selection.selected ? 'check-square' : 'square') : 'lock'}
+            size={22}
+            color={selection.selected ? theme.primary : theme.textSecondary}
+          />
+        </View>
+      ) : null}
       <View
         style={[styles.thumbnail, { backgroundColor: theme.surfaceMuted }]}>
         {imageUnavailable ? (
@@ -278,6 +302,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   image: { width: '100%', height: '100%' },
+  tick: { alignSelf: 'center' },
   main: { flex: 1, gap: Spacing.sm },
   activityType: {
     alignSelf: 'flex-start',
@@ -319,4 +344,5 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   pressed: { opacity: 0.75 },
+  locked: { opacity: 0.6 },
 });

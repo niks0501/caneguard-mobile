@@ -10,6 +10,7 @@ import {
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { AuthProvider } from '@/features/auth/providers/AuthProvider';
 import {
+  claimAppPinForUser,
   clearAppPin,
   hasAppPinConfigured,
   saveAppPin,
@@ -24,6 +25,7 @@ import {
   getLocalLockMode,
   hasPersistedMobileSession,
   readPersistedMobileSession,
+  savePersistedLockMode,
   savePersistedMobileSession,
 } from '@/features/auth/services/tokenStore';
 import type { MobileSession } from '@/features/auth/types';
@@ -54,6 +56,7 @@ jest.mock('@/features/auth/services/biometricAuth', () => ({
 jest.mock('@/features/auth/services/appPinAuth', () => ({
   APP_PIN_LENGTH: 4,
   APP_PIN_MAX_ATTEMPTS: 5,
+  claimAppPinForUser: jest.fn(async () => 'owned'),
   clearAppPin: jest.fn(async () => undefined),
   hasAppPinConfigured: jest.fn(async () => false),
   isValidAppPin: (pin: string) => /^\d{4}$/.test(pin),
@@ -75,6 +78,7 @@ jest.mock('@/features/auth/services/tokenStore', () => ({
   markMobileLoginCompleted: jest.fn(async () => undefined),
   readPersistedMobileSession: jest.fn(async () => null),
   readProtectedMobileSession: jest.fn(async () => null),
+  savePersistedLockMode: jest.fn(async () => undefined),
   savePersistedMobileSession: jest.fn(async () => undefined),
   saveProtectedMobileSession: jest.fn(async () => undefined),
 }));
@@ -128,6 +132,7 @@ describe('AuthProvider Option C (role-aware offline persistence & Quick PIN)', (
     });
     jest.mocked(authenticateWithDeviceCredential).mockResolvedValue({ success: true });
     jest.mocked(logoutMobile).mockResolvedValue(undefined);
+    jest.mocked(claimAppPinForUser).mockResolvedValue('owned');
   });
 
   it('auto-persists a farmer session with lockMode="none" on a no-lock phone with 0 prompts', async () => {
@@ -184,6 +189,76 @@ describe('AuthProvider Option C (role-aware offline persistence & Quick PIN)', (
     expect(verifyMobileSession).not.toHaveBeenCalled();
   });
 
+  it('persists lock-mode changes in farmer offline grace without a bearer token', async () => {
+    jest.mocked(hasPersistedMobileSession).mockResolvedValueOnce(true);
+    jest.mocked(getLocalLockMode).mockResolvedValueOnce('none');
+    jest.mocked(readPersistedMobileSession).mockResolvedValueOnce({
+      farmerOfflineGrace: true,
+      session: { ...FARMER_SESSION, token: '' },
+    });
+
+    const { result } = await renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.farmerOfflineGrace).toBe(true));
+
+    await act(async () => {
+      await expect(result.current.setupAppPin('2580')).resolves.toBe(true);
+    });
+    expect(saveAppPin).toHaveBeenCalledWith('2580', 'farmer-uuid');
+    expect(savePersistedLockMode).toHaveBeenLastCalledWith('app-pin');
+    expect(savePersistedMobileSession).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await expect(result.current.disableLocalLock()).resolves.toBe(true);
+    });
+    expect(savePersistedLockMode).toHaveBeenLastCalledWith('none');
+    expect(clearAppPin).toHaveBeenCalled();
+    expect(result.current.localLockMode).toBe('none');
+  });
+
+  it('does not clear the PIN when the offline-grace lock mode could not be saved', async () => {
+    jest.mocked(hasPersistedMobileSession).mockResolvedValueOnce(true);
+    jest.mocked(getLocalLockMode).mockResolvedValueOnce('app-pin');
+    jest.mocked(hasAppPinConfigured).mockResolvedValue(true);
+    jest.mocked(readPersistedMobileSession).mockResolvedValueOnce({
+      farmerOfflineGrace: true,
+      session: { ...FARMER_SESSION, token: '' },
+    });
+    jest.mocked(savePersistedLockMode).mockRejectedValueOnce(new Error('store down'));
+
+    const { result } = await renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.requiresAppPinUnlock).toBe(true));
+    await act(async () => {
+      await result.current.unlockWithAppPin?.('2580');
+    });
+    await waitFor(() => expect(result.current.farmerOfflineGrace).toBe(true));
+
+    await act(async () => {
+      await expect(result.current.disableLocalLock()).resolves.toBe(false);
+    });
+    expect(clearAppPin).not.toHaveBeenCalled();
+  });
+
+  it('claims the Quick PIN for the signing-in account so another account cannot inherit it', async () => {
+    jest.mocked(loginMobile).mockResolvedValueOnce(INSPECTOR_SESSION);
+    jest.mocked(verifyMobileSession).mockResolvedValueOnce(INSPECTOR_SESSION.user);
+    jest.mocked(claimAppPinForUser).mockImplementationOnce(async () => {
+      // The other account's PIN is cleared, so none remains for this account.
+      jest.mocked(hasAppPinConfigured).mockResolvedValue(false);
+      return 'cleared';
+    });
+    jest.mocked(hasAppPinConfigured).mockResolvedValue(true);
+
+    const { result } = await renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.status).toBe('unauthenticated'));
+    await act(async () => {
+      await expect(result.current.login('ana@office.test', 'pw')).resolves.toBe(true);
+    });
+
+    expect(claimAppPinForUser).toHaveBeenCalledWith('inspector-uuid', { migrateLegacy: false });
+    expect(result.current.needsInitialPinSetup).toBe(true);
+    expect(result.current.localLockMode).toBe('none');
+  });
+
   it('auto-persists an inspector on a no-lock phone and triggers one-step Quick PIN setup', async () => {
     jest.mocked(loginMobile).mockResolvedValueOnce(INSPECTOR_SESSION);
     jest.mocked(verifyMobileSession).mockResolvedValueOnce(INSPECTOR_SESSION.user);
@@ -204,7 +279,7 @@ describe('AuthProvider Option C (role-aware offline persistence & Quick PIN)', (
     await act(async () => {
       await expect(result.current.setupAppPin('2580')).resolves.toBe(true);
     });
-    expect(saveAppPin).toHaveBeenCalledWith('2580');
+    expect(saveAppPin).toHaveBeenCalledWith('2580', 'inspector-uuid');
     expect(savePersistedMobileSession).toHaveBeenLastCalledWith(
       expect.objectContaining({ token: INSPECTOR_SESSION.token }),
       'app-pin',

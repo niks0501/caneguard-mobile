@@ -15,7 +15,11 @@ interface StoredAppPinRecord {
   salt: string;
   hash: string;
   failedAttempts: number;
+  /** Owner of the PIN. Absent on records written before PINs were account-scoped. */
+  userUuid?: string;
 }
+
+export type AppPinOwnership = 'none' | 'owned' | 'migrated' | 'cleared';
 
 export type AppPinVerifyResult =
   | { success: true }
@@ -87,6 +91,9 @@ function parsePinRecord(raw: string | null): StoredAppPinRecord | null {
     ) {
       return null;
     }
+    if (parsed.userUuid !== undefined && (typeof parsed.userUuid !== 'string' || parsed.userUuid === '')) {
+      return null;
+    }
     return parsed as StoredAppPinRecord;
   } catch {
     return null;
@@ -102,7 +109,7 @@ export async function hasAppPinConfigured(): Promise<boolean> {
   }
 }
 
-export async function saveAppPin(pin: string): Promise<void> {
+export async function saveAppPin(pin: string, userUuid?: string): Promise<void> {
   if (!isValidAppPin(pin)) {
     throw new AppPinStoreError('Enter a 4-digit PIN.');
   }
@@ -114,6 +121,7 @@ export async function saveAppPin(pin: string): Promise<void> {
       salt,
       hash,
       failedAttempts: 0,
+      ...(userUuid ? { userUuid } : {}),
     };
     await SecureStore.setItemAsync(
       APP_PIN_KEY,
@@ -125,6 +133,49 @@ export async function saveAppPin(pin: string): Promise<void> {
       throw error;
     }
     throw new AppPinStoreError();
+  }
+}
+
+/**
+ * Binds the stored Quick PIN to the signed-in account. A PIN that belongs to a
+ * different account is cleared (the caller then falls back to password
+ * sign-in); an unscoped record from an older app version is taken as the
+ * current user's and migrated in place when the owner is known (the PIN-unlock
+ * path, where the stored session names the user). Pass `migrateLegacy: false`
+ * where the owner is unknown, such as a password sign-in: the record is cleared.
+ */
+export async function claimAppPinForUser(
+  userUuid: string,
+  options: { migrateLegacy?: boolean } = {},
+): Promise<AppPinOwnership> {
+  let record: StoredAppPinRecord | null;
+  try {
+    record = parsePinRecord(await SecureStore.getItemAsync(APP_PIN_KEY, PIN_STORE_OPTIONS));
+  } catch {
+    return 'none';
+  }
+  if (!record) return 'none';
+  if (record.userUuid === userUuid) return 'owned';
+  if (record.userUuid !== undefined) {
+    await clearAppPin();
+    return 'cleared';
+  }
+  if (options.migrateLegacy === false) {
+    // A password sign-in cannot tell whose unscoped PIN this is; drop it rather
+    // than let this account inherit it. Password sign-in is never blocked.
+    await clearAppPin();
+    return 'cleared';
+  }
+  try {
+    await SecureStore.setItemAsync(
+      APP_PIN_KEY,
+      JSON.stringify({ ...record, userUuid }),
+      PIN_STORE_OPTIONS,
+    );
+    return 'migrated';
+  } catch {
+    // The record stays unscoped and is claimed again on the next read.
+    return 'owned';
   }
 }
 

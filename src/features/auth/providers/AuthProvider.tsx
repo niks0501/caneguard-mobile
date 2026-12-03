@@ -24,6 +24,7 @@ import {
   verifyMobileSession,
 } from '@/features/auth/api/mobileAuthApi';
 import {
+  claimAppPinForUser,
   clearAppPin,
   hasAppPinConfigured,
   saveAppPin,
@@ -49,6 +50,7 @@ import {
   markMobileLoginCompleted,
   readPersistedMobileSession,
   readProtectedMobileSession,
+  savePersistedLockMode,
   savePersistedMobileSession,
   saveProtectedMobileSession,
   StoredSessionExpiredError,
@@ -237,6 +239,26 @@ export function AuthProvider({ children }: PropsWithChildren) {
       }
     },
     [],
+  );
+
+  /**
+   * Stores a lock-mode change. With a live bearer token the whole session is
+   * re-saved; in farmer offline grace (no token) only the mode is written, so
+   * the choice still survives a cold start.
+   */
+  const persistLockMode = useCallback(
+    async (activeSession: MobileSession, mode: LocalLockMode): Promise<void> => {
+      if (
+        (farmerOfflineGraceRef.current || !activeSession.token) &&
+        typeof savePersistedLockMode === 'function'
+      ) {
+        await savePersistedLockMode(mode);
+        return;
+      }
+      if (farmerOfflineGraceRef.current || !activeSession.token) return;
+      await persistSession(activeSession, mode);
+    },
+    [persistSession],
   );
 
   /**
@@ -894,6 +916,13 @@ export function AuthProvider({ children }: PropsWithChildren) {
         if (capability) {
           setBiometricCapability(capability);
         }
+        // A Quick PIN belongs to one account: a different user signing in on
+        // this phone must not inherit it.
+        if (typeof claimAppPinForUser === 'function') {
+          await claimAppPinForUser(nextSession.user.uuid, { migrateLegacy: false }).catch(
+            () => 'none' as const,
+          );
+        }
         const pinReady =
           typeof hasAppPinConfigured === 'function'
             ? await hasAppPinConfigured().catch(() => false)
@@ -1095,6 +1124,15 @@ export function AuthProvider({ children }: PropsWithChildren) {
           await clearLocalSession('The stored session could not be restored. Sign in with your password.');
           return false;
         }
+        if (typeof claimAppPinForUser === 'function') {
+          const ownership = await claimAppPinForUser(storedResult.session.user.uuid).catch(
+            () => 'none' as const,
+          );
+          if (ownership === 'cleared') {
+            await clearLocalSession('This Quick PIN belongs to another account. Sign in with your password.');
+            return false;
+          }
+        }
         setLocalLockMode('app-pin');
         setAppPinConfigured(true);
         setRequiresAppPinUnlock(false);
@@ -1139,10 +1177,8 @@ export function AuthProvider({ children }: PropsWithChildren) {
       setBiometricLoading(true);
       setErrorMessage(null);
       try {
-        await saveAppPin(pin);
-        if (!farmerOfflineGraceRef.current && activeSession.token) {
-          await persistSession(activeSession, 'app-pin');
-        }
+        await saveAppPin(pin, activeSession.user.uuid);
+        await persistLockMode(activeSession, 'app-pin');
         setLocalLockMode('app-pin');
         setBiometricEnabled(false);
         setAppPinConfigured(true);
@@ -1161,7 +1197,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
         setBiometricLoading(false);
       }
     },
-    [persistSession],
+    [persistLockMode],
   );
 
   const enableBiometricUnlock = useCallback((): Promise<boolean> => {
@@ -1184,7 +1220,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
           setErrorMessage(unlock.message);
           return false;
         }
-        await persistSession(activeSession, 'device');
+        await persistLockMode(activeSession, 'device');
         if (typeof clearAppPin === 'function') {
           await clearAppPin().catch(() => undefined);
         }
@@ -1219,7 +1255,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       },
     );
     return operation;
-  }, [persistSession]);
+  }, [persistLockMode]);
 
   /**
    * OFF-05: Turn off local App Lock (device lock or 4-digit Quick PIN) locally
@@ -1244,11 +1280,11 @@ export function AuthProvider({ children }: PropsWithChildren) {
           return false;
         }
       }
+      // Persist the new mode before dropping the PIN, so a failed write can
+      // never leave `app-pin` stored with no PIN to unlock it.
+      await persistLockMode(activeSession, 'none');
       if (typeof clearAppPin === 'function') {
         await clearAppPin().catch(() => undefined);
-      }
-      if (!farmerOfflineGraceRef.current && activeSession.token) {
-        await persistSession(activeSession, 'none');
       }
       setLocalLockMode('none');
       setBiometricEnabled(false);
@@ -1262,7 +1298,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
     } finally {
       setBiometricLoading(false);
     }
-  }, [persistSession]);
+  }, [persistLockMode]);
 
   const dismissInitialPinSetup = useCallback(() => {
     setNeedsInitialPinSetup(false);
@@ -1667,6 +1703,7 @@ function computeSessionState(
       deviceNow,
     ),
     liveVerifiedAt,
+    account: session?.user ?? null,
     revocation,
     status,
     verification,

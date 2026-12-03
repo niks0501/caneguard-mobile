@@ -106,7 +106,8 @@ describe('listUnfinishedDrafts', () => {
     await deleteFieldReportDraft(database, reportId, OWNER, { deleteImage: jest.fn() });
 
     expect(await listUnfinishedDrafts(database, OWNER)).toEqual([]);
-    expect(native.prepare('SELECT COUNT(*) AS n FROM scan_records WHERE id = ?').get(SCAN_ID)).toEqual({ n: 0 });
+    // The independently saved scan stays unless the discard opts in to delete it.
+    expect(native.prepare('SELECT COUNT(*) AS n FROM scan_records WHERE id = ?').get(SCAN_ID)).toEqual({ n: 1 });
   });
 
   it('lists a plot the office does not have yet, including queued and retrying work', async () => {

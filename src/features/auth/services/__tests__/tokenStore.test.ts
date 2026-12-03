@@ -11,6 +11,7 @@ import {
   markMobileLoginCompleted,
   readPersistedMobileSession,
   readProtectedMobileSession,
+  savePersistedLockMode,
   savePersistedMobileSession,
   saveProtectedMobileSession,
   SecureSessionStoreError,
@@ -385,5 +386,44 @@ describe('mobile secure session store', () => {
         plainOptions,
       );
     });
+  });
+
+  it('persists a lock-mode change without a session write and keeps the stored session readable', async () => {
+    await savePersistedMobileSession(SESSION, 'none');
+    const stored = mockSecureStoreValues.get('caneguard.mobile.session.protected.v1');
+
+    await savePersistedLockMode('app-pin');
+    expect(mockSecureStoreValues.get('caneguard.mobile.local-lock-mode.v1')).toBe('app-pin');
+    expect(mockSecureStoreValues.get('caneguard.mobile.session.protected.v1')).toBe(stored);
+
+    await savePersistedLockMode('none');
+    expect(mockSecureStoreValues.get('caneguard.mobile.local-lock-mode.v1')).toBe('none');
+    await expect(getLocalLockMode()).resolves.toBe('none');
+    const restored = await readPersistedMobileSession();
+    expect(restored?.session.user.uuid).toBe('server-user-uuid');
+  });
+
+  it('moves an OS-auth-bound session to plain storage when its lock is turned off', async () => {
+    jest.mocked(getBiometricCapability).mockResolvedValueOnce({
+      deviceCredentialAvailable: false,
+      status: 'available',
+      strongBiometricsAvailable: true,
+    });
+    await savePersistedMobileSession(SESSION, 'device');
+    jest.mocked(getBiometricCapability).mockResolvedValue({
+      deviceCredentialAvailable: false,
+      status: 'available',
+      strongBiometricsAvailable: true,
+    });
+    const stored = mockSecureStoreValues.get('caneguard.mobile.session.protected.v1');
+
+    await savePersistedLockMode('none');
+
+    expect(mockSet).toHaveBeenCalledWith(
+      'caneguard.mobile.session.protected.v1',
+      stored,
+      { keychainAccessible: 'device-only' },
+    );
+    expect(mockSecureStoreValues.get('caneguard.mobile.local-lock-mode.v1')).toBe('none');
   });
 });

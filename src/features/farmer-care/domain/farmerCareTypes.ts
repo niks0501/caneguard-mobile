@@ -17,8 +17,13 @@ export type FarmerInquiryRemoteStatus = 'new' | 'reviewing' | 'replied';
 export interface FarmerInquiryReply {
   id: string;
   kind: 'advice' | 'note';
+  /** Combined text; the fallback when neither structured field is present. */
   body: string;
   advisoryTitle: string | null;
+  /** Frozen advisory wording. Absent or null for a note-only or legacy reply. */
+  advisoryContent?: string | null;
+  /** The officer's own note. Absent or null when none was written or for a legacy reply. */
+  officerNote?: string | null;
   createdAt: string | null;
 }
 

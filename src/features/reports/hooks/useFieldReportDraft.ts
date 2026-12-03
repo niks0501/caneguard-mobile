@@ -766,7 +766,7 @@ export function useFieldReportDraft(
     [finalizeWithOutcome],
   );
 
-  const discardDraft = useCallback(async (): Promise<boolean> => {
+  const discardDraft = useCallback(async (options: { alsoDeleteScan?: boolean } = {}): Promise<boolean> => {
     const current = getFlow().data;
     if (
       !current ||
@@ -778,7 +778,9 @@ export function useFieldReportDraft(
       return false;
     }
     try {
-      await deleteFieldReportDraft(database, current.id, user.uuid);
+      await deleteFieldReportDraft(database, current.id, user.uuid, {
+        alsoDeleteScan: options.alsoDeleteScan === true,
+      });
       if (isCurrentInput()) {
         send({ type: 'DISCARDED' });
       }

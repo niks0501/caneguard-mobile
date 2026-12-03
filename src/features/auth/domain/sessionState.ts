@@ -177,6 +177,11 @@ export interface SessionStateInput {
   assessment: GrantAssessment;
   /** Server-time estimate of the /me that last confirmed this live session, if any. */
   liveVerifiedAt: string | null;
+  /**
+   * The signed-in account as the server last described it. A verified
+   * `field_reporter` with no capabilities has lost its pilot-district access.
+   */
+  account?: { role: string; capabilities?: readonly string[] } | null;
   revocation: RevocationReason | null;
   status: AuthStatus;
   verification: SessionVerificationStatus;
@@ -200,6 +205,14 @@ export function deriveSessionState(input: SessionStateInput): SessionState {
   if (input.verification === 'verified') {
     const at = input.liveVerifiedAt;
     if (at === null) return { kind: 'checking' };
+    // /me clears the stored revocation notice, but an inspector whose verified
+    // list is empty has no access to authoring or visits: never show it as ready.
+    if (
+      input.account?.role === 'field_reporter' &&
+      (input.account.capabilities?.length ?? 0) === 0
+    ) {
+      return { kind: 'revoked', reason: 'capability-revoked' };
+    }
     // A warm session cannot outlive the window: the same 72 h bound applies.
     // A grant that never existed or belongs to someone else says nothing here.
     if (assessment.ok || assessment.reason === 'none' || assessment.reason === 'foreign') {

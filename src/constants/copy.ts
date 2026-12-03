@@ -1254,6 +1254,8 @@ export type FarmerCopyBlock = {
       looking: string;
       advice: string;
       officeSays: string;
+      replyAdviceLabel: string;
+      replyNoteLabel: string;
       failed: string;
       askAgain: string;
       removeUnsent: string;
@@ -1926,6 +1928,8 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         looking: 'The office is looking at your photo.',
         advice: 'The office replied.',
         officeSays: 'From the office',
+        replyAdviceLabel: 'Advice',
+        replyNoteLabel: 'Note from the officer',
         failed: 'This question could not be sent. You can ask again.',
         askAgain: 'Ask again',
         removeUnsent: 'Remove this question',
@@ -2598,6 +2602,8 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         looking: 'Tinitingnan ng opisina ang larawan mo.',
         advice: 'Sumagot na ang opisina.',
         officeSays: 'Mula sa opisina',
+        replyAdviceLabel: 'Payo',
+        replyNoteLabel: 'Tala mula sa opisyal',
         failed: 'Hindi naipadala ang tanong na ito. Maaari kang magtanong muli.',
         askAgain: 'Magtanong muli',
         removeUnsent: 'Alisin ang tanong na ito',

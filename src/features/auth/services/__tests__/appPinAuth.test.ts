@@ -5,6 +5,7 @@ import * as SecureStore from 'expo-secure-store';
 import {
   APP_PIN_MAX_ATTEMPTS,
   AppPinStoreError,
+  claimAppPinForUser,
   clearAppPin,
   hasAppPinConfigured,
   isValidAppPin,
@@ -103,5 +104,41 @@ describe('appPinAuth (4-digit CaneGuard Quick PIN)', () => {
       'caneguard.mobile.app-pin.v1',
       { keychainAccessible: 'device-only' },
     );
+  });
+
+  describe('account scoping', () => {
+    const KEY = 'caneguard.mobile.app-pin.v1';
+
+    it('stores the owner uuid and keeps it for the same account', async () => {
+      await saveAppPin('2580', 'user-a');
+      expect(JSON.parse(mockStore.get(KEY) ?? '{}').userUuid).toBe('user-a');
+      await expect(claimAppPinForUser('user-a')).resolves.toBe('owned');
+      await expect(verifyAppPin('2580')).resolves.toEqual({ success: true });
+    });
+
+    it('clears a PIN that belongs to a different account', async () => {
+      await saveAppPin('2580', 'user-a');
+      await expect(claimAppPinForUser('user-b')).resolves.toBe('cleared');
+      await expect(hasAppPinConfigured()).resolves.toBe(false);
+    });
+
+    it('migrates an unscoped legacy PIN to the current user and keeps it working', async () => {
+      await saveAppPin('2580');
+      expect(JSON.parse(mockStore.get(KEY) ?? '{}').userUuid).toBeUndefined();
+      await expect(claimAppPinForUser('user-a')).resolves.toBe('migrated');
+      expect(JSON.parse(mockStore.get(KEY) ?? '{}').userUuid).toBe('user-a');
+      await expect(verifyAppPin('2580')).resolves.toEqual({ success: true });
+      await expect(claimAppPinForUser('user-b')).resolves.toBe('cleared');
+    });
+
+    it('clears an unscoped legacy PIN instead of migrating it when the owner is unknown', async () => {
+      await saveAppPin('2580');
+      await expect(claimAppPinForUser('user-b', { migrateLegacy: false })).resolves.toBe('cleared');
+      await expect(hasAppPinConfigured()).resolves.toBe(false);
+    });
+
+    it('reports none when no PIN is stored', async () => {
+      await expect(claimAppPinForUser('user-a')).resolves.toBe('none');
+    });
   });
 });

@@ -161,6 +161,9 @@ export function normalizeFinalizeFieldReportInput(
   farmerUserName?: string | null;
   farmerUserBarangay?: string | null;
   mismatchReported: boolean | null;
+  /** Present only when the caller supplied them; omitted keeps the stored region. */
+  municipality?: string;
+  province?: string;
   reporterObservationText: string | null;
   reporterSuspectedCondition: string | null;
   submittedAt: string;
@@ -168,7 +171,13 @@ export function normalizeFinalizeFieldReportInput(
   updatedAt: string;
 } {
   validateUtcTimestamp(input.submittedAt);
-  const values = normalizeFieldReportDraftInput(input);
+  // A blank region means "not chosen": keep what the draft already stores
+  // rather than rejecting the finalize or overwriting it with nothing.
+  const values = normalizeFieldReportDraftInput({
+    ...input,
+    province: input.province?.trim() ? input.province : undefined,
+    municipality: input.municipality?.trim() ? input.municipality : undefined,
+  });
   const areaMeasurement = validateMeasurementPairing(
     input.affectedAreaMeasurement ??
       resolveMeasurementProvenance(input.affectedAreaHectares),
@@ -210,6 +219,8 @@ export function normalizeFinalizeFieldReportInput(
           farmerUserBarangay: values.farmerUserBarangay ?? null,
         }),
     mismatchReported: values.mismatchReported ?? null,
+    ...(values.municipality === undefined ? {} : { municipality: values.municipality }),
+    ...(values.province === undefined ? {} : { province: values.province }),
     reporterObservationText: values.reporterObservationText ?? null,
     reporterSuspectedCondition: values.reporterSuspectedCondition ?? null,
     submittedAt: input.submittedAt,

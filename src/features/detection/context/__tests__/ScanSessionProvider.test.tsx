@@ -8,6 +8,7 @@ import {
   ScanSessionProvider,
   useScanDraft,
 } from '@/features/detection/context/ScanSessionProvider';
+import { isLiveScanImage } from '@/features/records/services/liveScanImages';
 import { useScanSession } from '@/features/detection/context/useScanSession';
 import type { MobileSession } from '@/features/auth/types';
 
@@ -279,12 +280,15 @@ describe('ScanSessionProvider', () => {
     await waitFor(() => expect(screen.getByText('draft:idle')).toBeOnTheScreen());
     expect(mockDraftRows.get(`${OWNER_A}:scan:current`)).toBeUndefined();
     expect(mockDeleteManagedScanImage).not.toHaveBeenCalledWith(keptUri, OWNER_A);
+    // The kept photo is marked live so a cleanup sweep cannot remove it from under the screen.
+    expect(isLiveScanImage(keptUri)).toBe(true);
 
     // A new photo clears the rejection, checkpoints normally and removes the replaced image.
     await fireEvent.press(screen.getByLabelText('Select test image'));
     await waitFor(() => expect(screen.getByText('draft:saved')).toBeOnTheScreen());
     expect(mockDraftRows.get(`${OWNER_A}:scan:current`)).toBeDefined();
     await waitFor(() => expect(mockDeleteManagedScanImage).toHaveBeenCalledWith(keptUri, OWNER_A));
+    expect(isLiveScanImage(keptUri)).toBe(false);
   });
 
   // Proves: "Use this photo anyway" re-saves the kept image without copying the photo again.

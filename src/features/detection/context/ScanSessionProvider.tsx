@@ -39,6 +39,10 @@ import {
   deleteManagedScanImage,
   type ManagedImage,
 } from '@/features/records/services/scanImageStorage';
+import {
+  holdLiveScanImage,
+  releaseLiveScanImage,
+} from '@/features/records/services/liveScanImages';
 
 export type ScanSessionContextValue = {
   state: ScanSessionState;
@@ -177,6 +181,12 @@ function ScanSessionOwner({
   const imageOperation = useRef(0);
   /** The managed image of a guard-rejected photo, kept until the photo is replaced or discarded. */
   const rejectedImageUri = useRef<string | null>(null);
+  const trackRejectedImage = useCallback((uri: string | null) => {
+    if (rejectedImageUri.current) releaseLiveScanImage(rejectedImageUri.current);
+    rejectedImageUri.current = uri;
+    if (uri) holdLiveScanImage(uri);
+  }, []);
+  useEffect(() => () => trackRejectedImage(null), [trackRejectedImage]);
   const lastSelectionAttempt = useRef<{
     promise: Promise<boolean>;
     selection: ScanImageSelection;
@@ -329,7 +339,7 @@ function ScanSessionOwner({
       // A rejected photo's image is kept with no checkpoint pointing at it, so replacing it
       // removes it even when the new checkpoint is written a moment later by the effect.
       const previousIsUnreferenced = previous?.managedImageUri === rejectedImageUri.current;
-      rejectedImageUri.current = null;
+      trackRejectedImage(null);
       if ((written || previousIsUnreferenced) && previous && previous.managedImageUri !== managed.managedUri) {
         try {
           deleteManagedScanImage(previous.managedImageUri, ownerIdentity);
@@ -339,7 +349,7 @@ function ScanSessionOwner({
       }
       return written;
     },
-    [ownerIdentity, persistCheckpoint],
+    [ownerIdentity, persistCheckpoint, trackRejectedImage],
   );
 
   const persistSelectedImage = useCallback(
@@ -382,6 +392,7 @@ function ScanSessionOwner({
         }
         const trackedImage = draftImageRef.current;
         draftImageRef.current = null;
+        trackRejectedImage(null);
         imageOperation.current += 1;
         if (mounted.current) {
           setDraftStatus('idle');
@@ -407,7 +418,7 @@ function ScanSessionOwner({
         // until the user discards or replaces it, so "Use this photo anyway" still has a file,
         // including on a draft restored after a restart.
         lastSignature.current = null;
-        rejectedImageUri.current = draftImageRef.current?.managedImageUri ?? null;
+        trackRejectedImage(draftImageRef.current?.managedImageUri ?? null);
         if (mounted.current) {
           setDraftStatus('idle');
           setDraftSavedAt(null);
@@ -425,7 +436,7 @@ function ScanSessionOwner({
       if (action.type === 'OVERRIDE_GUARD' && stateRef.current.guardFailure === 'rejected') {
         // The image was kept through the rejection; the checkpoint effect saves it again. Only a
         // session with no tracked image (a failed copy) needs the original selection copied anew.
-        rejectedImageUri.current = null;
+        trackRejectedImage(null);
         const selection = lastSelectionAttempt.current?.selection;
         if (!draftImageRef.current && selection) {
           void persistSelectedImage(selection);
@@ -433,7 +444,7 @@ function ScanSessionOwner({
       }
       rawDispatch(action);
     },
-    [database, ownerIdentity, persistSelectedImage, sessionIdentity],
+    [database, ownerIdentity, persistSelectedImage, sessionIdentity, trackRejectedImage],
   );
 
   // Checkpoint each settled state change (selection, analysis result, guided
@@ -483,6 +494,7 @@ function ScanSessionOwner({
       }
     }
     draftImageRef.current = null;
+    trackRejectedImage(null);
     imageOperation.current += 1;
     finalized.current = false;
     sessionGeneration.current += 1;
@@ -491,7 +503,7 @@ function ScanSessionOwner({
     setDraftStatus('idle');
     setDraftSavedAt(null);
     return true;
-  }, [database, ownerIdentity, sessionIdentity]);
+  }, [database, ownerIdentity, sessionIdentity, trackRejectedImage]);
 
   const finalizeSavedDraft = useCallback(() => {
     if (!ownerIdentity) {

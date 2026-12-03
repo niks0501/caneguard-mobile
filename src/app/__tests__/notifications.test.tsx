@@ -21,7 +21,9 @@ jest.mock('@/providers/LanguagePreferenceProvider', () => ({
   useOptionalLanguage: () => mockLanguage,
 }));
 
-const NOW = Date.now();
+// A fixed midday in Manila (the app groups by Manila calendar day). The real clock made these
+// tests fail for a few minutes after Manila midnight, when "5 minutes ago" is already yesterday.
+const NOW = Date.parse('2026-11-18T04:00:00.000Z');
 
 function notification(
   id: string,
@@ -95,9 +97,17 @@ async function renderScreen(overrides: Partial<OfficeUpdatesInboxValue> = {}) {
 }
 
 describe('NotificationsScreen', () => {
+  let dateNowSpy: jest.SpyInstance;
+
   beforeEach(() => {
     mockLanguage = 'en';
     mockCloneCopy = false;
+    // The screen reads the clock through Date.now(); keep it on the fixtures' clock.
+    dateNowSpy = jest.spyOn(Date, 'now').mockReturnValue(NOW);
+  });
+
+  afterEach(() => {
+    dateNowSpy.mockRestore();
   });
 
   it('opens already filtered to the category of a tapped group push', async () => {
@@ -216,7 +226,7 @@ describe('NotificationsScreen', () => {
   });
 
   it('marks all read with Undo and sends the call only after 5 seconds', async () => {
-    jest.useFakeTimers();
+    jest.useFakeTimers({ now: NOW });
     try {
       const { value } = await renderScreen();
 
@@ -235,7 +245,7 @@ describe('NotificationsScreen', () => {
   });
 
   it('Undo restores the unread rows and cancels the call', async () => {
-    jest.useFakeTimers();
+    jest.useFakeTimers({ now: NOW });
     try {
       const { value } = await renderScreen();
 
@@ -253,7 +263,7 @@ describe('NotificationsScreen', () => {
   });
 
   it('sends a waiting mark-all when the screen unmounts', async () => {
-    jest.useFakeTimers();
+    jest.useFakeTimers({ now: NOW });
     try {
       const { value, unmount } = await renderScreen();
 
@@ -362,7 +372,7 @@ describe('NotificationsScreen', () => {
     });
 
     it('sends mark-all with the checkpoint of the snapshot on screen when capable', async () => {
-      jest.useFakeTimers();
+      jest.useFakeTimers({ now: NOW });
       try {
         const { value } = await renderScreen({
           capable: true,
@@ -380,7 +390,7 @@ describe('NotificationsScreen', () => {
     });
 
     it('sends mark-all without a checkpoint when the server is not capable', async () => {
-      jest.useFakeTimers();
+      jest.useFakeTimers({ now: NOW });
       try {
         const { value } = await renderScreen({ syncBefore: '2026-11-29T05:59:00.000Z' });
         await fireEvent.press(screen.getByTestId('notifications.mark-all-read'));

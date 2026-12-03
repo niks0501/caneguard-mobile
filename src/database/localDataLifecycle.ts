@@ -36,6 +36,7 @@ import {
   listManagedScanImageUris,
   managedDisplayImageUri,
 } from '@/features/records/services/scanImageStorage';
+import { isLiveScanImage } from '@/features/records/services/liveScanImages';
 import { invalidateMobileNotificationsRefresh } from '@/features/notifications/services/refreshMobileNotifications';
 import {
   beginAuthorityReviewClear,
@@ -882,7 +883,8 @@ function sweepOrphanedOwnerImages(
   const referenced = readReferencedImageUris(database, owner);
   const errors: StorageError[] = [];
   for (const uri of listManagedScanImageUris(owner)) {
-    if (referenced.has(uri)) {
+    // A photo still on screen (a Guard-rejected one) has no record yet: not an orphan.
+    if (referenced.has(uri) || isLiveScanImage(uri)) {
       continue;
     }
     try {

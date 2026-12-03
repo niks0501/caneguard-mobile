@@ -67,4 +67,42 @@ describe('FarmerInquiryTracker', () => {
     await fireEvent.press(screen.getByTestId('farmer-care.remove-unsent'));
     expect(onRemove).toHaveBeenCalledTimes(1);
   });
+
+  it('shows advisory content and officer note as separate labelled sections', async () => {
+    const copy = FARMER_COPY.en.care.track;
+    await render(
+      <FarmerInquiryTracker
+        inquiry={{
+          ...base, syncStatus: 'synced', remoteStatus: 'replied',
+          replies: [{
+            id: 'r2', kind: 'advice', advisoryTitle: 'Rust control', createdAt: null,
+            advisoryContent: 'Spray at dawn', officerNote: 'Visit the barangay hall',
+            body: 'combined fallback text',
+          }],
+        }}
+        onAskAgain={jest.fn()}
+        onRemoveUnsent={jest.fn()}
+      />,
+    );
+    expect(screen.getByText(copy.replyAdviceLabel)).toBeTruthy();
+    expect(screen.getByText('Spray at dawn')).toBeTruthy();
+    expect(screen.getByText(copy.replyNoteLabel)).toBeTruthy();
+    expect(screen.getByText('Visit the barangay hall')).toBeTruthy();
+    expect(screen.queryByText('combined fallback text')).toBeNull();
+  });
+
+  it('renders only the note section for a note-only reply', async () => {
+    await render(
+      <FarmerInquiryTracker
+        inquiry={{
+          ...base, syncStatus: 'synced', remoteStatus: 'replied',
+          replies: [{ id: 'r3', kind: 'note', advisoryTitle: null, createdAt: null, advisoryContent: null, officerNote: 'Call us', body: 'Call us' }],
+        }}
+        onAskAgain={jest.fn()}
+        onRemoveUnsent={jest.fn()}
+      />,
+    );
+    expect(screen.getByTestId('farmer-care.reply.r3.note')).toBeTruthy();
+    expect(screen.queryByTestId('farmer-care.reply.r3.advice')).toBeNull();
+  });
 });

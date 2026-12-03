@@ -293,6 +293,8 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
   const [retryOutcome, setRetryOutcome] = useState<ReportSyncAttemptOutcome | null>(null);
   const [retryDetail, setRetryDetail] = useState<string | null>(null);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+  // Opt-in: also delete the saved scan and photo when discarding the draft.
+  const [alsoDeleteScan, setAlsoDeleteScan] = useState(false);
   const [pendingFinalizeValues, setPendingFinalizeValues] = useState<FinalizeFieldReportFormValues | null>(null);
 
   // Form values in component state so they survive step transitions
@@ -1011,13 +1013,15 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
   };
 
   const handleDiscardDraft = async () => {
+    const deleteScanToo = alsoDeleteScan;
     setShowCancelConfirm(false);
+    setAlsoDeleteScan(false);
     if (isFinalized) {
       returnToTab('/home');
       return;
     }
     if (report.data) {
-      const discarded = await report.discardDraft();
+      const discarded = await report.discardDraft({ alsoDeleteScan: deleteScanToo });
       if (!discarded) {
         showToast('Could not discard the draft — please try again', 'error');
         return;
@@ -2058,16 +2062,38 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
         <ConfirmDialog
           visible={showCancelConfirm && !isFinalized}
           title="Cancel field report?"
-          message="Do you want to keep your field report as a draft or discard it before returning home?"
+          message="Do you want to keep your field report as a draft or discard it before returning home? Your saved scan and photo stay in Records unless you choose to delete them too."
           cancelLabel="Keep draft"
           confirmLabel="Discard draft"
           destructive
           overlay
-          onRequestClose={() => setShowCancelConfirm(false)}
-          onCancel={handleKeepDraft}
+          onRequestClose={() => {
+            setShowCancelConfirm(false);
+            setAlsoDeleteScan(false);
+          }}
+          onCancel={() => {
+            setAlsoDeleteScan(false);
+            handleKeepDraft();
+          }}
           onConfirm={handleDiscardDraft}
-          testID="field-report.cancel-dialog"
-        />
+          testID="field-report.cancel-dialog">
+          <Pressable
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: alsoDeleteScan }}
+            accessibilityLabel="Also delete the saved scan and photo"
+            onPress={() => setAlsoDeleteScan((current) => !current)}
+            style={styles.discardScanOption}
+            testID="field-report.cancel-dialog.delete-scan">
+            <Feather
+              name={alsoDeleteScan ? 'check-square' : 'square'}
+              size={20}
+              color={alsoDeleteScan ? theme.danger : theme.textSecondary}
+            />
+            <Text style={[styles.discardScanLabel, { color: theme.text }]}>
+              Also delete the saved scan and photo
+            </Text>
+          </Pressable>
+        </ConfirmDialog>
         <ConfirmDialog
           visible={
             report.phase === 'confirming' ||
@@ -3558,6 +3584,8 @@ function formatTimestamp(value: string): string {
 }
 
 const styles = StyleSheet.create({
+  discardScanOption: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, minHeight: 44 },
+  discardScanLabel: { ...Typography.body, flex: 1 },
   safe: { flex: 1 },
   root: { flex: 1 },
   keyboardAvoiding: { flex: 1 },

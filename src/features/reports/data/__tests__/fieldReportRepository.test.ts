@@ -696,6 +696,38 @@ describe('Field Report draft repository', () => {
     native.close();
   });
 
+  it('keeps latest province and municipality on the Draft when finalization is invalid, and keeps stored ones when omitted or blank', async () => {
+    const { database, native } = openTestDatabase();
+    insertCompleteClassScores(native);
+    await createOrGetFieldReportDraft(database, createDraftInput());
+    const base = {
+      farmerOrFarmOwnerName: 'Maria Santos',
+      affectedAreaHectares: 0.5,
+      affectedPortionPercent: 30,
+      barangay: '',
+      submittedAt: '2026-08-10T03:00:00.000Z',
+      updatedAt: '2026-08-10T03:00:00.000Z',
+    };
+
+    await finalizeFieldReport(
+      database, REPORT_ID, SUBMITTER_ID,
+      { ...base, province: ' Laguna ', municipality: 'Calamba' },
+      IMAGE_EXISTS,
+    );
+    await expect(findFieldReportById(database, REPORT_ID, SUBMITTER_ID)).resolves.toMatchObject({
+      province: 'Laguna',
+      municipality: 'Calamba',
+    });
+
+    await finalizeFieldReport(database, REPORT_ID, SUBMITTER_ID, { ...base, province: '  ', municipality: '' }, IMAGE_EXISTS);
+    await finalizeFieldReport(database, REPORT_ID, SUBMITTER_ID, base, IMAGE_EXISTS);
+    await expect(findFieldReportById(database, REPORT_ID, SUBMITTER_ID)).resolves.toMatchObject({
+      province: 'Laguna',
+      municipality: 'Calamba',
+    });
+    native.close();
+  });
+
   it('keeps entered Draft data when submission-image preparation fails', async () => {
     const { database, native } = openTestDatabase();
     insertCompleteClassScores(native);
@@ -2394,12 +2426,25 @@ describe('findScanRecordIdForCase', () => {
   });
 
   describe('deleteFieldReportDraft', () => {
-    it('deletes an existing draft field report together with its unsent scan', async () => {
+    it('by default removes only the draft report and keeps the saved scan and photo', async () => {
+      const { database, native } = openTestDatabase();
+      await createOrGetFieldReportDraft(database, createDraftInput());
+      const deleteImage = jest.fn();
+
+      await deleteFieldReportDraft(database, REPORT_ID, SUBMITTER_ID, { deleteImage });
+
+      expect(await findFieldReportByScanRecordId(database, SCAN_ID, SUBMITTER_ID)).toBeNull();
+      expect(native.prepare('SELECT id FROM scan_records WHERE id = ?').get(SCAN_ID)).toBeDefined();
+      expect(deleteImage).not.toHaveBeenCalled();
+      native.close();
+    });
+
+    it('with the opt-in deletes an existing draft field report together with its unsent scan', async () => {
       const { database, native } = openTestDatabase();
       await createOrGetFieldReportDraft(database, createDraftInput());
       expect(await findFieldReportByScanRecordId(database, SCAN_ID, SUBMITTER_ID)).not.toBeNull();
 
-      await deleteFieldReportDraft(database, REPORT_ID, SUBMITTER_ID, { deleteImage: jest.fn() });
+      await deleteFieldReportDraft(database, REPORT_ID, SUBMITTER_ID, { alsoDeleteScan: true, deleteImage: jest.fn() });
 
       expect(await findFieldReportByScanRecordId(database, SCAN_ID, SUBMITTER_ID)).toBeNull();
       expect(native.prepare('SELECT id FROM scan_records WHERE id = ?').get(SCAN_ID)).toBeUndefined();
@@ -2429,12 +2474,26 @@ describe('findScanRecordIdForCase', () => {
         });
       }
 
-      it('removes the scan, its image files and the draft plot map', async () => {
+      it('by default removes the report and its draft plot map but keeps the scan and its image files', async () => {
         const { database, native } = openTestDatabase();
         await draftWithPlot(database);
         const deleteImage = jest.fn();
 
         await deleteFieldReportDraft(database, REPORT_ID, SUBMITTER_ID, { deleteImage });
+
+        expect(native.prepare('SELECT id FROM field_reports WHERE id = ?').get(REPORT_ID)).toBeUndefined();
+        expect(scanCount(native)).toBe(1);
+        expect(surveyCount(native)).toBe(0);
+        expect(deleteImage).not.toHaveBeenCalled();
+        native.close();
+      });
+
+      it('with the opt-in removes the scan, its image files and the draft plot map', async () => {
+        const { database, native } = openTestDatabase();
+        await draftWithPlot(database);
+        const deleteImage = jest.fn();
+
+        await deleteFieldReportDraft(database, REPORT_ID, SUBMITTER_ID, { alsoDeleteScan: true, deleteImage });
 
         expect(scanCount(native)).toBe(0);
         expect(surveyCount(native)).toBe(0);
@@ -2451,7 +2510,7 @@ describe('findScanRecordIdForCase', () => {
         native.prepare("UPDATE scan_records SET remote_id = 'remote-1' WHERE id = ?").run(SCAN_ID);
 
         await expect(
-          deleteFieldReportDraft(database, REPORT_ID, SUBMITTER_ID, { deleteImage: jest.fn() }),
+          deleteFieldReportDraft(database, REPORT_ID, SUBMITTER_ID, { alsoDeleteScan: true, deleteImage: jest.fn() }),
         ).rejects.toMatchObject({ code: 'DELETE_FAILED' });
 
         expect(scanCount(native)).toBe(1);
@@ -2465,7 +2524,7 @@ describe('findScanRecordIdForCase', () => {
         await draftWithPlot(database);
         native.prepare("UPDATE field_surveys SET status = 'pending' WHERE client_uuid = ?").run(SURVEY_UUID);
 
-        await deleteFieldReportDraft(database, REPORT_ID, SUBMITTER_ID, { deleteImage: jest.fn() });
+        await deleteFieldReportDraft(database, REPORT_ID, SUBMITTER_ID, { alsoDeleteScan: true, deleteImage: jest.fn() });
 
         expect(surveyCount(native)).toBe(1);
         expect(scanCount(native)).toBe(0);

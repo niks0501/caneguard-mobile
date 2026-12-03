@@ -3326,7 +3326,25 @@ describe('FieldReportScreen', () => {
       });
 
       expect(mockDiscardDraft).toHaveBeenCalledTimes(1);
+      expect(mockDiscardDraft).toHaveBeenCalledWith({ alsoDeleteScan: false });
       expect(router.dismissTo).toHaveBeenCalledWith('/home');
+    });
+
+    it('also deletes the saved scan and photo only when the opt-in is ticked', async () => {
+      await render(<FieldReportScreen />);
+      await act(async () => undefined);
+
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('field-report.cancel'));
+      });
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('field-report.cancel-dialog.delete-scan'));
+      });
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('field-report.cancel-dialog.confirm'));
+      });
+
+      expect(mockDiscardDraft).toHaveBeenCalledWith({ alsoDeleteScan: true });
     });
 
     it('displays visible confirmation toast when draft is saved with barangay only', async () => {

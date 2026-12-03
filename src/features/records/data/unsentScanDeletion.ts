@@ -70,43 +70,7 @@ export function deleteUnsentScanInTransaction(
         'Only an unfinished Draft report can be deleted.',
       );
     }
-    const surveyUuid = report.fieldSurveyClientUuid;
-    if (surveyUuid) {
-      const sharedWithAnotherReport = transaction
-        .select({ id: fieldReports.id })
-        .from(fieldReports)
-        .where(
-          and(
-            eq(fieldReports.fieldSurveyClientUuid, surveyUuid),
-            ne(fieldReports.id, report.id),
-          ),
-        )
-        .get();
-      const survey = sharedWithAnotherReport
-        ? undefined
-        : transaction
-            .select()
-            .from(fieldSurveys)
-            .where(
-              and(
-                eq(fieldSurveys.clientUuid, surveyUuid),
-                eq(fieldSurveys.ownerIdentity, owner),
-              ),
-            )
-            .get();
-      if (survey && boundaryCanDelete(boundaryState(survey))) {
-        transaction
-          .delete(fieldSurveys)
-          .where(
-            and(
-              eq(fieldSurveys.clientUuid, surveyUuid),
-              eq(fieldSurveys.ownerIdentity, owner),
-              eq(fieldSurveys.status, survey.status),
-            ),
-          )
-          .run();
-      }
-    }
+    deleteDraftPlotOfReportInTransaction(transaction, owner, report);
   }
 
   const others = transaction
@@ -130,6 +94,54 @@ export function deleteUnsentScanInTransaction(
       const display = managedDisplayImageUri(uri);
       return display ? [uri, display] : [uri];
     });
+}
+
+/**
+ * Removes the plot map a Draft report used, only while it is still a Draft and
+ * no other report uses it. A queued or sent plot map is never touched.
+ */
+export function deleteDraftPlotOfReportInTransaction(
+  transaction: Transaction,
+  owner: string,
+  report: { fieldSurveyClientUuid: string | null; id: string },
+): void {
+  const surveyUuid = report.fieldSurveyClientUuid;
+  if (surveyUuid) {
+    const sharedWithAnotherReport = transaction
+      .select({ id: fieldReports.id })
+      .from(fieldReports)
+      .where(
+        and(
+          eq(fieldReports.fieldSurveyClientUuid, surveyUuid),
+          ne(fieldReports.id, report.id),
+        ),
+      )
+      .get();
+    const survey = sharedWithAnotherReport
+      ? undefined
+      : transaction
+          .select()
+          .from(fieldSurveys)
+          .where(
+            and(
+              eq(fieldSurveys.clientUuid, surveyUuid),
+              eq(fieldSurveys.ownerIdentity, owner),
+            ),
+          )
+          .get();
+    if (survey && boundaryCanDelete(boundaryState(survey))) {
+      transaction
+        .delete(fieldSurveys)
+        .where(
+          and(
+            eq(fieldSurveys.clientUuid, surveyUuid),
+            eq(fieldSurveys.ownerIdentity, owner),
+            eq(fieldSurveys.status, survey.status),
+          ),
+        )
+        .run();
+    }
+  }
 }
 
 /** Deletes image files after commit. A file error never brings a deleted record back. */

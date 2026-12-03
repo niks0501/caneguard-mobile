@@ -1,4 +1,5 @@
 import { Feather } from '@expo/vector-icons';
+import type { ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
@@ -10,6 +11,8 @@ export type ConfirmDialogProps = {
   visible: boolean;
   title: string;
   message: string;
+  /** Extra content under the message, such as an opt-in checkbox. */
+  children?: ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
   destructive?: boolean;
@@ -30,6 +33,7 @@ export type ConfirmDialogProps = {
 export function ConfirmDialog({
   busy = false,
   busyLabel,
+  children,
   cancelLabel = 'Cancel',
   cancelTestID,
   confirmLabel = 'Confirm',
@@ -77,6 +81,7 @@ export function ConfirmDialog({
         testID={`${testID}.message-scroll`}>
         <Text style={[styles.message, { color: theme.textSecondary }]}>{message}</Text>
       </ScrollView>
+      {children}
       <View style={styles.actions} testID={`${testID}.actions`}>
         <View style={styles.actionBtn}>
           <AppButton

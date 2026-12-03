@@ -424,15 +424,11 @@ export async function purgeExpiredLocalData(
         id: scanRecords.id,
         managedImageUri: scanRecords.managedImageUri,
         submissionImageUri: scanRecords.submissionImageUri,
+        syncStatus: scanRecords.syncStatus,
+        createdAt: scanRecords.createdAt,
       })
       .from(scanRecords)
-      .where(
-        and(
-          eq(scanRecords.ownerIdentity, owner),
-          eq(scanRecords.syncStatus, 'synced'),
-          lt(scanRecords.createdAt, cutoff),
-        ),
-      ),
+      .where(eq(scanRecords.ownerIdentity, owner)),
     database
       .select({
         id: fieldReports.id,
@@ -493,29 +489,37 @@ export async function purgeExpiredLocalData(
   const reportByScanId = new Map(
     allReportRows.map((row) => [row.scanRecordId, row]),
   );
-  const expiredReportRows = allReportRows.filter(
-    (row) =>
-      row.submitterIdentity === owner &&
-      row.syncStatus === 'synced' &&
-      row.updatedAt < cutoff,
-  );
-  const scanIds = scanRows
-    .filter((row) => {
-      const report = reportByScanId.get(row.id);
-      return (
-        !report ||
-        (report.submitterIdentity === owner &&
-          report.syncStatus === 'synced' &&
-          report.updatedAt < cutoff)
-      );
-    })
+  const isExpiredSyncedReport = (
+    report: { submitterIdentity: string | null; syncStatus: string; updatedAt: string } | undefined,
+  ) =>
+    report !== undefined &&
+    report.submitterIdentity === owner &&
+    report.syncStatus === 'synced' &&
+    report.updatedAt < cutoff;
+  // A scan's own syncStatus stays `local_only` for a sent report: the Field Report
+  // owns synchronization. A scan expires with its synced report, or on its own when
+  // it has no report and was itself marked synchronized (legacy uploads).
+  const expiredScanRows = scanRows.filter((row) => {
+    if (row.createdAt >= cutoff) return false;
+    const report = reportByScanId.get(row.id);
+    return report ? isExpiredSyncedReport(report) : row.syncStatus === 'synced';
+  });
+  const scanIds = expiredScanRows.map((row) => row.id);
+  const expiredScanIdSet = new Set(scanIds);
+  const localScanIds = new Set(scanRows.map((row) => row.id));
+  // Never delete a report while its scan stays behind: that would resurrect the
+  // sent scan as an unsent local one.
+  const reportIds = allReportRows
+    .filter(
+      (row) =>
+        isExpiredSyncedReport(row) &&
+        (expiredScanIdSet.has(row.scanRecordId) || !localScanIds.has(row.scanRecordId)),
+    )
     .map((row) => row.id);
-  const reportIds = expiredReportRows.map((row) => row.id);
   const targets: ImageCleanupTargets = {
     draftScanImages: [],
     draftValidationPhotos: [],
-    managedScanImages: scanRows
-      .filter((row) => scanIds.includes(row.id))
+    managedScanImages: expiredScanRows
       .flatMap((row) => [row.managedImageUri, row.submissionImageUri])
       .filter((uri): uri is string => Boolean(uri)),
     fieldValidationPhotos: completionRows

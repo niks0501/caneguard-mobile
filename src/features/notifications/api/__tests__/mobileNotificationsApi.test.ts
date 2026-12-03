@@ -93,6 +93,38 @@ describe('mobile notifications API', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('advisory.status'));
   });
 
+  it('accepts the farmer-safe advisory payload (uuid, title, content only)', async () => {
+    const valid = MOBILE_NOTIFICATIONS_V1_FIXTURE.data[0];
+    const farmerItem = {
+      ...valid,
+      assignment_uuid: null,
+      advisory: { uuid: valid.advisory.uuid, title: 'Cut and burn', content: 'Remove infected stalks.' },
+    };
+    request.mockResolvedValueOnce(page([farmerItem]));
+
+    const result = await fetchAllMobileNotifications({ token: 'secure-token' });
+
+    expect(result.notifications).toHaveLength(1);
+    expect(result.notifications[0].advisory).toEqual({
+      uuid: valid.advisory.uuid,
+      code: null,
+      title: 'Cut and burn',
+      content: 'Remove infected stalks.',
+      status: null,
+      selectedAt: null,
+    });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('parses a farmer-safe advisory item returned by the read receipt', async () => {
+    const valid = MOBILE_NOTIFICATIONS_V1_FIXTURE.data[0];
+    request.mockResolvedValueOnce({
+      data: { ...valid, advisory: { uuid: valid.advisory.uuid, title: 'T', content: 'C' } },
+    });
+
+    await expect(markMobileNotificationRead({ id: valid.id, token: 't' })).resolves.toBeDefined();
+  });
+
   it('reports a complete refresh when every page item is valid', async () => {
     request.mockResolvedValueOnce(page([MOBILE_NOTIFICATIONS_V1_FIXTURE.data[0]]));
 

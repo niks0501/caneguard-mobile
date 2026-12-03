@@ -455,20 +455,30 @@ function parseNotification(value: unknown): MobileNotificationUpdate {
   };
 }
 
+/**
+ * Accepts both the inspector payload (code, status, selected_at present) and the
+ * farmer-safe payload, which carries only uuid, title and content. The three
+ * extras are optional; when present they are still validated.
+ */
 function parseAdvisory(value: unknown): MobileNotificationAdvisory | null {
   if (value === undefined || value === null) return null;
   if (!isRecord(value)) throw malformed('advisory');
 
   const status = value.status;
-  if (status !== 'validated') throw malformed('advisory.status');
+  if (status !== undefined && status !== null && status !== 'validated') {
+    throw malformed('advisory.status');
+  }
 
   return {
     uuid: requireUuid(value.uuid, 'advisory.uuid'),
-    code: requireString(value.code, 'advisory.code'),
+    code: nullableString(value.code, 'advisory.code'),
     title: requireString(value.title, 'advisory.title'),
     content: requireString(value.content, 'advisory.content'),
-    status,
-    selectedAt: requireTimestamp(value.selected_at, 'advisory.selected_at'),
+    status: status === 'validated' ? status : null,
+    selectedAt:
+      value.selected_at === undefined
+        ? null
+        : optionalTimestamp(value.selected_at, 'advisory.selected_at'),
   };
 }
 

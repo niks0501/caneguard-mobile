@@ -73,7 +73,28 @@ export function FarmerInquiryTracker({
           <Text style={[styles.replyLabel, { color: theme.text }]}>
             {reply.advisoryTitle ?? copy.officeSays}
           </Text>
-          <Text style={[styles.replyBody, { color: theme.text }]}>{reply.body}</Text>
+          {reply.advisoryContent || reply.officerNote ? (
+            <>
+              {reply.advisoryContent ? (
+                <View testID={`farmer-care.reply.${reply.id}.advice`} style={styles.replySection}>
+                  <Text style={[styles.replySectionLabel, { color: theme.textSecondary }]}>
+                    {copy.replyAdviceLabel}
+                  </Text>
+                  <Text style={[styles.replyBody, { color: theme.text }]}>{reply.advisoryContent}</Text>
+                </View>
+              ) : null}
+              {reply.officerNote ? (
+                <View testID={`farmer-care.reply.${reply.id}.note`} style={styles.replySection}>
+                  <Text style={[styles.replySectionLabel, { color: theme.textSecondary }]}>
+                    {copy.replyNoteLabel}
+                  </Text>
+                  <Text style={[styles.replyBody, { color: theme.text }]}>{reply.officerNote}</Text>
+                </View>
+              ) : null}
+            </>
+          ) : (
+            <Text style={[styles.replyBody, { color: theme.text }]}>{reply.body}</Text>
+          )}
         </View>
       ))}
       {failed || stage === 'advice' ? (
@@ -100,5 +121,7 @@ const styles = StyleSheet.create({
   message: { ...Typography.body },
   reply: { borderRadius: Radius.md, padding: Spacing.md, gap: Spacing.xs },
   replyLabel: { ...Typography.label },
+  replySection: { gap: Spacing.xs },
+  replySectionLabel: { ...Typography.caption },
   replyBody: { ...Typography.body },
 });

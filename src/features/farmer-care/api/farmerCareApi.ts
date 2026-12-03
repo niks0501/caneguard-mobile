@@ -142,6 +142,10 @@ function str(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
+function nonBlank(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() !== '' ? value : null;
+}
+
 function parseInquiry(raw: unknown): RemoteFarmerInquiry | null {
   if (!raw || typeof raw !== 'object') return null;
   const row = raw as Record<string, unknown>;
@@ -154,13 +158,17 @@ function parseInquiry(raw: unknown): RemoteFarmerInquiry | null {
         const value = reply as Record<string, unknown>;
         const id = str(value.uuid);
         const body = str(value.body);
-        if (!id || !body) return [];
+        const advisoryContent = nonBlank(value.advisory_content_snapshot);
+        const officerNote = nonBlank(value.officer_note);
+        if (!id || (!body && !advisoryContent && !officerNote)) return [];
         return [
           {
             id,
             kind: value.kind === 'advice' ? 'advice' : 'note',
             body,
             advisoryTitle: typeof value.advisory_title === 'string' ? value.advisory_title : null,
+            advisoryContent,
+            officerNote,
             createdAt: typeof value.created_at === 'string' ? value.created_at : null,
           },
         ];

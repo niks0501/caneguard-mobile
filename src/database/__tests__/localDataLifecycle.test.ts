@@ -717,6 +717,50 @@ describe('local data lifecycle', () => {
     native.close();
   });
 
+  it('purges an expired scan with its synced report and photo even though the scan is local_only', async () => {
+    const { database, native } = openTestDatabase();
+    const sentScanId = '2b4666c0-ad10-4d0d-a233-cf9f8ef73ed2';
+    const recentSentScanId = 'c863a5af-e9ad-44fe-a0dc-73f9d3436cac';
+    const unsentScanId = '51214146-7439-48e0-aef4-d0e003f194b4';
+    insertScan(native, sentScanId, OWNER_ID, 'local_only', OLD);
+    insertReport(native, `${sentScanId}-report`, sentScanId, OWNER_ID, OLD);
+    insertScan(native, recentSentScanId, OWNER_ID, 'local_only', RECENT);
+    insertReport(native, `${recentSentScanId}-report`, recentSentScanId, OWNER_ID, RECENT);
+    insertScan(native, unsentScanId, OWNER_ID, 'local_only', OLD);
+    const scanDirectory = getManagedScanImageDirectory(OWNER_ID);
+    mockFsDirectories.add(scanDirectory.uri);
+    for (const id of [sentScanId, recentSentScanId, unsentScanId]) {
+      mockFsFiles.set(`${scanDirectory.uri}/${id}.jpg`, { size: 10 });
+    }
+
+    const result = await purgeExpiredLocalData(database, OWNER_ID, new Date(NOW));
+
+    expect(result.imageCleanupErrors).toEqual([]);
+    expect(
+      native.prepare('SELECT id FROM scan_records ORDER BY id').all().map((row) => row.id),
+    ).toEqual([recentSentScanId, unsentScanId].sort());
+    expect(
+      native.prepare('SELECT scan_record_id FROM field_reports').all().map((row) => row.scan_record_id),
+    ).toEqual([recentSentScanId]);
+    expect(mockFsFiles.has(`${scanDirectory.uri}/${sentScanId}.jpg`)).toBe(false);
+    expect(mockFsFiles.has(`${scanDirectory.uri}/${recentSentScanId}.jpg`)).toBe(true);
+    expect(mockFsFiles.has(`${scanDirectory.uri}/${unsentScanId}.jpg`)).toBe(true);
+    native.close();
+  });
+
+  it('never deletes an expired synced report while its scan survives', async () => {
+    const { database, native } = openTestDatabase();
+    const scanId = '2b4666c0-ad10-4d0d-a233-cf9f8ef73ed2';
+    insertScan(native, scanId, OWNER_ID, 'local_only', RECENT);
+    insertReport(native, `${scanId}-report`, scanId, OWNER_ID, OLD);
+
+    await purgeExpiredLocalData(database, OWNER_ID, new Date(NOW));
+
+    expect(countRows(native, 'scan_records', OWNER_ID)).toBe(1);
+    expect(countRows(native, 'field_reports', OWNER_ID, 'submitter_identity')).toBe(1);
+    native.close();
+  });
+
   it('keeps images that a surviving scan record still names during retention purging', async () => {
     const { database, native } = openTestDatabase();
     const scanId = '2b4666c0-ad10-4d0d-a233-cf9f8ef73ed2';

@@ -2,11 +2,14 @@ export type MobileNotificationAdvisoryStatus = 'validated';
 
 export interface MobileNotificationAdvisory {
   uuid: string;
-  code: string;
+  /** Absent from the farmer-safe payload, which only carries uuid, title and content. */
+  code: string | null;
   title: string;
   content: string;
-  status: MobileNotificationAdvisoryStatus;
-  selectedAt: string;
+  /** Absent from the farmer-safe payload; an inspector payload always states `validated`. */
+  status: MobileNotificationAdvisoryStatus | null;
+  /** Absent from the farmer-safe payload. */
+  selectedAt: string | null;
 }
 
 export type NotificationCategory = 'action_needed' | 'advisory' | 'update' | 'reminder';

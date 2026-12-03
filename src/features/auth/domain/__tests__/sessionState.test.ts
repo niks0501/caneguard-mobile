@@ -80,6 +80,24 @@ describe('session union (NET-3)', () => {
     });
   });
 
+  // INV-10d: a /me that lists no capabilities for an inspector must not read as ready.
+  it('is Revoked when a verified field_reporter has no capabilities, and not ready', () => {
+    const verified = { liveVerifiedAt: grant().verifiedAt, verification: 'verified' as const };
+    const next = state({ ...verified, account: { role: 'field_reporter', capabilities: [] } });
+    expect(next).toEqual({ kind: 'revoked', reason: 'capability-revoked' });
+    expect(deriveReadiness({ biometricProtected: true, cachedVisits: 3, now: T0, role: 'field_reporter', state: next })).toEqual({
+      missing: 'ask-office',
+      ready: false,
+    });
+    expect(state({ ...verified, account: { role: 'field_reporter' } })).toMatchObject({ kind: 'revoked' });
+  });
+
+  it('stays Verified for an inspector with capabilities and for a farmer with none', () => {
+    const verified = { liveVerifiedAt: grant().verifiedAt, verification: 'verified' as const };
+    expect(state({ ...verified, account: { role: 'field_reporter', capabilities: ['report:submit'] } })).toMatchObject({ kind: 'verified' });
+    expect(state({ ...verified, account: { role: 'farmer', capabilities: [] } })).toMatchObject({ kind: 'verified' });
+  });
+
   // Intent: the 72 h bound also applies to a warm verified session (ratified Q6).
   it('turns a warm Verified session into Expired once the window has closed', () => {
     const next = state({ liveVerifiedAt: grant().verifiedAt, verification: 'verified' }, T0 + CARRYOVER_WINDOW_MS + 1);

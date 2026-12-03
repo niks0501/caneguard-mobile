@@ -172,6 +172,54 @@ export async function savePersistedMobileSession(
   }
 }
 
+/**
+ * Changes only the local lock mode of the already-stored session, for the
+ * farmer offline-grace state where the in-memory session has no bearer token
+ * and cannot be re-saved. The stored session is moved to the storage tier the
+ * new mode reads from first, so the next cold start can still restore it.
+ */
+export async function savePersistedLockMode(mode: LocalLockMode): Promise<void> {
+  try {
+    const currentMode = await getLocalLockMode();
+    const currentGate =
+      (await SecureStore.getItemAsync(DEVICE_CREDENTIAL_GATE_KEY, STORE_OPTIONS)) === 'true';
+    const capability = mode === 'device' ? await getBiometricCapability() : null;
+    const targetGate = Boolean(mode === 'device' && capability?.deviceCredentialAvailable);
+    if (mode === 'device' && !targetGate && capability?.status !== 'available') {
+      throw new SecureSessionStoreError('Device unlock is not available on this phone.');
+    }
+    const sourceOsBound = currentMode === 'device' && !currentGate;
+    const targetOsBound = mode === 'device' && !targetGate;
+    if (sourceOsBound !== targetOsBound) {
+      const raw = await SecureStore.getItemAsync(
+        PROTECTED_SESSION_KEY,
+        sourceOsBound ? PROTECTED_STORE_OPTIONS : STORE_OPTIONS,
+      );
+      if (!raw) {
+        throw new SecureSessionStoreError('The stored session could not be read.');
+      }
+      await SecureStore.setItemAsync(
+        PROTECTED_SESSION_KEY,
+        raw,
+        targetOsBound ? PROTECTED_STORE_OPTIONS : STORE_OPTIONS,
+      );
+    }
+    if (targetGate) {
+      await SecureStore.setItemAsync(DEVICE_CREDENTIAL_GATE_KEY, 'true', STORE_OPTIONS);
+    } else {
+      await SecureStore.deleteItemAsync(DEVICE_CREDENTIAL_GATE_KEY, STORE_OPTIONS);
+    }
+    await SecureStore.setItemAsync(LOCAL_LOCK_MODE_KEY, mode, STORE_OPTIONS);
+    if (mode === 'device') {
+      await SecureStore.setItemAsync(BIOMETRIC_ENABLED_KEY, 'true', STORE_OPTIONS);
+    } else {
+      await SecureStore.deleteItemAsync(BIOMETRIC_ENABLED_KEY, STORE_OPTIONS);
+    }
+  } catch (error: unknown) {
+    throw toSecureStoreError(error);
+  }
+}
+
 export async function saveProtectedMobileSession(
   session: MobileSession,
 ): Promise<void> {

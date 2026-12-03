@@ -9,7 +9,9 @@ import {
   getLocalDateKey,
   selectTodayVisits,
 } from '@/features/assignments/domain/todayVisits';
+import { toPhoneCompletionState } from '@/features/assignments/domain/fieldValidationCompletionTypes';
 import { useAuth } from '@/features/auth/hooks/useAuth';
+import { subscribeSyncRecords } from '@/features/sync/services/syncEvents';
 
 export function useTodayVisits() {
   const database = useCaneGuardDatabase();
@@ -26,15 +28,29 @@ export function useTodayVisits() {
     useCallback(() => {
       if (!owner || !database || database === EMPTY_DATABASE) return;
       let current = true;
-      void listFieldValidationCompletionSummaries(database, owner).then(
-        (completions) => { if (current) setSnapshot({ owner, completions }); },
-        () => { if (current) setSnapshot(null); },
-      );
-      return () => { current = false; };
+      let latestRead = 0;
+      const load = () => {
+        const read = ++latestRead;
+        void listFieldValidationCompletionSummaries(database, owner).then(
+          (completions) => { if (current && read === latestRead) setSnapshot({ owner, completions }); },
+          () => { if (current && read === latestRead) setSnapshot(null); },
+        );
+      };
+      load();
+      // A sync result can move a visit to or from "needs outcome": re-read then.
+      const unsubscribe = subscribeSyncRecords(load);
+      return () => { current = false; unsubscribe(); };
     }, [database, owner]),
   );
 
-  const completions = snapshot?.owner === owner ? snapshot?.completions : undefined;
+  // A visit the office refused until its follow-up outcome is filled in is still
+  // the inspector's to finish: it is neither done nor counted as completed.
+  const completions = useMemo(
+    () => (snapshot?.owner === owner ? snapshot?.completions : undefined)?.filter(
+      (completion) => toPhoneCompletionState(completion) !== 'needs-outcome',
+    ),
+    [owner, snapshot],
+  );
   const visits = useMemo(() => selectTodayVisits(
     assignments.assignments,
     new Set(completions?.map((completion) => completion.assignmentId)),

@@ -35,6 +35,7 @@ import type {
 import { queueAttachedFieldSurvey } from '@/features/surveys/data/fieldSurveyRepository';
 import {
   deleteImagesBestEffort,
+  deleteDraftPlotOfReportInTransaction,
   deleteUnsentScanInTransaction,
 } from '@/features/records/data/unsentScanDeletion';
 import {
@@ -651,6 +652,8 @@ export async function finalizeFieldReport(
                 farmerUserBarangay: values.farmerUserBarangay,
               }),
           mismatchReported: values.mismatchReported,
+          ...(values.municipality === undefined ? {} : { municipality: values.municipality }),
+          ...(values.province === undefined ? {} : { province: values.province }),
           reporterObservationText: values.reporterObservationText,
           reporterSuspectedCondition: values.reporterSuspectedCondition,
           sugarcaneVariety: values.sugarcaneVariety,
@@ -1229,15 +1232,20 @@ export async function saveFieldReportDraft(
 }
 
 /**
- * Discards an unsent Draft Field Report together with the scan and plot map it
- * was made from (see `deleteUnsentScanInTransaction` for the exact rule). A
- * finalized report is refused.
+ * Discards an unsent Draft Field Report. By default only the report draft goes:
+ * the scan it was made from and its photos were saved independently and stay in
+ * Records. A still-draft plot map made for the report goes with it. With
+ * `alsoDeleteScan` the scan and its photo files go too (see `deleteUnsentScanInTransaction` for the exact rule, which
+ * refuses a scan the office already has). A finalized report is refused.
  */
 export async function deleteFieldReportDraft(
   database: CaneGuardDatabase,
   id: string,
   submitterIdentity: string,
-  dependencies: { deleteImage?: typeof deleteManagedScanImage } = {},
+  dependencies: {
+    alsoDeleteScan?: boolean;
+    deleteImage?: typeof deleteManagedScanImage;
+  } = {},
 ): Promise<void> {
   const owner = requireOwnerIdentity(submitterIdentity);
 
@@ -1246,6 +1254,7 @@ export async function deleteFieldReportDraft(
       const existing = transaction
         .select({
           authoringState: fieldReports.authoringState,
+          fieldSurveyClientUuid: fieldReports.fieldSurveyClientUuid,
           scanRecordId: fieldReports.scanRecordId,
         })
         .from(fieldReports)
@@ -1265,6 +1274,25 @@ export async function deleteFieldReportDraft(
           'DELETE_FAILED',
           'Only a Draft Field Report can be discarded.',
         );
+      }
+      if (!dependencies.alsoDeleteScan) {
+        // The plot map belongs to this report's flow, so a still-draft one goes
+        // with it; the scan and its photos were saved on their own and stay.
+        deleteDraftPlotOfReportInTransaction(transaction, owner, {
+          fieldSurveyClientUuid: existing.fieldSurveyClientUuid,
+          id,
+        });
+        transaction
+          .delete(fieldReports)
+          .where(
+            and(
+              eq(fieldReports.id, id),
+              eq(fieldReports.submitterIdentity, owner),
+              eq(fieldReports.authoringState, 'draft'),
+            ),
+          )
+          .run();
+        return [];
       }
       return deleteUnsentScanInTransaction(transaction, owner, existing.scanRecordId);
     });

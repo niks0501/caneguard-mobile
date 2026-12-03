@@ -194,6 +194,9 @@ export interface FinalizeFieldReportInput {
   mismatchReported?: boolean | null;
   reporterObservationText?: string | null;
   reporterSuspectedCondition?: string | null;
+  /** Omitted keeps the saved region; a value replaces it (e.g. an accepted place suggestion). */
+  municipality?: string;
+  province?: string;
   /**
    * Frozen onto the report in the same transaction that finalizes it (NET-3).
    * Omitted only by callers that predate the session union; the screen always sends it.

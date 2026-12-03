@@ -887,8 +887,26 @@ describe('useFieldReportDraft automatic location capture (D5)', () => {
     });
 
     expect(discarded).toBe(true);
-    expect(mockDeleteFieldReportDraft).toHaveBeenCalledWith(DATABASE, REPORT_A, SUBMITTER_ID);
+    expect(mockDeleteFieldReportDraft).toHaveBeenCalledWith(DATABASE, REPORT_A, SUBMITTER_ID, {
+      alsoDeleteScan: false,
+    });
     expect(result.current.data).toBeNull();
+  });
+
+  it('passes the explicit opt-in to also delete the scan and photo', async () => {
+    mockFindFieldReportByScanRecordId.mockResolvedValue(createdReport(REPORT_A, SCAN_A));
+    mockDeleteFieldReportDraft.mockResolvedValue(undefined);
+
+    const { result } = await renderHook(() => useFieldReportDraft(SCAN_A));
+    await waitFor(() => expect(result.current.data?.id).toBe(REPORT_A));
+
+    await act(async () => {
+      await result.current.discardDraft({ alsoDeleteScan: true });
+    });
+
+    expect(mockDeleteFieldReportDraft).toHaveBeenCalledWith(DATABASE, REPORT_A, SUBMITTER_ID, {
+      alsoDeleteScan: true,
+    });
   });
 
   it('hides and refuses to discard a draft after the account is demoted', async () => {

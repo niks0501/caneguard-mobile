@@ -210,6 +210,12 @@ describe('mobile authentication API', () => {
   });
 
   it('keeps a disabled account distinct from a plain expired token', async () => {
+    // The API answers /me and the auth middleware with 401 + ACCOUNT_DISABLED, login with 403.
+    fetchMock.mockResolvedValueOnce(response(401, { code: 'ACCOUNT_DISABLED' }));
+    await expect(verifyMobileSession('test-session-value')).rejects.toMatchObject({
+      code: 'ACCOUNT_DISABLED',
+      status: 401,
+    });
     fetchMock.mockResolvedValueOnce(response(403, { code: 'ACCOUNT_DISABLED' }));
     await expect(verifyMobileSession('test-session-value')).rejects.toMatchObject({
       code: 'ACCOUNT_DISABLED',

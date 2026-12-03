@@ -919,7 +919,9 @@ export function AuthProvider({ children }: PropsWithChildren) {
         // A Quick PIN belongs to one account: a different user signing in on
         // this phone must not inherit it.
         if (typeof claimAppPinForUser === 'function') {
-          await claimAppPinForUser(nextSession.user.uuid).catch(() => 'none' as const);
+          await claimAppPinForUser(nextSession.user.uuid, { migrateLegacy: false }).catch(
+            () => 'none' as const,
+          );
         }
         const pinReady =
           typeof hasAppPinConfigured === 'function'

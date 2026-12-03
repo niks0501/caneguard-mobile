@@ -254,7 +254,7 @@ describe('AuthProvider Option C (role-aware offline persistence & Quick PIN)', (
       await expect(result.current.login('ana@office.test', 'pw')).resolves.toBe(true);
     });
 
-    expect(claimAppPinForUser).toHaveBeenCalledWith('inspector-uuid');
+    expect(claimAppPinForUser).toHaveBeenCalledWith('inspector-uuid', { migrateLegacy: false });
     expect(result.current.needsInitialPinSetup).toBe(true);
     expect(result.current.localLockMode).toBe('none');
   });

@@ -131,6 +131,12 @@ describe('appPinAuth (4-digit CaneGuard Quick PIN)', () => {
       await expect(claimAppPinForUser('user-b')).resolves.toBe('cleared');
     });
 
+    it('clears an unscoped legacy PIN instead of migrating it when the owner is unknown', async () => {
+      await saveAppPin('2580');
+      await expect(claimAppPinForUser('user-b', { migrateLegacy: false })).resolves.toBe('cleared');
+      await expect(hasAppPinConfigured()).resolves.toBe(false);
+    });
+
     it('reports none when no PIN is stored', async () => {
       await expect(claimAppPinForUser('user-a')).resolves.toBe('none');
     });

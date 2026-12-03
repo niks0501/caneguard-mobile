@@ -433,6 +433,8 @@ function buildConditions(
         sql`instr(lower(${scanRecords.predictedLabel}), ${search}) > 0`,
         sql`instr(lower(coalesce(${scanRecords.personalPlace}, '')), ${search}) > 0`,
         sql`instr(lower(coalesce(${scanRecords.personalNote}, '')), ${search}) > 0`,
+        // CG-P-344730, cg-p-344730 or just 344730: the stored id holds the digits after CG-P-.
+        sql`instr(lower(coalesce(${scanRecords.scanCardId}, '')), ${search}) > 0`,
         ...(query.searchPredictedLabels && query.searchPredictedLabels.length > 0
           ? [inArray(scanRecords.predictedLabel, [...query.searchPredictedLabels])]
           : []),

@@ -3,6 +3,8 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import type { CaneGuardDatabase } from '@/database/database';
 import { scanRecords } from '@/database/schema';
+import { backfillScanCardIds } from '@/features/records/data/scanCardIdBackfill';
+import { getScanCardId } from '@/features/records/domain/scanId';
 import { listScanRecords } from '@/features/records/data/scanRecordRepository';
 import { FARMER_A, insertScan, openFarmerTestDatabase } from '../../../../../test/farmerCareTestDatabase';
 
@@ -48,5 +50,24 @@ describe('listScanRecords farmer search and filters', () => {
   it('returns the place name and the last send error for the card', async () => {
     const [record] = await listScanRecords(database, { recordIds: [ONE] }, FARMER_A, false);
     expect(record).toMatchObject({ personalPlace: 'Tabing-ilog sa Aga', lastSyncErrorCode: null });
+  });
+  describe('CG-P scan id', () => {
+    it('backfills scans saved before the column existed, once', () => {
+      const idOf = (id: string) =>
+        (native.prepare('SELECT scan_card_id AS c FROM scan_records WHERE id = ?').get(id) as { c: string | null }).c;
+      expect(idOf(ONE)).toBeNull();
+
+      expect(backfillScanCardIds(database)).toBe(3);
+      expect(idOf(ONE)).toBe(getScanCardId(ONE));
+      expect(backfillScanCardIds(database)).toBe(0);
+    });
+
+    it('finds a scan by its full id in any case, or by its digits', async () => {
+      backfillScanCardIds(database);
+      const card = getScanCardId(TWO);
+      expect(await ids({ search: card })).toEqual([TWO]);
+      expect(await ids({ search: card.toLowerCase() })).toEqual([TWO]);
+      expect(await ids({ search: card.replace('CG-P-', '') })).toEqual([TWO]);
+    });
   });
 });

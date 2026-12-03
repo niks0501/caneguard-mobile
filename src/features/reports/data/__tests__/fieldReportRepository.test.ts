@@ -115,7 +115,7 @@ function openTestDatabase(): {
     '0026_scan_follow_up_check.sql',
     '0028_field_report_survey_link.sql',
     '0029_scan_personal_place.sql',
-    '0052_scan_saved_for_report.sql',
+    '0052_scan_saved_for_report.sql', '0053_scan_card_id.sql',
     '0034_authority_workflow_status.sql',
     '0036_net3_report_provenance.sql',
     '0037_net3_survey_provenance.sql',

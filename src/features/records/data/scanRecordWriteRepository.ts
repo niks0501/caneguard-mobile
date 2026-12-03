@@ -9,6 +9,7 @@ import {
   scanRecords,
   scanSymptoms,
 } from '@/database/schema';
+import { getScanCardId } from '@/features/records/domain/scanId';
 import type { ScanRecordWriteRepository } from '@/features/records/data/repositoryContracts';
 import type { SaveCompletedScanInput } from '@/features/records/domain/recordTypes';
 import { validateSaveCompletedScanInput } from '@/features/records/domain/recordValidation';
@@ -65,6 +66,7 @@ export async function insertScanRecord(
           followsUpScanId: input.followsUpScanId ?? null,
           personalNote: input.personalNote ?? null,
           personalPlace: input.personalPlace ?? null,
+          scanCardId: getScanCardId(input.id),
           managedImageUri: input.managedImageUri,
           imageMimeType: input.imageMimeType,
           imageSizeBytes: input.imageSizeBytes,

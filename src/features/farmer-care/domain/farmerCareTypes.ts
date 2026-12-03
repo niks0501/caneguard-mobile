@@ -28,7 +28,10 @@ export interface FarmerInquiryReply {
 }
 
 /** Labels the on-device model can give, in the form the API accepts. */
-export const FARMER_AI_LABELS = ['healthy', 'mosaic', 'rust', 'smut', 'uncertain'] as const;
+export const FARMER_AI_LABELS = ['healthy', 'mosaic', 'rssi', 'rust', 'smut', 'uncertain'] as const;
+
+/** Stored as a request's last sync code while the office's open-question cap holds it back. */
+export const INQUIRY_LIMIT_CODE = 'INQUIRY_LIMIT';
 
 export type FarmerInquiryStage = 'queued' | 'sent' | 'looking' | 'advice';
 

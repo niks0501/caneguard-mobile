@@ -254,6 +254,10 @@ export function usePaginatedScanRecords(
     search,
     syncStatus,
   } = query;
+  const recordIds = query.recordIds;
+  const searchPredictedLabels = query.searchPredictedLabels;
+  const recordIdsKey = recordIds ? recordIds.join(',') : null;
+  const searchLabelsKey = searchPredictedLabels ? searchPredictedLabels.join(',') : null;
   const dateFrom = query.dateRange?.from;
   const dateTo = query.dateRange?.to;
   const normalizedPageSize = Math.min(
@@ -276,7 +280,9 @@ export function usePaginatedScanRecords(
     hasFieldReport,
     normalizedPageSize,
     predictedLabel,
+    recordIdsKey,
     search,
+    searchLabelsKey,
     syncStatus,
   });
 
@@ -343,7 +349,9 @@ export function usePaginatedScanRecords(
           limit: normalizedPageSize,
           offset,
           predictedLabel,
+          recordIds,
           search,
+          searchPredictedLabels,
           syncStatus,
         }, submitterIdentity, canSeeFieldReports);
 
@@ -385,6 +393,8 @@ export function usePaginatedScanRecords(
         return false;
       }
     },
+    // recordIds / searchPredictedLabels are keyed by recordIdsKey / searchLabelsKey: the arrays are rebuilt every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       canSeeFieldReports,
       database,
@@ -395,7 +405,9 @@ export function usePaginatedScanRecords(
       normalizedPageSize,
       predictedLabel,
       readScope,
+      recordIdsKey,
       search,
+      searchLabelsKey,
       syncStatus,
       submitterIdentity,
       ownerStore,

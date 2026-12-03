@@ -90,6 +90,27 @@ describe('detail request attention row', () => {
     ]);
   });
 
+  // Proves: overdue visits and office requests outrank a routine unread update; ordinary visits come after it.
+  it('ranks overdue visits and detail requests ahead of routine notifications', () => {
+    const routine = {
+      id: 'n-routine', ownerIdentity: 'owner-1', eventType: 'weekly_report', title: 'Weekly report',
+      message: 'Your weekly summary is ready', caseUuid: null, referenceCode: null, assignmentUuid: null,
+      content: null, advisory: null, isRead: false, readAt: null,
+      createdAt: '2026-09-15T00:00:00.000Z', cachedAt: '2026-09-15T00:00:00.000Z',
+    } satisfies MobileNotification;
+    const summary = build({
+      assignments: [visit('ordinary', '2026-09-20'), visit('overdue', '2026-09-10')],
+      detailRequests: [detailRequest()],
+      notifications: [routine],
+    });
+    expect(summary.items.map((item) => item.id)).toEqual([
+      'assignment-overdue',
+      'detail-request-request-1',
+      'notification-n-routine',
+      'assignment-ordinary',
+    ]);
+  });
+
   it('does not list the request notification a second time', () => {
     const notification = {
       id: 'n-1',

@@ -175,6 +175,8 @@ function ScanSessionOwner({
     initialDraft ? storedImageFrom(initialDraft.checkpoint) : null,
   );
   const imageOperation = useRef(0);
+  /** The managed image of a guard-rejected photo, kept until the photo is replaced or discarded. */
+  const rejectedImageUri = useRef<string | null>(null);
   const lastSelectionAttempt = useRef<{
     promise: Promise<boolean>;
     selection: ScanImageSelection;
@@ -324,7 +326,11 @@ function ScanSessionOwner({
         sourceUri: payload.sourceUri,
       };
       const written = await persistCheckpoint(ownerIdentity);
-      if (written && previous && previous.managedImageUri !== managed.managedUri) {
+      // A rejected photo's image is kept with no checkpoint pointing at it, so replacing it
+      // removes it even when the new checkpoint is written a moment later by the effect.
+      const previousIsUnreferenced = previous?.managedImageUri === rejectedImageUri.current;
+      rejectedImageUri.current = null;
+      if ((written || previousIsUnreferenced) && previous && previous.managedImageUri !== managed.managedUri) {
         try {
           deleteManagedScanImage(previous.managedImageUri, ownerIdentity);
         } catch {
@@ -396,12 +402,12 @@ function ScanSessionOwner({
         return;
       }
       if (action.type === 'SET_ERROR' && action.guardFailure === 'rejected') {
-        // The photo was auto-saved when picked, before the guard ran. Drop that
-        // checkpoint and its image so resume never restores a rejected photo.
-        const trackedImage = draftImageRef.current;
-        draftImageRef.current = null;
-        imageOperation.current += 1;
+        // The photo was auto-saved when picked, before the guard ran. Drop only the checkpoint so
+        // resume never restores a rejected photo. The managed image stays on disk (and tracked)
+        // until the user discards or replaces it, so "Use this photo anyway" still has a file,
+        // including on a draft restored after a restart.
         lastSignature.current = null;
+        rejectedImageUri.current = draftImageRef.current?.managedImageUri ?? null;
         if (mounted.current) {
           setDraftStatus('idle');
           setDraftSavedAt(null);
@@ -409,10 +415,7 @@ function ScanSessionOwner({
         if (ownerIdentity) {
           saveChain.current = saveChain.current.then(async () => {
             try {
-              deleteScanDraftCheckpoint(database, ownerIdentity);
-              if (trackedImage) {
-                deleteManagedScanImage(trackedImage.managedImageUri, ownerIdentity);
-              }
+              deleteScanDraftCheckpoint(database, ownerIdentity, { keepManagedImage: true });
             } catch {
               // Best effort: an explicit discard retries this cleanup.
             }
@@ -420,9 +423,11 @@ function ScanSessionOwner({
         }
       }
       if (action.type === 'OVERRIDE_GUARD' && stateRef.current.guardFailure === 'rejected') {
-        // The rejection dropped the auto-saved copy; keep the photo again.
+        // The image was kept through the rejection; the checkpoint effect saves it again. Only a
+        // session with no tracked image (a failed copy) needs the original selection copied anew.
+        rejectedImageUri.current = null;
         const selection = lastSelectionAttempt.current?.selection;
-        if (selection) {
+        if (!draftImageRef.current && selection) {
           void persistSelectedImage(selection);
         }
       }
@@ -449,6 +454,7 @@ function ScanSessionOwner({
     ownerIdentity,
     persistCheckpoint,
     state.followUpOf,
+    state.guardFailure,
     state.personalNote,
     state.personalPlace,
     state.reportedSeverity,

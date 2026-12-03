@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import type { CaneGuardDatabase } from '@/database/database';
 import {
+  applyFarmerInquiryRemoteState,
   deleteCachedFarmerAdvisoriesForOwner,
   deleteFarmerCareForOwner,
   deleteUnsentFarmerInquiry,
@@ -16,6 +17,7 @@ import {
   replaceFarmerAdvisories,
   resolveScanChainId,
 } from '@/features/farmer-care/data/farmerCareRepository';
+import { subscribeSyncRecords } from '@/features/sync/services/syncEvents';
 import { inquiryStage } from '@/features/farmer-care/domain/farmerCareTypes';
 import { FARMER_A, FARMER_B, insertScan, openFarmerTestDatabase } from '../../../../test/farmerCareTestDatabase';
 
@@ -36,6 +38,31 @@ describe('farmerCareRepository', () => {
     insertScan(database, { id: AGAIN_2, owner: FARMER_A, followsUpScanId: AGAIN, createdAt: '2026-11-28T01:00:00.000Z' });
   });
   afterEach(() => native.close());
+
+  // Proves: an open Ask-the-office screen is told when a request is saved and when the office replies.
+  it('announces a saved request and an office reply so open screens re-render', () => {
+    const listener = jest.fn();
+    const unsubscribe = subscribeSyncRecords(listener);
+    try {
+      expect(enqueue(REQ_1, FIRST).created).toBe(true);
+      expect(listener).toHaveBeenCalledTimes(1);
+
+      // Asking again while the first is open changes nothing, so nothing is announced.
+      expect(enqueue(REQ_2, FIRST).created).toBe(false);
+      expect(listener).toHaveBeenCalledTimes(1);
+
+      markFarmerInquirySyncing(database, FARMER_A, REQ_1, '2026-11-28T02:01:00.000Z', '2026-11-28T01:00:00.000Z');
+      markFarmerInquirySent(database, FARMER_A, REQ_1, { remoteId: 'remote-1', status: 'new', replies: [] }, '2026-11-28T02:02:00.000Z');
+      listener.mockClear();
+
+      applyFarmerInquiryRemoteState(database, FARMER_A, 'remote-1', { status: 'replied', replies: [] }, '2026-11-28T03:00:00.000Z');
+      expect(listener).toHaveBeenCalledTimes(1);
+      applyFarmerInquiryRemoteState(database, FARMER_A, 'unknown-remote', { status: 'replied', replies: [] }, '2026-11-28T03:00:00.000Z');
+      expect(listener).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+    }
+  });
 
   const enqueue = (id: string, scanRecordId: string, owner = FARMER_A) =>
     enqueueFarmerInquiry(database, {

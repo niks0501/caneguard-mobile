@@ -2429,7 +2429,7 @@ function LocationCapture({
         </AppButton>
       ) : null}
       {editingLocation && canUseManualMap(fieldReport) ? (
-        isOnline === true ? (
+        <>
           <AppButton
             testID="field-report.open-manual-map"
             accessibilityLabel="Choose location on map"
@@ -2439,11 +2439,12 @@ function LocationCapture({
             variant="secondary">
             Choose on map
           </AppButton>
-        ) : (
-          <Text testID="field-report.manual-map-offline" style={[styles.helpText, { color: theme.textSecondary }]}>
-            Choosing on map needs an internet connection. The draft is unchanged.
-          </Text>
-        )
+          {isOnline !== true ? (
+            <Text testID="field-report.manual-map-offline" style={[styles.helpText, { color: theme.textSecondary }]}>
+              Offline, the map works only where its tiles were saved earlier. The draft is unchanged.
+            </Text>
+          ) : null}
+        </>
       ) : null}
       {editingLocation ? (
         <Text style={[styles.helpText, { color: theme.textSecondary }]}>

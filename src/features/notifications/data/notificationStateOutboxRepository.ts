@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 
 import type { CaneGuardDatabase } from '@/database/database';
 import { toStorageError } from '@/database/errors';
@@ -97,6 +97,34 @@ export async function deleteNotificationStateChange(
       );
   } catch (error: unknown) {
     throw toStorageError(error, 'DELETE_FAILED', 'Clearing the notification change failed.');
+  }
+}
+
+/**
+ * A mark-all-read the server accepted supersedes any queued read/unread choice for those
+ * notifications: a queued "unread" sent later would undo it, and a queued "read" is redundant.
+ * A queued archive choice is unrelated and stays.
+ */
+export async function reconcileNotificationReadChanges(
+  database: CaneGuardDatabase,
+  ownerIdentity: string,
+  notificationIds: readonly string[],
+): Promise<void> {
+  if (notificationIds.length === 0) return;
+  try {
+    const owned = and(
+      eq(notificationStateOutbox.ownerIdentity, ownerIdentity),
+      inArray(notificationStateOutbox.notificationId, [...notificationIds]),
+    );
+    await database
+      .delete(notificationStateOutbox)
+      .where(and(owned, isNull(notificationStateOutbox.archived)));
+    await database
+      .update(notificationStateOutbox)
+      .set({ isRead: null })
+      .where(owned);
+  } catch (error: unknown) {
+    throw toStorageError(error, 'UPDATE_FAILED', 'Reconciling the notification changes failed.');
   }
 }
 

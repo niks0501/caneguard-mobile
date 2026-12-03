@@ -174,6 +174,11 @@ export class SyncError extends Error {
   readonly retryAfterMs: number | null;
   readonly retryable: boolean;
   /**
+   * The failure belongs to this one record (an office case lock, HTTP 423), not to the connection
+   * or the office as a whole: only that record waits; other uploads and manual sends carry on.
+   */
+  readonly itemScoped: boolean;
+  /**
    * A bounded, non-sensitive extraction of the server's validation detail.
    * Never a raw response body, and never persisted with report evidence.
    */
@@ -184,6 +189,7 @@ export class SyncError extends Error {
     message: string,
     options: {
       detail?: string | null;
+      itemScoped?: boolean;
       retryable?: boolean;
       retryAfterMs?: number | null;
     } = {},
@@ -195,6 +201,7 @@ export class SyncError extends Error {
     const hintMs = options.retryAfterMs ?? null;
     this.retryAfterMs = hintMs !== null && Number.isFinite(hintMs) && hintMs > 0 ? hintMs : null;
     this.detail = options.detail ?? null;
+    this.itemScoped = options.itemScoped ?? false;
   }
 }
 
@@ -293,7 +300,7 @@ export function toSyncError(
       return new SyncError(
         'SERVER_ERROR',
         'This case is currently open for office review. CaneGuard will retry shortly.',
-        { retryAfterMs: error.retryAfterMs ?? 15_000 },
+        { itemScoped: true, retryAfterMs: error.retryAfterMs ?? 15_000 },
       );
     }
     if (error.status === 429) {

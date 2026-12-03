@@ -132,6 +132,20 @@ export function readOpenInquiryUuid(body: unknown): string | null {
   return row.code === 'INQUIRY_ALREADY_OPEN' && typeof row.inquiry_uuid === 'string' ? row.inquiry_uuid : null;
 }
 
+/**
+ * A 429 whose body names INQUIRY_LIMIT: the farmer has too many open questions. The code alone
+ * decides; retry_after_seconds only refines the wait, so an older server without it still works.
+ */
+export function readInquiryLimit(body: unknown): { retryAfterMs: number | null } | null {
+  if (!body || typeof body !== 'object') return null;
+  const row = body as Record<string, unknown>;
+  if (row.code !== 'INQUIRY_LIMIT') return null;
+  const seconds = row.retry_after_seconds;
+  return {
+    retryAfterMs: typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : null,
+  };
+}
+
 function readData(response: unknown): unknown {
   return response && typeof response === 'object' && 'data' in response
     ? (response as { data: unknown }).data

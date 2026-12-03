@@ -282,6 +282,63 @@ describe('FieldValidationScreen', () => {
     });
   });
 
+  describe('saved visit status', () => {
+    const saved = {
+      id: '9cc6a6a0-b20f-4ca8-bb7e-1a34cd191e0f',
+      assignmentId: state.assignment.id,
+      visitedAt: '2026-09-02T04:05:06.123Z',
+      gpsOutcome: 'resolved' as const,
+      gpsLatitude: 14.07 as number | null,
+      gpsLongitude: 120.63 as number | null,
+      gpsAccuracy: 12.4 as number | null,
+      followUpOutcome: null,
+      syncStatus: 'pending' as const,
+      lastSyncErrorCode: null as string | null,
+    };
+    afterEach(() => {
+      jest.mocked(useFieldValidationAssignment).mockReturnValue({ ...state, complete } as never);
+    });
+
+    // Proves: an ordinary outdoor fix over 5 m with coordinates reads as added, with its accuracy.
+    it('says "Location added" with an accuracy note for a low-accuracy fix that has coordinates', async () => {
+      jest.mocked(useFieldValidationAssignment).mockReturnValue({
+        ...state, complete, completion: { ...saved, gpsOutcome: 'low_accuracy' },
+      } as never);
+      await render(<FieldValidationScreen />);
+      expect(screen.getByText('Location added (accuracy about 12 m)')).toBeOnTheScreen();
+    });
+
+    it('keeps "could not be confirmed" for a fix with no coordinates', async () => {
+      jest.mocked(useFieldValidationAssignment).mockReturnValue({
+        ...state, complete, completion: { ...saved, gpsOutcome: 'unavailable', gpsLatitude: null, gpsLongitude: null, gpsAccuracy: null },
+      } as never);
+      await render(<FieldValidationScreen />);
+      expect(screen.getByText('Location could not be confirmed')).toBeOnTheScreen();
+    });
+
+    // Proves: a permanent refusal names its exact reason and offers no Try Again that could never work.
+    it.each([
+      ['VISIT_MOVED', /moved to another inspector/],
+      ['VISIT_CASE_CLOSED', /closed this case/],
+      ['VISIT_DONE_BY_SOMEONE', /Someone else already finished/],
+      ['VISIT_CANCELLED', /cancelled this visit/],
+    ])('shows the exact reason and no retry for %s', async (code, reason) => {
+      jest.mocked(useFieldValidationAssignment).mockReturnValue({
+        ...state, complete, completion: { ...saved, syncStatus: 'failed', lastSyncErrorCode: code },
+      } as never);
+      await render(<FieldValidationScreen />);
+      expect(screen.getByText(reason)).toBeOnTheScreen();
+      expect(screen.queryByTestId('field-validation.retry')).toBeNull();
+      expect(screen.queryByText(/retry automatically/)).toBeNull();
+    });
+
+    it('keeps Try Again for an ordinary unsent visit', async () => {
+      jest.mocked(useFieldValidationAssignment).mockReturnValue({ ...state, complete, completion: saved } as never);
+      await render(<FieldValidationScreen />);
+      expect(screen.getByTestId('field-validation.retry')).toBeOnTheScreen();
+    });
+  });
+
   it('hides the follow-up question on a first visit', async () => {
     await render(<FieldValidationScreen />);
     expect(screen.queryByTestId('field-validation.outcome-group')).toBeNull();
@@ -467,6 +524,19 @@ describe('FieldValidationScreen', () => {
       saveDraftCheckpoint.mockClear();
       persistDraftPhoto.mockClear();
       mockHook();
+    });
+
+    // Proves: leaving the screen inside the autosave delay still saves the last typed text.
+    it('flushes the pending draft checkpoint when the screen closes', async () => {
+      const view = await render(<FieldValidationScreen />);
+      await fireEvent.changeText(screen.getByTestId('field-validation.observation-input'), 'Typed just before leaving.');
+      expect(saveDraftCheckpoint).not.toHaveBeenCalled();
+
+      await view.unmount();
+
+      expect(saveDraftCheckpoint).toHaveBeenCalledWith(
+        expect.objectContaining({ observation: 'Typed just before leaving.' }),
+      );
     });
 
     it('restores the saved visit draft for the same owner', async () => {

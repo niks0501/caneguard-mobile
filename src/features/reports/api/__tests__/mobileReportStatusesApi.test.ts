@@ -249,6 +249,43 @@ describe('mobile report statuses API', () => {
   });
 
   // Proves: a version stamp replaces the overlapping timestamp and an unchanged answer costs no page.
+  describe('409 SYNC_RESTART', () => {
+    const restart = () =>
+      Object.assign(new ApiHttpError(409, 'restart'), { body: { code: 'SYNC_RESTART' } });
+    const freshPage = {
+      ...page([item()]),
+      sync: { before: CHECKPOINT, version: 'v-2', total: 1, truncated: false },
+    };
+
+    // Proves: a 409 clears saved progress and replays from page one without the stale since.
+    it('clears saved progress and restarts from page one without the stale version', async () => {
+      savedProgress.set('owner-1', 'stale-progress');
+      request.mockRejectedValueOnce(restart()).mockResolvedValueOnce(freshPage);
+
+      const result = await fetchStatuses({ token: 't', since: 'v-1' });
+
+      expect(result.updates).toHaveLength(1);
+      expect(String(request.mock.calls[0][0])).toContain('since=v-1');
+      expect(String(request.mock.calls[1][0])).not.toContain('since=');
+      expect(savedProgress.has('owner-1')).toBe(false);
+    });
+
+    // Proves: a feed that keeps answering 409 ends as NETWORK after a bounded number of tries.
+    it('gives up after bounded restarts', async () => {
+      request.mockRejectedValue(restart());
+
+      await expect(fetchStatuses({ token: 't' })).rejects.toMatchObject({ code: 'NETWORK', status: 409 });
+      expect(request).toHaveBeenCalledTimes(3);
+    });
+
+    it('treats a 409 without the restart code as a plain network failure', async () => {
+      request.mockRejectedValueOnce(new ApiHttpError(409, 'conflict'));
+
+      await expect(fetchStatuses({ token: 't' })).rejects.toMatchObject({ code: 'NETWORK' });
+      expect(request).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('sends the held version instead of the overlap and reports an unchanged feed', async () => {
     request.mockResolvedValueOnce({
       data: [],

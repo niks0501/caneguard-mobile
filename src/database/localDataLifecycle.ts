@@ -41,6 +41,8 @@ import {
   beginAuthorityReviewClear,
   endAuthorityReviewClear,
 } from '@/features/reports/services/refreshAuthorityReviewStatus';
+import { clearHomeBarangay } from '@/features/farmer-care/data/homeBarangayStorage';
+import { resetAdvisoryRefreshClock } from '@/features/farmer-care/services/advisoryRefreshClock';
 import { emitSyncRecordsChanged } from '@/features/sync/services/syncEvents';
 import { clearOwnerMobileDataStore } from '@/features/mobile-data/data/mobileDataStore';
 import { clearSyncDownloadProgress } from '@/features/sync/data/syncDownloadProgressStorage';
@@ -257,6 +259,8 @@ export async function clearCachedOfficeDataForOwner(
     }
     const progressError = await clearOwnerProgress(owner);
     clearOwnerMobileDataStore(database, owner);
+    // Guidance was deleted: the next open must download it again, not wait out the interval.
+    resetAdvisoryRefreshClock();
     const imageCleanupErrors = clearOwnerOfficeMedia(owner);
     emitSyncRecordsChanged();
     if (progressError) throw progressError;
@@ -360,7 +364,10 @@ export async function clearLocalDataForOwner(
 
     const progressError = await clearOwnerProgress(owner);
     clearOwnerMobileDataStore(database, owner);
+    resetAdvisoryRefreshClock();
+    const homeBarangayError = await clearOwnerHomeBarangay(owner);
     const imageCleanupErrors = [
+      ...(homeBarangayError ? [homeBarangayError] : []),
       ...cleanupImages(targets, owner),
       ...sweepOrphanedOwnerImages(database, owner),
       ...clearOwnerOfficeMedia(owner),
@@ -379,6 +386,15 @@ function clearOwnerOfficeMedia(owner: string): StorageError[] {
     return [];
   } catch (error: unknown) {
     return [toStorageError(error, 'DELETE_FAILED', 'Clearing the downloaded case photos failed.')];
+  }
+}
+
+async function clearOwnerHomeBarangay(owner: string): Promise<StorageError | null> {
+  try {
+    await clearHomeBarangay(owner);
+    return null;
+  } catch (error: unknown) {
+    return toStorageError(error, 'DELETE_FAILED', 'Clearing the saved home barangay failed.');
   }
 }
 

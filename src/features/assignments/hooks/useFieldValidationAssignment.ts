@@ -187,12 +187,30 @@ export function useFieldValidationAssignment(assignmentId: string | null) {
     return subscribeSyncRecords(() => {
       void Promise.all([
         findCachedFieldValidationAssignment(database, requestedSession.user.uuid, assignmentId),
+        findFieldValidationCompletion(database, requestedSession.user.uuid, assignmentId),
         findLatestAerialAnalysisForAssignment(database, requestedSession.user.uuid, assignmentId),
-      ]).then(([assignment, aerialUpload]) => {
+      ]).then(([assignment, completion, aerialUpload]) => {
         if (!mounted.current || sessionRef.current?.token !== requestedSession.token) return;
+        // A visit sent, refused or re-queued in the background changes its own saved row; reading
+        // it here keeps this open screen from showing a stale "waiting" card or a retry button.
+        if (completion && assignment) {
+          // The visit is finished, so any leftover unfinished-visit draft is cleared with its photo.
+          const draftPhoto = formDraftRef.current?.photo ?? null;
+          const cleared = deleteFieldValidationCheckpoint(database, requestedSession.user.uuid, assignment.id);
+          if (cleared && draftPhoto && draftPhoto.uri !== completion.freshPhotoUri) {
+            deleteFieldValidationPhoto(draftPhoto.uri, requestedSession.user.uuid);
+          }
+          if (formDraftRef.current) {
+            formDraftRef.current = null;
+            setFormDraft(null);
+            setDraftStatus('idle');
+            setDraftSavedAt(null);
+          }
+        }
         setState((current) => ({
           ...current,
           assignment: assignment ?? current.assignment,
+          completion: completion ?? current.completion,
           aerialUpload,
         }));
       }).catch(() => undefined);

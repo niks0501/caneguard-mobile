@@ -1046,6 +1046,22 @@ describe('AnalysisResultScreen', () => {
       expect(screen.getByText('Discard draft')).toBeOnTheScreen();
     });
 
+    // Proves: once saved there is nothing to keep or discard, so close leaves without the draft dialog.
+    it('leaves straight home from close when the scan is already saved', async () => {
+      mockSaveRecordState = {
+        ...mockSaveRecordState,
+        status: 'saved',
+        recordId: '2b4666c0-ad10-4d0d-a233-cf9f8ef73ed2',
+      };
+      await renderResult(createCompletedState('rust', ['rust']));
+
+      await fireEvent.press(screen.getByTestId('analysis-result.header-close'));
+
+      expect(screen.queryByTestId('analysis-result.cancel-dialog')).not.toBeOnTheScreen();
+      expect(mockSaveRecord).not.toHaveBeenCalled();
+      expect(mockRouterDismissTo).toHaveBeenCalledWith('/home');
+    });
+
     it('opens cancel dialog from on-screen Cancel button', async () => {
       await renderResult(createCompletedState('rust', ['rust']));
 

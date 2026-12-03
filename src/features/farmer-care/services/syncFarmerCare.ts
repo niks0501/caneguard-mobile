@@ -7,6 +7,7 @@ import {
   fetchFarmerAdvisories,
   fetchFarmerInquiries,
   fetchFarmerInquiry,
+  readInquiryLimit,
   readOpenInquiryUuid,
   submitFarmerInquiry,
   type FarmerAdvisoriesResult,
@@ -26,6 +27,12 @@ import {
   type FarmerInquiryItem,
 } from '@/features/farmer-care/data/farmerCareRepository';
 import { ApiHttpError } from '@/features/shared/api/apiClient';
+import { INQUIRY_LIMIT_CODE } from '@/features/farmer-care/domain/farmerCareTypes';
+import { persistSubmissionImageMetadata } from '@/features/records/data/submissionImageRepository';
+import {
+  prepareSubmissionImage,
+  type SubmissionImagePreparationInput,
+} from '@/features/records/services/submissionImageStorage';
 import { SyncError, toSyncError } from '@/features/sync/errors/syncErrors';
 
 export interface FarmerCareApi {
@@ -52,6 +59,9 @@ export interface SyncFarmerCareOptions {
   canApplyAdvisories?: (homeBarangay: string | null | undefined) => boolean;
   api?: FarmerCareApi;
   imageExists?: (uri: string) => boolean;
+  /** Resizes / re-encodes the saved photo to what the office accepts; replaceable in tests. */
+  prepareImage?: typeof prepareSubmissionImage;
+  persistImage?: typeof persistSubmissionImageMetadata;
   nowMs?: () => number;
 }
 
@@ -62,6 +72,8 @@ export interface SyncFarmerCareResult {
   /** The farmer's requests the office has now answered, newly seen in this run. */
   newlyAnswered: number;
   held: boolean;
+  /** True when the office's open-question cap held a request back this run. */
+  inquiryLimited?: boolean;
   /** True only when the guidance endpoint succeeded and updated the local cache. */
   advisoriesRefreshed: boolean;
   /** Set when guidance was downloaded: the home barangay the office holds for this farmer. */
@@ -100,6 +112,7 @@ export async function syncFarmerCare(options: SyncFarmerCareOptions): Promise<Sy
     failed: 0,
     newlyAnswered: 0,
     held: false,
+    inquiryLimited: false,
     advisoriesRefreshed: false,
   };
 
@@ -122,7 +135,11 @@ export async function syncFarmerCare(options: SyncFarmerCareOptions): Promise<Sy
 
       let submission: FarmerInquirySubmission;
       try {
-        submission = buildSubmission(database, ownerIdentity, candidate, imageExists);
+        submission = await buildSubmission(database, ownerIdentity, candidate, {
+          imageExists,
+          prepareImage: options.prepareImage ?? prepareSubmissionImage,
+          persistImage: options.persistImage ?? persistSubmissionImageMetadata,
+        });
       } catch (error: unknown) {
         const code = error instanceof SyncError ? error.code : 'INVALID_LOCAL_RECORD';
         markFarmerInquiryFailed(database, ownerIdentity, candidate.id, code, attemptedAt);
@@ -147,6 +164,17 @@ export async function syncFarmerCare(options: SyncFarmerCareOptions): Promise<Sy
             at,
           );
           result.sent += 1;
+          continue;
+        }
+        const limit = error instanceof ApiHttpError && error.status === 429 ? readInquiryLimit(error.body) : null;
+        if (limit) {
+          // An explicit cap, not a signal problem: say so, and hold only inquiries (guidance still downloads).
+          markFarmerInquiryWaiting(database, ownerIdentity, candidate.id, INQUIRY_LIMIT_CODE, at);
+          result.waiting += 1;
+          result.inquiryLimited = true;
+          const waitMs = limit.retryAfterMs ?? (error instanceof ApiHttpError ? error.retryAfterMs : null);
+          if (waitMs) inquiryHoldsUntilMs.set(ownerIdentity, now() + jitter(waitMs));
+          inquiryStopped = true;
           continue;
         }
         const syncError = toSyncError(error, { endpoint: 'report' });
@@ -200,18 +228,27 @@ function jitter(ms: number): number {
   return Math.round(ms + Math.random() * ms * 0.5);
 }
 
-function buildSubmission(
+async function buildSubmission(
   database: CaneGuardDatabase,
   ownerIdentity: string,
   item: FarmerInquiryItem,
-  imageExists: (uri: string) => boolean,
-): FarmerInquirySubmission {
+  deps: {
+    imageExists: (uri: string) => boolean;
+    prepareImage: typeof prepareSubmissionImage;
+    persistImage: typeof persistSubmissionImageMetadata;
+  },
+): Promise<FarmerInquirySubmission> {
+  const { imageExists } = deps;
   const scan = database
     .select({
       managedImageUri: scanRecords.managedImageUri,
       imageMimeType: scanRecords.imageMimeType,
       submissionImageUri: scanRecords.submissionImageUri,
       submissionImageMimeType: scanRecords.submissionImageMimeType,
+      imageSizeBytes: scanRecords.imageSizeBytes,
+      submissionImageSizeBytes: scanRecords.submissionImageSizeBytes,
+      sourceHeight: scanRecords.sourceHeight,
+      sourceWidth: scanRecords.sourceWidth,
     })
     .from(scanRecords)
     .where(and(eq(scanRecords.id, item.scanRecordId), eq(scanRecords.ownerIdentity, ownerIdentity)))
@@ -223,6 +260,29 @@ function buildSubmission(
   if (!imageExists(uri)) {
     throw new SyncError('IMAGE_MISSING', 'The saved photo for this request is missing from this phone.');
   }
+  // Same preparation inspector reports get: a >5 MB or HEIC photo is resized/re-encoded here
+  // instead of reaching the office and being refused for good with a 422.
+  const input: SubmissionImagePreparationInput = {
+    ownerIdentity,
+    recordId: item.scanRecordId,
+    sourceHeight: scan.sourceHeight,
+    sourceMimeType: scan.imageMimeType ?? null,
+    sourceSizeBytes: scan.imageSizeBytes ?? null,
+    sourceUri: scan.managedImageUri,
+    sourceWidth: scan.sourceWidth,
+    submissionImageMimeType: scan.submissionImageMimeType,
+    submissionImageSizeBytes: scan.submissionImageSizeBytes,
+    submissionImageUri: scan.submissionImageUri,
+  };
+  let prepared;
+  try {
+    prepared = await deps.prepareImage(input);
+    if (prepared.requiresPersistence) {
+      await deps.persistImage(database, item.scanRecordId, ownerIdentity, scan.managedImageUri, prepared.artifact);
+    }
+  } catch {
+    throw new SyncError('INVALID_LOCAL_RECORD', 'The saved photo for this request could not be prepared for sending.');
+  }
   return {
     clientUuid: item.id,
     barangay: item.barangay,
@@ -231,7 +291,7 @@ function buildSubmission(
     scanChainId: item.scanChainId,
     aiLabel: item.aiLabel,
     aiConfidencePercent: item.aiConfidencePercent,
-    image: { uri, mimeType: scan.submissionImageMimeType ?? scan.imageMimeType ?? 'image/jpeg' },
+    image: { uri: prepared.artifact.uri, mimeType: prepared.artifact.mimeType },
   };
 }
 

@@ -104,13 +104,16 @@ export function buildNeedsAttention(input: {
   syncErrorMessage: string | null;
   today: string;
 }): NeedsAttentionSummary {
-  // Office requests rank after overdue visits and before ordinary ones.
+  // Overdue visits and office requests rank ahead of routine unread updates and ordinary visits.
   const visits = assignmentItems(input);
   const overdue = visits.filter((item) => item.bucket === 'overdue');
   const ordinary = visits.filter((item) => item.bucket !== 'overdue');
   const requests = detailRequestItems(input);
   const items: NeedsAttentionItem[] = [
     ...draftItems(input),
+    // Time-critical office work outranks routine updates: an overdue visit, then an open request.
+    ...overdue,
+    ...requests,
     ...unreadNotificationItems({
       ...input,
       // The request row already says it, so its own notification is not listed twice.
@@ -118,8 +121,6 @@ export function buildNeedsAttention(input: {
         (notification) => !isCoveredByDetailRequest(notification, input.detailRequests ?? []),
       ),
     }),
-    ...overdue,
-    ...requests,
     ...ordinary,
     ...uploadItems(input),
   ];

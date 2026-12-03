@@ -352,6 +352,14 @@ export function SyncProvider({ children }: PropsWithChildren) {
         }
         if (
           result.status === 'failed' &&
+          result.error.itemScoped &&
+          isAutoRetryableSyncErrorCode(result.error.code)
+        ) {
+          // One locked case waits on its own record cooldown; it must not freeze the other
+          // outboxes or manual sends, so no send-wide hold is set. Only a retry is scheduled.
+          armRetryTimer(nextAutoRetryDelayMs(result.error.retryAfterMs));
+        } else if (
+          result.status === 'failed' &&
           result.error.retryAfterMs !== null &&
           isAutoRetryableSyncErrorCode(result.error.code)
         ) {

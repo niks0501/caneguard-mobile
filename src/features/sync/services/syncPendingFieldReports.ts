@@ -165,6 +165,14 @@ async function executeBatch({
         haltReason = 'auth-required';
         break;
       }
+      if (result.error.itemScoped) {
+        // A case locked for office review waits on its own cooldown; the next report still goes.
+        if (results.length >= MAX_SYNC_REPORTS_PER_RUN) {
+          haltReason = 'run-limit';
+          break;
+        }
+        continue;
+      }
       if (
         result.error.code !== 'UPLOAD_TOO_LARGE' &&
         isAutoRetryableSyncErrorCode(result.error.code)

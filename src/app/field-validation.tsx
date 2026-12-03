@@ -43,6 +43,7 @@ import { ComponentTokens, Layout, Radius, Spacing, Typography } from '@/constant
 import type { FieldValidationAssignment } from '@/features/assignments/domain/assignmentTypes';
 import type { FieldValidationFollowUpOutcome } from '@/database/schema';
 import { toPhoneCompletionState, type FieldValidationCompletion } from '@/features/assignments/domain/fieldValidationCompletionTypes';
+import { getSyncErrorMessage } from '@/features/sync/errors/syncErrors';
 import type { PreviousVisitContext as PreviousVisitContextValue } from '@/features/assignments/domain/previousVisit';
 import { FIELD_VALIDATION_TEXT_MAX_LENGTH } from '@/features/assignments/domain/fieldValidationCompletionValidation';
 import { useFieldValidationAssignment } from '@/features/assignments/hooks/useFieldValidationAssignment';
@@ -110,23 +111,43 @@ export default function FieldValidationScreen() {
     }
   }
 
+  // Leaving the screen inside the autosave delay must not lose the last typed text: flush it once.
+  const pendingDraft = useRef<Parameters<typeof saveDraftCheckpoint>[0] | null>(null);
+  const saveDraftRef = useRef(saveDraftCheckpoint);
+  useEffect(() => {
+    saveDraftRef.current = saveDraftCheckpoint;
+  }, [saveDraftCheckpoint]);
+  useEffect(
+    () => () => {
+      const pending = pendingDraft.current;
+      pendingDraft.current = null;
+      if (pending) void saveDraftRef.current(pending);
+    },
+    [],
+  );
+
   // Autosave an unfinished visit as a local checkpoint. Drafts never upload;
   // completion stays an explicit action.
   useEffect(() => {
     if (!assignmentIdForDraft || completionForDraft) {
+      pendingDraft.current = null;
       return;
     }
     if (!observation && !finding && !action && !followUpOutcome && !photo) {
+      pendingDraft.current = null;
       return;
     }
+    const pending = {
+      action,
+      finding,
+      followUpOutcome,
+      observation,
+      photo: photo?.artifact ?? null,
+    };
+    pendingDraft.current = pending;
     const timer = setTimeout(() => {
-      void saveDraftCheckpoint({
-        action,
-        finding,
-        followUpOutcome,
-        observation,
-        photo: photo?.artifact ?? null,
-      });
+      pendingDraft.current = null;
+      void saveDraftCheckpoint(pending);
     }, 700);
     return () => clearTimeout(timer);
   }, [
@@ -639,6 +660,12 @@ function CompletionStatus({ comparedWithAt, completion, onResubmitWithOutcome, o
     );
   }
 
+  // The office refused this visit for good (moved, closed, done, cancelled): say exactly why and
+  // offer no "Try Again", which could never succeed. The saved visit stays on the phone.
+  const refusal = toPhoneCompletionState(completion);
+  const refused = refusal === 'moved' || refusal === 'case-closed' || refusal === 'done-by-someone' || refusal === 'visit-cancelled';
+  const locationLabel = formatCompletionLocation(completion);
+
   const handleRetry = async () => {
     try {
       await onRetry();
@@ -651,15 +678,30 @@ function CompletionStatus({ comparedWithAt, completion, onResubmitWithOutcome, o
   return (
     <View testID="field-validation.completion-status" accessibilityValue={{ text: `sync=${completion.syncStatus}` }} style={[styles.card, { backgroundColor: pending ? theme.warningBg : theme.successBg, borderColor: pending ? theme.warning : theme.success }]}>
       <Feather name={pending ? 'clock' : 'check-circle'} size={24} color={pending ? theme.warning : theme.success} />
-      <Text style={[styles.title, { color: theme.text }]}>{pending ? 'Saved on this device' : 'Sent to office'}</Text>
-      <Text style={[styles.help, { color: theme.textSecondary }]}>{pending ? 'The completed visit is saved on this device and will retry automatically when connectivity returns. Visit time is recorded automatically.' : 'The office can now review your field findings. Visit time is recorded automatically.'}</Text>
+      <Text style={[styles.title, { color: theme.text }]}>{refused ? 'The office could not take this visit' : pending ? 'Saved on this device' : 'Sent to office'}</Text>
+      <Text style={[styles.help, { color: theme.textSecondary }]}>{refused ? `${getSyncErrorMessage(completion.lastSyncErrorCode) ?? 'The office refused this visit.'} Your saved visit and photos stay on this phone, and it will not be sent again.` : pending ? 'The completed visit is saved on this device and will retry automatically when connectivity returns. Visit time is recorded automatically.' : 'The office can now review your field findings. Visit time is recorded automatically.'}</Text>
       <Row label="Visit time" value={formatTimestamp(completion.visitedAt)} />
-      <Row label="Location" value={completion.gpsOutcome === 'resolved' ? 'Location added' : 'Location could not be confirmed'} />
-      {pending ? <AppButton testID="field-validation.retry" onPress={() => void handleRetry()} disabled={completion.syncStatus === 'syncing'} leadingIcon="refresh-cw" variant="secondary">Try Again</AppButton> : null}
+      <Row label="Location" value={locationLabel} />
+      {pending && !refused ? <AppButton testID="field-validation.retry" onPress={() => void handleRetry()} disabled={completion.syncStatus === 'syncing'} leadingIcon="refresh-cw" variant="secondary">Try Again</AppButton> : null}
     </View>
   );
 }
 
+
+/** A fix over 5 m is still a real location: it is added, with its accuracy noted. */
+function formatCompletionLocation(completion: FieldValidationCompletion): string {
+  if (completion.gpsOutcome === 'resolved') return 'Location added';
+  if (
+    completion.gpsOutcome === 'low_accuracy' &&
+    completion.gpsLatitude !== null &&
+    completion.gpsLongitude !== null
+  ) {
+    return completion.gpsAccuracy !== null
+      ? `Location added (accuracy about ${Math.round(completion.gpsAccuracy)} m)`
+      : 'Location added (accuracy was lower than usual)';
+  }
+  return 'Location could not be confirmed';
+}
 
 function formatDraftStatus(
   status: 'idle' | 'saving' | 'saved' | 'failed',

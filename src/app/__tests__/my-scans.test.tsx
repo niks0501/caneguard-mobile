@@ -26,8 +26,11 @@ jest.mock('@/features/records/data/unsentScanDeletion', () => ({
   deleteUnsentScans: (...args: unknown[]) => mockDeleteUnsentScans(...args),
 }));
 jest.mock('@/features/records/hooks/useRecords', () => ({
-  usePaginatedScanRecords: () => ({
-    data: mockRecords.data,
+  usePaginatedScanRecords: (query: { recordIds?: string[] } = {}) => ({
+    // The real hook filters in SQLite; the mock applies the same recordIds rule.
+    data: query.recordIds
+      ? mockRecords.data.filter((record) => query.recordIds?.includes(record.id))
+      : mockRecords.data,
     errorMessage: null,
     hasMore: false,
     loading: false,

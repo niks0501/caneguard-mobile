@@ -19,6 +19,7 @@ import {
   purgeExpiredLocalData,
 } from '@/database/localDataLifecycle';
 import * as schema from '@/database/schema';
+import { lastAdvisoryRefreshAt } from '@/features/farmer-care/services/advisoryRefreshClock';
 import { getAerialUploadPhotoDirectory } from '@/features/assignments/services/aerialPhotoStorage';
 import { getFieldValidationPhotoDirectory } from '@/features/assignments/services/fieldValidationPhotoStorage';
 import { getOwnerMobileDataStore } from '@/features/mobile-data/data/mobileDataStore';
@@ -852,6 +853,22 @@ describe('local data lifecycle', () => {
 
     await clearLocalDataForOwner(database, OWNER_ID);
     expect(getLocalDataRemovalPreview(database, OWNER_ID).totalRecords).toBe(0);
+    native.close();
+  });
+  it('resets the guidance refresh clock on a cached clear and also the home barangay on a full removal', async () => {
+    const { database, native } = openTestDatabase();
+    const barangayKey = `caneguard.farmer.homeBarangay.${OWNER_ID}`;
+    await AsyncStorage.setItem(barangayKey, JSON.stringify({ barangay: 'Aga', pushPending: false }));
+    lastAdvisoryRefreshAt.set(OWNER_ID, Date.now());
+
+    await clearCachedOfficeDataForOwner(database, OWNER_ID);
+    expect(lastAdvisoryRefreshAt.size).toBe(0);
+    expect(await AsyncStorage.getItem(barangayKey)).not.toBeNull();
+
+    lastAdvisoryRefreshAt.set(OWNER_ID, Date.now());
+    await clearLocalDataForOwner(database, OWNER_ID);
+    expect(lastAdvisoryRefreshAt.size).toBe(0);
+    expect(await AsyncStorage.getItem(barangayKey)).toBeNull();
     native.close();
   });
 });

@@ -23,6 +23,7 @@ const STATUS_PATH = '/api/v3/mobile/reports/statuses';
 const PAGE_SIZE = 100;
 const MAX_PAGES = 500;
 const MAX_FEEDBACK_LENGTH = 1_000;
+const MAX_RESTARTS = 2;
 
 export interface MobileReportStatusesResult {
   syncBefore: string;
@@ -52,6 +53,7 @@ export type ReportStatusesErrorCode =
   | 'MALFORMED_RESPONSE'
   | 'NETWORK'
   | 'ORIGIN_MISMATCH'
+  | 'SYNC_RESTART'
   | 'TIMEOUT';
 
 export class ReportStatusesApiError extends Error {
@@ -78,7 +80,34 @@ interface StatusDownloadRequest {
 export function fetchAllMobileReportStatuses(
   options: StatusDownloadRequest,
 ): Promise<MobileReportStatusesResult> {
-  return fetchStatusPages(options, false);
+  return fetchWithRestarts(options);
+}
+
+/**
+ * HTTP 409 SYNC_RESTART means the stored cursor/version no longer describes the feed. The saved
+ * progress is cleared and the download starts again from page one without the stale `since`;
+ * restarts are bounded so a feed that keeps moving cannot loop forever.
+ */
+async function fetchWithRestarts(
+  options: StatusDownloadRequest,
+): Promise<MobileReportStatusesResult> {
+  let since = options.since ?? null;
+  for (let restarts = 0; ; restarts += 1) {
+    try {
+      return await fetchStatusPages({ ...options, since }, false);
+    } catch (error: unknown) {
+      if (!(error instanceof ReportStatusesApiError) || error.code !== 'SYNC_RESTART') throw error;
+      await options.progress.clear();
+      if (restarts >= MAX_RESTARTS) {
+        throw new ReportStatusesApiError(
+          'NETWORK',
+          'The authority review feed kept changing during the download.',
+          409,
+        );
+      }
+      since = null;
+    }
+  }
 }
 
 async function fetchStatusPages(
@@ -674,6 +703,13 @@ function mapApiError(error: unknown): ReportStatusesApiError {
       return new ReportStatusesApiError(
         'AUTH_REQUIRED',
         'The authority review session expired.',
+        error.status,
+      );
+    }
+    if (error.status === 409 && isRecord(error.body) && error.body.code === 'SYNC_RESTART') {
+      return new ReportStatusesApiError(
+        'SYNC_RESTART',
+        'The authority review feed changed during the download.',
         error.status,
       );
     }

@@ -20,6 +20,7 @@ import type { ScanRecordListItem } from '@/features/records/domain/recordTypes';
 import { managedDisplayImageUriIfPresent } from '@/features/records/services/scanImageStorage';
 import type { SyncStatus } from '@/database/schema';
 import { canonicalResultName } from '@/features/records/domain/canonicalResultName';
+import { getScanCardId } from '@/features/records/domain/scanId';
 import { isAutoRetryableSyncErrorCode } from '@/features/sync/errors/syncErrors';
 import { SYNC_TONE_COLOR, type SyncToneColorKey } from '@/features/sync/utils/syncStatusCopy';
 import { useTheme } from '@/hooks/use-theme';
@@ -69,7 +70,7 @@ export function RecordCard({
   const savedAt = formatSavedAt(record.createdAt);
   const syncPresentation = record.reportDraft
     ? { color: SYNC_TONE_COLOR.whisper, icon: 'edit-3' as const, label: UNFINISHED_COPY.label }
-    : getSyncPresentation(record.syncStatus);
+    : getSyncPresentation(record.syncStatus, record.lastSyncErrorCode ?? null);
   const itemLabel = activityType ?? 'record';
   const resultText = farmerText?.result ?? getResultLabel(record.predictedLabel);
 
@@ -173,6 +174,23 @@ export function RecordCard({
                 ellipsizeMode="tail"
                 style={[styles.location, { color: theme.textSecondary }]}>
                 {record.barangay}
+              </Text>
+            ) : null}
+            {farmerText && record.personalPlace ? (
+              <Text
+                testID={`record-card.place.${record.id}`}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+                style={[styles.location, { color: theme.textSecondary }]}>
+                {`${FARMER_COPY[farmerText.language].scanCard.placeCardLabel}: ${record.personalPlace}`}
+              </Text>
+            ) : null}
+            {farmerText ? (
+              <Text
+                testID={`record-card.scan-id.${record.id}`}
+                numberOfLines={1}
+                style={[styles.location, { color: theme.textSecondary }]}>
+                {`${FARMER_COPY[farmerText.language].scanCard.scanIdLabel}: ${getScanCardId(record.id)}`}
               </Text>
             ) : null}
           </View>

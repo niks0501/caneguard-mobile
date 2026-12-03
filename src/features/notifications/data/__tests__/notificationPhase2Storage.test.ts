@@ -10,6 +10,7 @@ import {
   deleteNotificationStateChange,
   enqueueNotificationStateChange,
   listNotificationStateChanges,
+  reconcileNotificationReadChanges,
   recordNotificationStateWait,
 } from '@/features/notifications/data/notificationStateOutboxRepository';
 import type { MobileNotificationUpdate } from '@/features/notifications/domain/notificationTypes';
@@ -251,6 +252,22 @@ describe('queued state changes', () => {
     await enqueueNotificationStateChange(database, OWNER, FIRST, { archived: false }, '2026-11-20T10:06:00.000Z');
     await deleteNotificationStateChange(database, OWNER, FIRST, row);
     expect(await listNotificationStateChanges(database, OWNER)).toHaveLength(1);
+  });
+
+  it('drops queued read choices a mark-all superseded and keeps queued archive choices', async () => {
+    const { database } = openNotificationTestDatabase();
+    await enqueueNotificationStateChange(database, OWNER, FIRST, { isRead: false }, '2026-11-20T10:00:00.000Z');
+    await enqueueNotificationStateChange(database, OWNER, SECOND, { isRead: false }, '2026-11-20T10:01:00.000Z');
+    await enqueueNotificationStateChange(database, OWNER, SECOND, { archived: true }, '2026-11-20T10:02:00.000Z');
+    await enqueueNotificationStateChange(database, OWNER, 'other', { isRead: false }, '2026-11-20T10:03:00.000Z');
+
+    await reconcileNotificationReadChanges(database, OWNER, [FIRST, SECOND]);
+
+    const rows = await listNotificationStateChanges(database, OWNER);
+    expect(rows.map((row) => ({ id: row.notificationId, isRead: row.isRead, archived: row.archived }))).toEqual([
+      { id: SECOND, isRead: null, archived: true },
+      { id: 'other', isRead: false, archived: null },
+    ]);
   });
 
   it('lays queued choices over a downloaded feed so a refresh does not undo them', () => {

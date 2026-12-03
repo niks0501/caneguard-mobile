@@ -29,6 +29,13 @@ describe('FarmerInquiryTracker', () => {
     expect(screen.queryByTestId('farmer-care.ask-again')).toBeNull();
   });
 
+  it('explains the open-question limit instead of the offline wording', async () => {
+    const copy = FARMER_COPY.en.care.track;
+    await render(<FarmerInquiryTracker inquiry={{ ...base, lastSyncErrorCode: 'INQUIRY_LIMIT' }} onAskAgain={jest.fn()} onRemoveUnsent={jest.fn()} />);
+    expect(screen.getByText(copy.limitReached)).toBeTruthy();
+    expect(screen.queryByText(copy.queued)).toBeNull();
+  });
+
   it.each([
     [{ syncStatus: 'synced', remoteStatus: 'new' }, 'sent'],
     [{ syncStatus: 'synced', remoteStatus: 'reviewing' }, 'looking'],

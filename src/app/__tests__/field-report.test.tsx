@@ -1445,7 +1445,8 @@ describe('FieldReportScreen', () => {
     });
     // GPS retry and an explicit unavailable reason stay available offline.
     expect(screen.getByLabelText('Retry location')).toBeOnTheScreen();
-    expect(screen.queryByLabelText('Choose location on map')).not.toBeOnTheScreen();
+    // The map stays available offline (saved tiles); the helper says it depends on them.
+    expect(screen.getByLabelText('Choose location on map')).toBeOnTheScreen();
     expect(screen.getByTestId('field-report.manual-map-offline')).toBeOnTheScreen();
     expect(screen.getByLabelText('Continue without an exact location')).toBeOnTheScreen();
   });

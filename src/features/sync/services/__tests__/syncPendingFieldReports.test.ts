@@ -241,6 +241,28 @@ describe('pending Field Report queue', () => {
     );
   });
 
+  it('keeps sending the next report when one case is locked for office review', async () => {
+    findSyncCandidates
+      .mockResolvedValueOnce([{ id: 'locked-report' }, { id: 'free-report' }])
+      .mockResolvedValue([]);
+    jest.mocked(syncFieldReport)
+      .mockResolvedValueOnce({
+        reportId: 'locked-report',
+        status: 'failed',
+        error: new SyncError('SERVER_ERROR', 'Locked.', { itemScoped: true, retryAfterMs: 15_000 }),
+      })
+      .mockResolvedValueOnce({ reportId: 'free-report', remoteId: 'remote-free', status: 'synced' });
+
+    await expect(syncPendingFieldReports({
+      database,
+      districtCode: 'D-01',
+      source: 'startup',
+      submitterIdentity: SUBMITTER_ID,
+      token: 'secure-token',
+    })).resolves.toMatchObject({ attempted: 2, failed: 1, synced: 1 });
+    expect(syncFieldReport).toHaveBeenCalledTimes(2);
+  });
+
   it('stops the current drain after an exhausted transient failure', async () => {
     findSyncCandidates.mockResolvedValueOnce([
       { id: 'transient-report' },

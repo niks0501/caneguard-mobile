@@ -25,11 +25,13 @@ let mockDraftState: {
   savingManualLocation: boolean;
 };
 
+let mockIsOnline: boolean | null = true;
+
 jest.mock('@/features/reports/hooks/useFieldReportDraft', () => ({
   useFieldReportDraft: () => mockDraftState,
 }));
 jest.mock('@/features/sync/hooks/useSync', () => ({
-  useSync: () => ({ isOnline: true, isSyncing: false }),
+  useSync: () => ({ isOnline: mockIsOnline, isSyncing: false }),
 }));
 jest.mock('@/features/auth/hooks/useAuth', () => ({
   useAuth: () => ({ session: { token: 'test-session-token' } }),
@@ -121,6 +123,7 @@ describe('ManualMapScreen', () => {
       saveManualLocation: mockSaveManualLocation,
       savingManualLocation: false,
     };
+    mockIsOnline = true;
     jest.clearAllMocks();
   });
 
@@ -170,6 +173,27 @@ describe('ManualMapScreen', () => {
       position: 'absolute',
     });
     expect(screen.getByTestId('manual-map.controls')).toBeOnTheScreen();
+  });
+
+  // Proves: saved tiles let the inspector pin and confirm without a connection.
+  it('lets the inspector confirm a pin while offline when saved tiles are shown', async () => {
+    mockIsOnline = false;
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const cache = require('@/features/reports/tiles').tileCache as { resolve: jest.Mock };
+    const resolveBefore = cache.resolve.getMockImplementation();
+    cache.resolve.mockImplementation(async () => ({ kind: 'cached', uri: 'file:///tiles/saved.tile' }));
+    await renderWithGestures(<ManualMapScreen />);
+    await act(async () => undefined);
+    await loadMapTiles();
+
+    await fireEvent(screen.getByTestId('manual-map.viewport'), 'press', {
+      nativeEvent: { locationX: 195, locationY: 180 },
+    });
+    await fireEvent.press(screen.getByTestId('manual-map.confirm'));
+
+    expect(mockSaveManualLocation).toHaveBeenCalled();
+    expect(router.back).toHaveBeenCalled();
+    if (resolveBefore) cache.resolve.mockImplementation(resolveBefore);
   });
 
   it('confirms the pinned location while in fullscreen', async () => {

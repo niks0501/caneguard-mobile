@@ -1243,6 +1243,7 @@ export type FarmerCopyBlock = {
       sending: string;
       cancel: string;
       saved: string;
+      limitReached: string;
       sentNow: string;
       saveFailed: string;
     };
@@ -1250,6 +1251,7 @@ export type FarmerCopyBlock = {
       heading: string;
       steps: { sent: string; looking: string; advice: string };
       queued: string;
+      limitReached: string;
       sent: string;
       looking: string;
       advice: string;
@@ -1917,6 +1919,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         sending: 'Saving…',
         cancel: 'Cancel',
         saved: 'Saved. It will be sent when there is signal.',
+        limitReached: 'Saved on your phone. The office already has several of your questions open, so this one will be sent after they are answered.',
         sentNow: 'Sent to the office.',
         saveFailed: 'We could not save your request on this phone. Try again.',
       },
@@ -1924,6 +1927,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         heading: 'Your question to the office',
         steps: { sent: 'Sent', looking: 'Looking', advice: 'Advice ready' },
         queued: 'Saved on your phone. It will be sent when there is signal.',
+        limitReached: 'The office already has several of your questions open. This one is saved and will be sent after they are answered.',
         sent: 'The office has your question.',
         looking: 'The office is looking at your photo.',
         advice: 'The office replied.',
@@ -2591,6 +2595,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         sending: 'Sine-save\u2026',
         cancel: 'Kanselahin',
         saved: 'Naka-save. Ipapadala pag may signal.',
+        limitReached: 'Naka-save sa telepono mo. Marami nang bukas na tanong mo sa opisina, kaya ipapadala ito pagkatapos masagot ang mga iyon.',
         sentNow: 'Naipadala na sa opisina.',
         saveFailed: 'Hindi namin ma-save ang iyong hiling sa telepono. Subukan muli.',
       },
@@ -2598,6 +2603,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         heading: 'Ang tanong mo sa opisina',
         steps: { sent: 'Naipadala', looking: 'Tinitingnan', advice: 'May payo na' },
         queued: 'Naka-save sa telepono mo. Ipapadala pag may signal.',
+        limitReached: 'Marami nang bukas na tanong mo sa opisina. Naka-save ito at ipapadala pagkatapos masagot ang mga iyon.',
         sent: 'Natanggap na ng opisina ang tanong mo.',
         looking: 'Tinitingnan ng opisina ang larawan mo.',
         advice: 'Sumagot na ang opisina.',

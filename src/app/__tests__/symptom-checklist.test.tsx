@@ -645,6 +645,42 @@ describe('SymptomChecklistScreen (photo check and picture grid)', () => {
     expect(screen.getByLabelText('Pumili ng ibang larawan mula sa gallery')).toBeOnTheScreen();
   });
 
+  it('writes the Step 2 question, pictures and warnings in plain Tagalog for a farmer', async () => {
+    mockRole = 'farmer';
+    mockLanguage = 'tl';
+    mockPreprocessImage.mockResolvedValueOnce({
+      ...successfulPreprocessingResult,
+      qualityAssessment: { warnings: ['too-dark'], meanLuminance: 10, luminanceStandardDeviation: 40 },
+    });
+    await renderScreen(selectedState);
+
+    const tl = FARMER_COPY.tl.checklist;
+    expect(screen.getByText(tl.question)).toBeOnTheScreen();
+    expect(screen.getByText(tl.questionHint)).toBeOnTheScreen();
+    expect(screen.getByText(tl.pictureNames.rust)).toBeOnTheScreen();
+    expect(screen.getByText(tl.pictureNames.smut)).toBeOnTheScreen();
+    expect(screen.getByLabelText(tl.optionLabels.rust)).toBeOnTheScreen();
+    expect(screen.getByLabelText(tl.optionLabels.smut)).toBeOnTheScreen();
+    // The inspector wording never reaches a farmer.
+    expect(screen.queryByText(/pustule|whip-like|Which picture looks most/i)).not.toBeOnTheScreen();
+    expect(screen.queryByLabelText(/pustule|whip-like/i)).not.toBeOnTheScreen();
+
+    await waitFor(() => expect(screen.getByTestId('scan.photo-failed-check')).toBeOnTheScreen());
+    expect(screen.getByText(tl.failedTitle)).toBeOnTheScreen();
+    expect(screen.getByText(tl.qualityWarnings['too-dark'])).toBeOnTheScreen();
+  });
+
+  it('shows the plain English Step 2 wording to a farmer who reads English', async () => {
+    mockRole = 'farmer';
+    mockLanguage = 'en';
+    await renderScreen(selectedState);
+
+    const en = FARMER_COPY.en.checklist;
+    expect(screen.getByText(en.question)).toBeOnTheScreen();
+    expect(screen.getByLabelText(en.optionLabels.rust)).toBeOnTheScreen();
+    expect(screen.queryByLabelText(/pustule|whip-like/i)).not.toBeOnTheScreen();
+  });
+
   it('shows a recovery action when there is no photo', async () => {
     await renderScreen(initialScanSessionState);
 

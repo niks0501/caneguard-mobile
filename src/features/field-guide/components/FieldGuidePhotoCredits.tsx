@@ -1,14 +1,10 @@
 import { StyleSheet, Text, View } from 'react-native';
 
-import {
-  FIELD_GUIDE_CREDIT_CREATOR_LABEL,
-  FIELD_GUIDE_CREDIT_LICENSE_LABEL,
-  FIELD_GUIDE_CREDIT_MISSING,
-  FIELD_GUIDE_CREDIT_SOURCE_LABEL,
-} from '@/constants/copy';
+import { FIELD_GUIDE_UI } from '@/constants/copy';
 import { Spacing, Typography } from '@/constants/theme';
 import type { FieldGuideImage } from '@/features/field-guide/domain/fieldGuideTypes';
 import { useTheme } from '@/hooks/use-theme';
+import { useOptionalLanguage } from '@/providers/LanguagePreferenceProvider';
 
 export type FieldGuidePhotoCreditsProps = {
   images: readonly FieldGuideImage[];
@@ -25,6 +21,7 @@ export type FieldGuidePhotoCreditsProps = {
  */
 export function FieldGuidePhotoCredits({ images, testID }: FieldGuidePhotoCreditsProps) {
   const theme = useTheme();
+  const ui = FIELD_GUIDE_UI[useOptionalLanguage()];
 
   if (images.length === 0) {
     return null;
@@ -42,17 +39,17 @@ export function FieldGuidePhotoCredits({ images, testID }: FieldGuidePhotoCredit
             <>
               {image.credit.creator ? (
                 <Text style={[styles.line, { color: theme.textSecondary }]}>
-                  {`${FIELD_GUIDE_CREDIT_CREATOR_LABEL}: ${image.credit.creator}`}
+                  {`${ui.creditCreatorLabel}: ${image.credit.creator}`}
                 </Text>
               ) : null}
               {image.credit.licenseName ? (
                 <Text style={[styles.line, { color: theme.textSecondary }]}>
-                  {`${FIELD_GUIDE_CREDIT_LICENSE_LABEL}: ${image.credit.licenseName}`}
+                  {`${ui.creditLicenseLabel}: ${image.credit.licenseName}`}
                 </Text>
               ) : null}
               {image.credit.sourcePageUrl ? (
                 <Text selectable style={[styles.line, { color: theme.textSecondary }]}>
-                  {`${FIELD_GUIDE_CREDIT_SOURCE_LABEL}: ${image.credit.sourcePageUrl}`}
+                  {`${ui.creditSourceLabel}: ${image.credit.sourcePageUrl}`}
                 </Text>
               ) : null}
               {image.credit.attribution ? (
@@ -63,7 +60,7 @@ export function FieldGuidePhotoCredits({ images, testID }: FieldGuidePhotoCredit
             </>
           ) : (
             <Text style={[styles.line, { color: theme.textSecondary }]}>
-              {FIELD_GUIDE_CREDIT_MISSING}
+              {ui.creditMissing}
             </Text>
           )}
         </View>

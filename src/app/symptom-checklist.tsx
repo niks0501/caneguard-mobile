@@ -46,7 +46,9 @@ export default function SymptomChecklistScreen() {
   // Farmers keep the reviewed wording already approved for their language
   // setting. Words new to this screen stay English until a Tagalog label is
   // reviewed; inspector screens are English throughout.
-  const farmer = useFarmerCopy().imagePreview;
+  const farmerBlock = useFarmerCopy();
+  const farmer = farmerBlock.imagePreview;
+  const fc = farmerBlock.checklist;
   const { showToast } = useToast();
   const { state, dispatch } = useScanSession();
   const draft = useScanDraft();
@@ -97,10 +99,10 @@ export default function SymptomChecklistScreen() {
     }
     const saved = await draft.flushSavedDraft();
     if (!saved) {
-      showToast('Draft not saved on this device — try again', 'error');
+      showToast(isFarmer ? fc.keepFailedToast : 'Draft not saved on this device — try again', 'error');
       return;
     }
-    showToast('Draft kept', 'info');
+    showToast(isFarmer ? fc.keptToast : 'Draft kept', 'info');
     returnToTab('/home');
   };
 
@@ -109,13 +111,13 @@ export default function SymptomChecklistScreen() {
     if (draft.ownerIdentity) {
       const discarded = await draft.discardSavedDraft();
       if (!discarded) {
-        showToast('Could not discard the saved scan — try again', 'error');
+        showToast(isFarmer ? fc.discardFailedToast : 'Could not discard the saved scan — try again', 'error');
         return;
       }
     } else {
       dispatch({ type: 'RESET_SCAN' });
     }
-    showToast('Draft discarded', 'info');
+    showToast(isFarmer ? fc.discardedToast : 'Draft discarded', 'info');
     returnToTab('/home');
   };
 
@@ -156,13 +158,13 @@ export default function SymptomChecklistScreen() {
     if (draft.ownerIdentity) {
       const discarded = await draft.discardSavedDraft();
       if (!discarded) {
-        showToast('Could not discard the saved scan — try again', 'error');
+        showToast(isFarmer ? fc.discardFailedToast : 'Could not discard the saved scan — try again', 'error');
         return;
       }
     } else {
       dispatch({ type: 'RESET_SCAN' });
     }
-    showToast(GUARD_COPY.discarded, 'info');
+    showToast(isFarmer ? fc.discardedToast : GUARD_COPY.discarded, 'info');
     returnToTab('/home');
   };
 
@@ -219,7 +221,7 @@ export default function SymptomChecklistScreen() {
         edges={['top', 'bottom']}>
         <View style={styles.root}>
           <BrandedScreenHeader
-            title={SCAN_CHECK_COPY.title}
+            title={isFarmer ? fc.title : SCAN_CHECK_COPY.title}
             showClose
             onClosePress={() => setShowCancelConfirm(true)}
             closeTestID="symptom-checklist.header-close"
@@ -299,7 +301,7 @@ export default function SymptomChecklistScreen() {
   const photoCheckFailed = photoRejected || photoFileFault;
   const activeGuardError = completedGuardedResult || photoCheckFailed ? null : guardError;
   const activeModelError = completedGuardedResult || photoCheckFailed ? null : modelError;
-  const stateCopy = SCAN_STATE_COPY[checkState];
+  const stateCopy = isFarmer ? fc.states[checkState] : SCAN_STATE_COPY[checkState];
   const statusText =
     photoRejected
       ? stateCopy.detail
@@ -316,7 +318,7 @@ export default function SymptomChecklistScreen() {
         <View testID="scan.session-status" accessibilityValue={{ text: state.status }} />
         <View testID="scan.check-state" accessibilityValue={{ text: checkState }} />
         <BrandedScreenHeader
-          title={SCAN_CHECK_COPY.title}
+          title={isFarmer ? fc.title : SCAN_CHECK_COPY.title}
           showClose
           onClosePress={() => setShowCancelConfirm(true)}
           closeTestID="symptom-checklist.header-close"
@@ -330,7 +332,7 @@ export default function SymptomChecklistScreen() {
               <ExpoImage
                 source={{ uri: state.sourceUri ?? undefined }}
                 contentFit="cover"
-                accessibilityLabel="Your sugarcane photo"
+                accessibilityLabel={isFarmer ? fc.yourPhoto : 'Your sugarcane photo'}
                 style={[styles.thumb, { backgroundColor: theme.surfaceMuted }]}
               />
               <View style={styles.statusCopy} accessibilityLiveRegion="polite">
@@ -343,7 +345,7 @@ export default function SymptomChecklistScreen() {
                     !activeModelError &&
                     !activeGuardError) ? (
                     <ActivityIndicator
-                      accessibilityLabel={SCAN_CHECK_COPY.checking}
+                      accessibilityLabel={isFarmer ? fc.checking : SCAN_CHECK_COPY.checking}
                       color={theme.primary}
                     />
                   ) : null}
@@ -373,24 +375,24 @@ export default function SymptomChecklistScreen() {
                   testID="scan.guard-rejected-title"
                   accessibilityRole="header"
                   style={[styles.statusTitle, { color: theme.warning }]}>
-                  {GUARD_COPY.rejectedTitle}
+                  {isFarmer ? fc.notSugarcaneTitle : GUARD_COPY.rejectedTitle}
                 </Text>
                 <Text style={[styles.helperText, { color: theme.text }]}>
-                  {GUARD_COPY.rejectedBody}
+                  {isFarmer ? fc.notSugarcaneBody : GUARD_COPY.rejectedBody}
                 </Text>
                 <Text style={[styles.helperText, { color: theme.textSecondary }]}>
-                  {GUARD_COPY.rejectedTip}
+                  {isFarmer ? fc.notSugarcaneTip : GUARD_COPY.rejectedTip}
                 </Text>
                 <Text style={[styles.helperText, { color: theme.textSecondary }]}>
-                  {GUARD_COPY.useAnywayHint}
+                  {isFarmer ? fc.notSugarcaneHint : GUARD_COPY.useAnywayHint}
                 </Text>
                 <AppButton
                   testID="scan.use-anyway"
                   disabled={replacing || isChecking}
                   onPress={() => dispatch({ type: 'OVERRIDE_GUARD' })}
                   leadingIcon="check"
-                  accessibilityLabel="Use this photo anyway">
-                  {GUARD_COPY.useAnyway}
+                  accessibilityLabel={isFarmer ? fc.notSugarcaneUseAnyway : 'Use this photo anyway'}>
+                  {isFarmer ? fc.notSugarcaneUseAnyway : GUARD_COPY.useAnyway}
                 </AppButton>
                 <AppButton
                   testID="scan.retake-camera"
@@ -421,8 +423,8 @@ export default function SymptomChecklistScreen() {
                   disabled={replacing}
                   onPress={() => void discardRejectedScan()}
                   leadingIcon="home"
-                  accessibilityLabel="Discard this scan and go to Home">
-                  {GUARD_COPY.goHome}
+                  accessibilityLabel={isFarmer ? fc.discardAccessibility : 'Discard this scan and go to Home'}>
+                  {isFarmer ? fc.goHome : GUARD_COPY.goHome}
                 </AppButton>
               </View>
             ) : null}
@@ -437,16 +439,27 @@ export default function SymptomChecklistScreen() {
                 {photoFileFault ? null : (
                   <>
                     <Text style={[styles.statusTitle, { color: theme.warning }]}>
-                      {SCAN_CHECK_COPY.failedTitle}
+                      {isFarmer ? fc.failedTitle : SCAN_CHECK_COPY.failedTitle}
                     </Text>
                     {(state.qualityAssessment?.warnings ?? []).map((warning) => (
                       <Text key={warning} style={[styles.helperText, { color: theme.text }]}>
-                        {getQualityWarningMessage(warning)}
+                        {isFarmer ? fc.qualityWarnings[warning] : getQualityWarningMessage(warning)}
                       </Text>
                     ))}
                     <Text style={[styles.helperText, { color: theme.textSecondary }]}>
-                      {SCAN_CHECK_COPY.failedHint}
+                      {isFarmer ? fc.failedHint : SCAN_CHECK_COPY.failedHint}
                     </Text>
+                    <Text style={[styles.helperText, { color: theme.textSecondary }]}>
+                      {isFarmer ? farmer.useAnywayHint : SCAN_CHECK_COPY.useAnywayHint}
+                    </Text>
+                    <AppButton
+                      testID="scan.use-photo-anyway"
+                      disabled={replacing || isChecking}
+                      onPress={() => dispatch({ type: 'OVERRIDE_QUALITY' })}
+                      leadingIcon="check"
+                      accessibilityLabel={isFarmer ? farmer.useAnyway : SCAN_CHECK_COPY.useAnyway}>
+                      {isFarmer ? farmer.useAnyway : SCAN_CHECK_COPY.useAnyway}
+                    </AppButton>
                   </>
                 )}
                 <AppButton
@@ -496,8 +509,8 @@ export default function SymptomChecklistScreen() {
                     variant="secondary"
                     onPress={guardState.retry}
                     leadingIcon="refresh-cw"
-                    accessibilityLabel="Retry the photo check setup">
-                    {SCAN_CHECK_COPY.tryAgain}
+                    accessibilityLabel={isFarmer ? fc.tryAgain : 'Retry the photo check setup'}>
+                    {isFarmer ? fc.tryAgain : SCAN_CHECK_COPY.tryAgain}
                   </AppButton>
                 ) : null}
                 {state.status === 'error' && !guardRejected && !photoFileFault ? (
@@ -506,8 +519,8 @@ export default function SymptomChecklistScreen() {
                     variant="secondary"
                     onPress={() => dispatch({ type: 'CLEAR_ERROR' })}
                     leadingIcon="refresh-cw"
-                    accessibilityLabel="Check the photo again">
-                    {SCAN_CHECK_COPY.tryAgain}
+                    accessibilityLabel={isFarmer ? fc.tryAgain : 'Check the photo again'}>
+                    {isFarmer ? fc.tryAgain : SCAN_CHECK_COPY.tryAgain}
                   </AppButton>
                 ) : null}
               </View>
@@ -520,21 +533,29 @@ export default function SymptomChecklistScreen() {
                     testID="scan.guided-question"
                     accessibilityRole="header"
                     style={[styles.questionText, { color: theme.primaryDark }]}>
-                    {SCAN_CHECK_COPY.question}
+                    {isFarmer ? fc.question : SCAN_CHECK_COPY.question}
                   </Text>
                   <Text style={[styles.helperText, { color: theme.textSecondary }]}>
-                    {SCAN_CHECK_COPY.questionHint}
+                    {isFarmer ? fc.questionHint : SCAN_CHECK_COPY.questionHint}
                   </Text>
                   {questionLocked ? (
                     <Text
                       testID="scan.question-locked"
                       style={[styles.helperText, { color: theme.textSecondary }]}>
-                      {SCAN_CHECK_COPY.questionLocked}
+                      {isFarmer ? fc.questionLocked : SCAN_CHECK_COPY.questionLocked}
                     </Text>
                   ) : null}
                 </View>
                 <ObservationPictureGrid
-                  options={question.options}
+                  options={
+                    isFarmer
+                      ? question.options.map((option) => ({
+                          ...option,
+                          label: fc.optionLabels[option.id as keyof typeof fc.optionLabels] ?? option.label,
+                        }))
+                      : question.options
+                  }
+                  names={isFarmer ? fc.pictureNames : undefined}
                   selected={selected}
                   disabled={questionLocked}
                   onSelect={(id) => setSelected((current) => (current === id ? null : id))}
@@ -549,12 +570,12 @@ export default function SymptomChecklistScreen() {
                 disabled={!canContinue}
                 busy={isChecking}
                 trailingIcon="arrow-right"
-                accessibilityLabel="Continue to analysis result">
+                accessibilityLabel={isFarmer ? fc.continueAccessibility : 'Continue to analysis result'}>
                 {!isReady
-                  ? SCAN_CHECK_COPY.continueWaiting
+                  ? isFarmer ? fc.continueWaiting : SCAN_CHECK_COPY.continueWaiting
                   : selected === null
-                    ? SCAN_CHECK_COPY.continueNeedsChoice
-                    : SCAN_CHECK_COPY.continue}
+                    ? isFarmer ? fc.continueNeedsChoice : SCAN_CHECK_COPY.continueNeedsChoice
+                    : isFarmer ? fc.continue : SCAN_CHECK_COPY.continue}
               </AppButton>
             )}
             <AppButton
@@ -562,7 +583,7 @@ export default function SymptomChecklistScreen() {
               variant="text"
               onPress={() => setShowCancelConfirm(true)}
               leadingIcon="x"
-              accessibilityLabel="Cancel scan and return home">
+              accessibilityLabel={isFarmer ? fc.cancelAccessibility : 'Cancel scan and return home'}>
               {isFarmer ? farmer.cancel : SCAN_CHECK_COPY.cancel}
             </AppButton>
           </View>

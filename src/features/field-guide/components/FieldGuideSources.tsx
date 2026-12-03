@@ -2,13 +2,7 @@ import { Feather } from '@expo/vector-icons';
 import { useState } from 'react';
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import {
-  FIELD_GUIDE_SOURCE_AWAITING_SUPPLY,
-  FIELD_GUIDE_SOURCE_AWAITING_SUPPLY_NOTE,
-  FIELD_GUIDE_SOURCE_INTERNET_REQUIRED,
-  FIELD_GUIDE_SOURCE_OPEN_FAILED,
-  FIELD_GUIDE_SOURCE_OPEN_LABEL,
-} from '@/constants/copy';
+import { FIELD_GUIDE_UI } from '@/constants/copy';
 import { Spacing, Typography } from '@/constants/theme';
 import type {
   FieldGuideSource,
@@ -16,6 +10,7 @@ import type {
 } from '@/features/field-guide/domain/fieldGuideTypes';
 import { sourcesForEntry } from '@/features/field-guide/constants/fieldGuideSources';
 import { useTheme } from '@/hooks/use-theme';
+import { useOptionalLanguage } from '@/providers/LanguagePreferenceProvider';
 
 export type FieldGuideSourcesProps = {
   sourceIds: readonly FieldGuideSourceId[];
@@ -39,6 +34,7 @@ function sourceMeta(source: FieldGuideSource): string {
  */
 export function FieldGuideSources({ sourceIds, testID }: FieldGuideSourcesProps) {
   const theme = useTheme();
+  const ui = FIELD_GUIDE_UI[useOptionalLanguage()];
   const [failedId, setFailedId] = useState<FieldGuideSourceId | null>(null);
 
   const sources = sourcesForEntry(sourceIds);
@@ -62,7 +58,7 @@ export function FieldGuideSources({ sourceIds, testID }: FieldGuideSourcesProps)
             <View style={styles.missingRow}>
               <Feather name="clock" size={14} color={theme.warning} />
               <Text style={[styles.missingLabel, { color: theme.warning }]}>
-                {FIELD_GUIDE_SOURCE_AWAITING_SUPPLY}
+                {ui.sourceAwaitingSupply}
               </Text>
             </View>
           ) : source.url ? (
@@ -72,7 +68,7 @@ export function FieldGuideSources({ sourceIds, testID }: FieldGuideSourcesProps)
               </Text>
               <Pressable
                 accessibilityRole="link"
-                accessibilityLabel={`${FIELD_GUIDE_SOURCE_OPEN_LABEL}. ${FIELD_GUIDE_SOURCE_INTERNET_REQUIRED}`}
+                accessibilityLabel={`${ui.sourceOpenLabel}. ${ui.sourceInternetRequired}`}
                 hitSlop={8}
                 onPress={() => {
                   setFailedId(null);
@@ -81,18 +77,18 @@ export function FieldGuideSources({ sourceIds, testID }: FieldGuideSourcesProps)
                 style={({ pressed }) => [styles.openRow, pressed && styles.pressed]}>
                 <Feather name="external-link" size={14} color={theme.primary} />
                 <Text style={[styles.openLabel, { color: theme.primary }]}>
-                  {FIELD_GUIDE_SOURCE_OPEN_LABEL}
+                  {ui.sourceOpenLabel}
                 </Text>
               </Pressable>
               <Text style={[styles.meta, { color: theme.textSecondary }]}>
-                {FIELD_GUIDE_SOURCE_INTERNET_REQUIRED}
+                {ui.sourceInternetRequired}
               </Text>
             </>
           ) : null}
 
           {source.availability === 'awaiting-supply' ? (
             <Text style={[styles.meta, { color: theme.textSecondary }]}>
-              {FIELD_GUIDE_SOURCE_AWAITING_SUPPLY_NOTE}
+              {ui.sourceAwaitingSupplyNote}
             </Text>
           ) : null}
 
@@ -101,7 +97,7 @@ export function FieldGuideSources({ sourceIds, testID }: FieldGuideSourcesProps)
               accessibilityLiveRegion="polite"
               style={[styles.failed, { color: theme.danger }]}
               testID={testID ? `${testID}.${source.id}.open-failed` : undefined}>
-              {FIELD_GUIDE_SOURCE_OPEN_FAILED}
+              {ui.sourceOpenFailed}
             </Text>
           ) : null}
         </View>

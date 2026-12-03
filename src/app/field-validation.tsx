@@ -425,6 +425,7 @@ export default function FieldValidationScreen() {
               saving={state.saving}
               fieldError={fieldError ?? state.errorMessage}
               followUpOutcome={followUpOutcome}
+              outcomeApplicable={outcomeRequired}
               hasPhoto={photo !== null}
               targetVisitDate={state.assignment.targetVisitDate}
               onReview={reviewSubmit}
@@ -508,6 +509,7 @@ function VisitHistory({
 function CompletionActions({
   fieldError,
   followUpOutcome,
+  outcomeApplicable,
   hasPhoto,
   onConfirm,
   onReview,
@@ -516,6 +518,8 @@ function CompletionActions({
 }: {
   fieldError: string | null;
   followUpOutcome: FieldValidationFollowUpOutcome | null;
+  /** False on a first visit, where there is no earlier visit to compare with. */
+  outcomeApplicable: boolean;
   hasPhoto: boolean;
   onConfirm: () => void;
   onReview: () => boolean;
@@ -551,7 +555,7 @@ function CompletionActions({
       <ConfirmDialog
         visible={showConfirm}
         title="Complete this visit?"
-        message={completeConfirmMessage({ followUpOutcome, hasPhoto, targetVisitDate })}
+        message={completeConfirmMessage({ followUpOutcome, outcomeApplicable, hasPhoto, targetVisitDate })}
         confirmLabel="Complete visit"
         confirmTestID="field-validation.confirm-complete"
         cancelLabel="Cancel"
@@ -569,16 +573,21 @@ function CompletionActions({
 
 function completeConfirmMessage({
   followUpOutcome,
+  outcomeApplicable,
   hasPhoto,
   targetVisitDate,
 }: {
   followUpOutcome: FieldValidationFollowUpOutcome | null;
+  outcomeApplicable: boolean;
   hasPhoto: boolean;
   targetVisitDate: string | null;
 }): string {
-  const outcome = followUpOutcome ? OUTCOME_LABELS[followUpOutcome] : 'No outcome chosen';
   const visit = targetVisitDate ? formatDateKey(targetVisitDate) : 'No target date';
-  return `Complete the visit for ${visit}? Follow-up outcome: ${outcome}. Fresh photo: ${hasPhoto ? 'attached' : 'not attached'}. The completed visit can no longer be edited, and the case stays open.`;
+  // A first visit has no earlier visit to compare with, so no outcome line appears at all.
+  const outcomeLine = outcomeApplicable
+    ? ` Follow-up outcome: ${followUpOutcome ? OUTCOME_LABELS[followUpOutcome] : 'No outcome chosen'}.`
+    : '';
+  return `Complete the visit for ${visit}?${outcomeLine} Fresh photo: ${hasPhoto ? 'attached' : 'not attached'}. The completed visit can no longer be edited, and the case stays open.`;
 }
 
 function EvidenceForm({

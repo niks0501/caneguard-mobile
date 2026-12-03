@@ -24,6 +24,7 @@ import { useSync } from '@/features/sync/hooks/useSync';
 import { useToast } from '@/components/ui/Toast';
 import { useTheme } from '@/hooks/use-theme';
 import { HomeBarangayRow } from '@/features/farmer-care/components/HomeBarangayRow';
+import { countUnsentFarmerInquiries } from '@/features/farmer-care/data/farmerCareRepository';
 import { useLanguagePreference, type FarmerLanguage } from '@/providers/LanguagePreferenceProvider';
 import { useThemePreference } from '@/providers/ThemePreferenceProvider';
 
@@ -126,6 +127,8 @@ export default function SettingsScreen() {
   const [clearingLocalData, setClearingLocalData] = useState(false);
   const [clearingCachedData, setClearingCachedData] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  // Farmer requests saved on this phone and not yet sent, counted when the logout question opens.
+  const [unsentRequests, setUnsentRequests] = useState(0);
   const [loggingOut, setLoggingOut] = useState(false);
 
   const appVersion = Constants.expoConfig?.version ?? 'Unknown';
@@ -184,12 +187,15 @@ export default function SettingsScreen() {
   };
 
   const describeRemovalPreview = (preview: LocalDataRemovalPreview): string => isFarmer
-    ? `${copy.removalCounts({ reports: preview.reports, visits: preview.visits, boundaries: preview.boundaries, scans: preview.scans, drafts: preview.draftCheckpoints, assignments: preview.assignments, notifications: preview.notifications })}\n${preview.totalUnsent > 0 ? copy.localItemsWarning(preview.totalUnsent) : copy.removeLocalMessage}`
+    ? `${copy.removalCounts({ reports: preview.reports, visits: preview.visits, boundaries: preview.boundaries, scans: preview.scans, drafts: preview.draftCheckpoints, assignments: preview.assignments, notifications: preview.notifications, requests: preview.farmerRequests, guidance: preview.farmerAdvisories })}\n${preview.totalUnsent > 0 ? copy.localItemsWarning(preview.totalUnsent) : copy.removeLocalMessage}`
     : [
       `${preview.reports} report${preview.reports === 1 ? '' : 's'} (${preview.draftReports} draft, ${preview.finalizedUnsentReports} finalized but not sent)`,
       `${preview.visits} completed visit${preview.visits === 1 ? '' : 's'} (${preview.unsentVisits} not sent)`,
       ...((preview.aerialUploads ?? 0) > 0
         ? [`${preview.aerialUploads} drone upload${preview.aerialUploads === 1 ? '' : 's'} (${preview.unsentAerialUploads ?? 0} not sent)`]
+        : []),
+      ...((preview.detailAnswers ?? 0) > 0
+        ? [`${preview.detailAnswers} answer${preview.detailAnswers === 1 ? '' : 's'} to office detail requests (${preview.unsentDetailAnswers ?? 0} not sent)`]
         : []),
       `${preview.boundaries} boundar${preview.boundaries === 1 ? 'y' : 'ies'} (${preview.unsentBoundaries} not sent)`,
       `${preview.scans} saved scan${preview.scans === 1 ? '' : 's'}${preview.unsentScans > 0 ? ` (${preview.unsentScans} not sent to the office)` : ''}`,
@@ -457,7 +463,15 @@ export default function SettingsScreen() {
                 <AppButton
                   testID="settings.logout"
                   variant="text"
-                  onPress={() => setShowLogoutConfirm(true)}
+                  onPress={() => {
+                    // Counted from the phone's own copy, so the warning is right even offline.
+                    try {
+                      setUnsentRequests(isFarmer && user ? countUnsentFarmerInquiries(database, user.uuid) : 0);
+                    } catch {
+                      setUnsentRequests(0);
+                    }
+                    setShowLogoutConfirm(true);
+                  }}
                   accessibilityLabel={isFarmer ? copy.logoutAccessibility : 'Log out of your account'}
                   style={styles.logoutButton}>
                   <Text style={[styles.logoutText, { color: theme.danger }]}>{isFarmer ? copy.logout : 'Logout'}</Text>
@@ -531,7 +545,7 @@ export default function SettingsScreen() {
             loggingOut
               ? isFarmer ? copy.signingOutMessage : LOGOUT_DIALOG_COPY.busyMessage
               : isFarmer
-                ? `${copy.logoutDialogMessage}${pendingCount > 0 ? ` ${copy.localItemsNote(pendingCount)}` : ''}`
+                ? `${copy.logoutDialogMessage}${pendingCount > 0 ? ` ${copy.localItemsNote(pendingCount)}` : ''}${unsentRequests > 0 ? ` ${copy.unsentRequestsNote(unsentRequests)}` : ''}`
                 : pendingCount > 0
                   ? `${LOGOUT_DIALOG_COPY.message} ${LOGOUT_DIALOG_COPY.pendingNote(pendingCount)}`
                   : LOGOUT_DIALOG_COPY.message

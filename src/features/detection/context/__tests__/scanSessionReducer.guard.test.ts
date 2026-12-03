@@ -101,3 +101,34 @@ describe('guard override', () => {
     ).toBeUndefined();
   });
 });
+
+describe('OVERRIDE_QUALITY', () => {
+  const flagged = {
+    ...initialScanSessionState,
+    sourceUri: 'file:///dark.jpg',
+    status: 'image-selected' as const,
+    qualityAssessment: { warnings: ['too-dark' as const] } as never,
+  };
+
+  it('marks a flagged photo as used anyway and keeps its warnings', () => {
+    const next = scanSessionReducer(flagged, { type: 'OVERRIDE_QUALITY' });
+    expect(next.qualityOverride).toBe(true);
+    expect(next.qualityAssessment?.warnings).toEqual(['too-dark']);
+  });
+
+  it('ignores a photo with no warnings or a photo that failed preparation', () => {
+    const clean = { ...flagged, qualityAssessment: { warnings: [] } as never };
+    expect(scanSessionReducer(clean, { type: 'OVERRIDE_QUALITY' })).toBe(clean);
+    const failed = { ...flagged, photoPreparationFailed: true };
+    expect(scanSessionReducer(failed, { type: 'OVERRIDE_QUALITY' })).toBe(failed);
+  });
+
+  it('clears the override when a new photo is selected', () => {
+    const overridden = scanSessionReducer(flagged, { type: 'OVERRIDE_QUALITY' });
+    const next = scanSessionReducer(overridden, {
+      type: 'SELECT_IMAGE',
+      payload: { sourceUri: 'file:///b.jpg', sourceWidth: 1, sourceHeight: 1, sourceType: 'camera' },
+    });
+    expect(next.qualityOverride).toBeUndefined();
+  });
+});

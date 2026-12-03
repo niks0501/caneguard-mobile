@@ -52,6 +52,25 @@ function renderCard(items: NeedsAttentionItem[], onOpenItem = noop) {
 }
 
 describe('HomeAttentionCard', () => {
+  it('shows what the office asked for on a detail-request row, not only the place', async () => {
+    const request: NeedsAttentionItem = {
+      destination: { kind: 'detail_request', requestUuid: 'req-1' },
+      id: 'detail-request-req-1',
+      kind: 'detail_request',
+      message: 'CG-2026-0003 · Brgy. Mabini · variety, crop age',
+      meta: 'Add details',
+      place: 'Mabini',
+      referenceCode: 'CG-2026-0003',
+      title: 'Office needs 2 details',
+      tone: 'whisper',
+    };
+    await renderCard([request]);
+
+    expect(screen.getByText('Office needs 2 details')).toBeOnTheScreen();
+    expect(screen.getByText('CG-2026-0003 · Brgy. Mabini · variety, crop age')).toBeOnTheScreen();
+    expect(screen.getByText('Add details')).toBeOnTheScreen();
+  });
+
   it('keeps two visits in the same barangay distinguishable by their case reference', async () => {
     await renderCard([visit('assignment-1', 'CG-2026-0001'), visit('assignment-2', 'CG-2026-0002')]);
 

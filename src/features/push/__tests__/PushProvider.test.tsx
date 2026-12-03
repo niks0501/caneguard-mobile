@@ -141,6 +141,16 @@ describe('PushProvider registration and primer', () => {
     expect(syncPushRegistration).toHaveBeenCalledWith(expect.objectContaining({ force: true }));
   });
 
+  it('asks a farmer about advice and replies, never about field visits', async () => {
+    mockAuth = { ...AUTHED, user: { ...SESSION.user, role: 'farmer' } };
+    await mount(<PushPrimerCard />);
+    expect(screen.getByText('Get advice from the office')).toBeTruthy();
+    expect(
+      screen.getByText("Get the office's advice and replies to your requests, even when the app is closed."),
+    ).toBeTruthy();
+    expect(screen.queryByText(/field visit|follow-up/i)).toBeNull();
+  });
+
   it('"Not now" hides the card and snoozes it for 7 days without asking the OS', async () => {
     const { writePrimerSnoozedUntil } = jest.requireMock('@/features/push/data/pushStorage');
     await mount(<PushPrimerCard />);

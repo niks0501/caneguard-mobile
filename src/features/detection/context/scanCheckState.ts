@@ -29,6 +29,7 @@ export interface ScanCheckInputs {
     | 'photoPreparationFailed'
     | 'guardFailure'
     | 'guardPassed'
+    | 'qualityOverride'
   >;
   /** Source 2: the model hook's own state. */
   modelState: 'idle' | 'loading' | 'loaded' | 'error' | (string & {});
@@ -66,6 +67,8 @@ export function deriveScanCheckState({
   replacing,
 }: ScanCheckInputs): ScanCheckState {
   if (!session.sourceUri) return 'no-photo';
+  // A photo the person chose to use despite its quality warnings is no longer blocked by them.
+  const qualityBlocked = photoFailedCheck && !session.qualityOverride;
   if (replacing) return 'checking-photo';
   if (session.status === 'error') {
     if (isPhotoNotUsable(session)) {
@@ -75,13 +78,13 @@ export function deriveScanCheckState({
       if (session.guardFailure === 'error') return 'photo-unusable';
       return 'check-failed';
     }
-    if (photoFailedCheck && isPhotoChecked(session)) return 'photo-rejected';
+    if (qualityBlocked && isPhotoChecked(session)) return 'photo-rejected';
     return 'model-failed';
   }
   if (session.status === 'completed' && session.result) {
     return photoFailedCheck ? 'result-doubtful' : 'result';
   }
-  if (photoFailedCheck && isPhotoChecked(session)) return 'photo-rejected';
+  if (qualityBlocked && isPhotoChecked(session)) return 'photo-rejected';
   if (modelState === 'error') return 'model-failed';
   if (session.status === 'running' && !session.guardPassed) return 'checking-sugarcane';
   if (session.status === 'running' || session.status === 'finalizing') return 'analysing';

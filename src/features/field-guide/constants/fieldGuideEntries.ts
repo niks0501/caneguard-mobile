@@ -14,7 +14,10 @@ import {
   type FieldGuideImageCredit,
   type FieldGuideLaunchEntryId,
 } from '../domain/fieldGuideTypes';
+import type { FarmerLanguage } from '@/constants/copy';
+
 import { fieldGuideEntryContent } from './fieldGuideEntryContent';
+import { fieldGuideEntryContentTl, fieldGuideImageCaptionsTl } from './fieldGuideEntryContentTl';
 
 /**
  * The gallery's own content module.
@@ -219,19 +222,63 @@ const entriesById = new Map<FieldGuideEntryId, FieldGuideEntry>(
   fieldGuideEntries.map((entry) => [entry.id, entry]),
 );
 
+/**
+ * The entry with its reading content in the reader's language. English is the
+ * bundled seed untouched; Tagalog overlays the same ids, sections and cautious
+ * rules from `fieldGuideEntryContentTl.ts`, and a photo falls back to its
+ * English caption when no Tagalog caption exists.
+ */
+export function localizeFieldGuideEntry(
+  entry: FieldGuideEntry,
+  language: FarmerLanguage,
+): FieldGuideEntry {
+  if (language !== 'tl') {
+    return entry;
+  }
+  const tl = fieldGuideEntryContentTl[entry.id as FieldGuideLaunchEntryId];
+  if (!tl) {
+    return entry;
+  }
+  return {
+    ...entry,
+    displayName: tl.displayName,
+    shortName: tl.shortName,
+    summary: tl.summary,
+    signs: tl.signs,
+    whereToLook: tl.whereToLook,
+    impact: tl.impact,
+    conditionLabel: tl.conditionLabel,
+    prevention: tl.prevention,
+    management: tl.management,
+    detail: tl.detail,
+    guide: tl.guide,
+    images: entry.images.map((image) => ({
+      ...image,
+      caption: fieldGuideImageCaptionsTl[image.assetKey] ?? image.caption,
+    })),
+  };
+}
+
 /** `null` for an unknown id, so the detail screen can render an honest empty state. */
-export function findFieldGuideEntry(id: FieldGuideEntryId | undefined): FieldGuideEntry | null {
+export function findFieldGuideEntry(
+  id: FieldGuideEntryId | undefined,
+  language: FarmerLanguage = 'en',
+): FieldGuideEntry | null {
   if (!id) {
     return null;
   }
-  return entriesById.get(id) ?? null;
+  const entry = entriesById.get(id);
+  return entry ? localizeFieldGuideEntry(entry, language) : null;
 }
 
 /** Entries of one category, in launch-set order. */
 export function fieldGuideEntriesForCategory(
   category: FieldGuideCategory,
+  language: FarmerLanguage = 'en',
 ): readonly FieldGuideEntry[] {
-  return fieldGuideEntries.filter((entry) => entry.category === category);
+  return fieldGuideEntries
+    .filter((entry) => entry.category === category)
+    .map((entry) => localizeFieldGuideEntry(entry, language));
 }
 
 /** The entries the model can produce, for the catalog/gallery drift test. */
@@ -245,8 +292,18 @@ export function modelLinkedFieldGuideEntries(): readonly FieldGuideEntry[] {
 
 /**
  * The app's existing observational wording for a class, kept behind this
- * module so screens never reach into `diseaseCatalog` themselves.
+ * module so screens never reach into `diseaseCatalog` themselves. Tagalog
+ * readers get the plain-words line from the Tagalog content instead.
  */
-export function catalogObservationalWording(label: ModelLabel): string {
+export function catalogObservationalWording(
+  label: ModelLabel,
+  language: FarmerLanguage = 'en',
+): string {
+  if (language === 'tl') {
+    const tl = fieldGuideEntryContentTl[label as FieldGuideLaunchEntryId]?.appObservation;
+    if (tl) {
+      return tl;
+    }
+  }
   return diseaseCatalog[label].shortDescription;
 }

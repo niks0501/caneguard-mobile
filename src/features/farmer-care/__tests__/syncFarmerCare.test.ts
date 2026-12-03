@@ -3,8 +3,10 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { CaneGuardDatabase } from '@/database/database';
 import {
   enqueueFarmerInquiry,
+  enqueueFarmerInquiryPhoto,
   listFarmerAdvisories,
   listFarmerInquiries,
+  listFarmerInquiryPhotos,
 } from '@/features/farmer-care/data/farmerCareRepository';
 import {
   resetFarmerCareHolds,
@@ -15,6 +17,8 @@ import { ApiHttpError } from '@/features/shared/api/apiClient';
 import { FARMER_A, insertScan, openFarmerTestDatabase } from '../../../../test/farmerCareTestDatabase';
 
 const SCAN = '11111111-1111-4111-8111-111111111111';
+const CHECK_AGAIN = '22222222-2222-4222-8222-222222222222';
+const PHOTO = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const REQ = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const NOW = Date.parse('2026-11-28T03:00:00.000Z');
 
@@ -31,6 +35,7 @@ describe('syncFarmerCare', () => {
     clock = NOW;
     api = {
       submit: jest.fn(),
+      submitPhoto: jest.fn(),
       fetchInquiries: jest.fn().mockResolvedValue([]),
       fetchInquiry: jest.fn().mockRejectedValue(new ApiHttpError(404, "Missing fixture")),
       fetchAdvisories: jest.fn().mockResolvedValue({ items: [], homeBarangay: null }),
@@ -283,3 +288,128 @@ describe('syncFarmerCare', () => {
     expect(api.fetchAdvisories).toHaveBeenCalledTimes(3);
   });
 });
+
+describe('syncFarmerCare follow-up photos', () => {
+  let database: CaneGuardDatabase;
+  let native: DatabaseSync;
+  let clock: number;
+  let api: jest.Mocked<FarmerCareApi>;
+  const remote = (status: 'new' | 'reviewing' | 'replied' = 'new') => ({
+    remoteId: 'remote-1', clientUuid: REQ, status, replies: [],
+  });
+
+  beforeEach(() => {
+    resetFarmerCareHolds();
+    ({ database, native } = openFarmerTestDatabase());
+    insertScan(database, { id: SCAN, owner: FARMER_A });
+    insertScan(database, { id: CHECK_AGAIN, owner: FARMER_A, followsUpScanId: SCAN, createdAt: '2026-11-27T01:00:00.000Z' });
+    clock = NOW;
+    api = {
+      submit: jest.fn().mockResolvedValue(remote()),
+      submitPhoto: jest.fn().mockResolvedValue(remote()),
+      fetchInquiries: jest.fn().mockResolvedValue([]),
+      fetchInquiry: jest.fn().mockRejectedValue(new ApiHttpError(404, 'Missing fixture')),
+      fetchAdvisories: jest.fn().mockResolvedValue({ items: [], homeBarangay: null }),
+    };
+    enqueueFarmerInquiry(database, {
+      id: REQ, ownerIdentity: FARMER_A, scanRecordId: SCAN, barangay: 'Aga',
+      createdAt: '2026-11-28T02:00:00.000Z',
+    });
+  });
+  afterEach(() => native.close());
+
+  const prepare = jest.fn(async (input: { submissionImageUri: string | null; sourceUri: string }) => ({
+    artifact: { uri: input.submissionImageUri ?? input.sourceUri, mimeType: 'image/jpeg' as const, sizeBytes: 1000 },
+    created: false,
+    requiresPersistence: false,
+  }));
+  const run = (extra: Partial<Parameters<typeof syncFarmerCare>[0]> = {}) =>
+    syncFarmerCare({
+      database, ownerIdentity: FARMER_A, token: 'token', api, imageExists: () => true, nowMs: () => clock,
+      prepareImage: prepare as never, persistImage: jest.fn() as never, ...extra,
+    });
+  const photo = () => listFarmerInquiryPhotos(database, FARMER_A)[0];
+  const queue = () =>
+    enqueueFarmerInquiryPhoto(database, {
+      id: PHOTO, ownerIdentity: FARMER_A, inquiryId: REQ, scanRecordId: CHECK_AGAIN,
+      createdAt: '2026-11-28T02:30:00.000Z',
+    });
+
+  it('sends a queued Check Again photo to the office request after the request itself is sent', async () => {
+    queue();
+    const result = await run();
+
+    expect(result).toMatchObject({ sent: 1, photosSent: 1, photosRefused: 0 });
+    expect(api.submitPhoto).toHaveBeenCalledWith(
+      'remote-1',
+      { uri: `file:///documents/${CHECK_AGAIN}-submit.jpg`, mimeType: 'image/jpeg' },
+      'token',
+    );
+    expect(photo()).toMatchObject({ syncStatus: 'synced', lastSyncErrorCode: null });
+    // Sent once only.
+    await run();
+    expect(api.submitPhoto).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the photo queued, with no error shown, while the request has not reached the office', async () => {
+    api.submit.mockRejectedValue(new ApiHttpError(503, 'down'));
+    queue();
+    const result = await run();
+
+    expect(api.submitPhoto).not.toHaveBeenCalled();
+    expect(result.photosSent).toBe(0);
+    expect(photo()).toMatchObject({ syncStatus: 'pending', lastSyncErrorCode: null });
+  });
+
+  it('keeps the photo queued and retries it after a lost signal', async () => {
+    queue();
+    api.submitPhoto.mockRejectedValueOnce(new ApiHttpError(503, 'down'));
+    const first = await run();
+    expect(first.waiting).toBe(1);
+    expect(photo()).toMatchObject({ syncStatus: 'pending' });
+
+    clock += 61_000;
+    resetFarmerCareHolds();
+    await run();
+    expect(photo()).toMatchObject({ syncStatus: 'synced' });
+  });
+
+  it.each(['PHOTO_LIMIT', 'INQUIRY_CLOSED'] as const)('ends the photo calmly on %s and never retries it', async (code) => {
+    queue();
+    api.submitPhoto.mockRejectedValue(new ApiHttpError(409, code, { body: { code } }));
+    const result = await run();
+
+    expect(result).toMatchObject({ photosSent: 0, photosRefused: 1 });
+    expect(photo()).toMatchObject({ syncStatus: 'failed', lastSyncErrorCode: code });
+    clock += 61_000;
+    await run();
+    expect(api.submitPhoto).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds follow-up photos for the Retry-After of a throttle, without losing them', async () => {
+    queue();
+    api.submitPhoto.mockRejectedValue(new ApiHttpError(429, 'slow down', { retryAfterMs: 600_000 }));
+    await run();
+    expect(photo()).toMatchObject({ syncStatus: 'pending', lastSyncErrorCode: 'API_RATE_LIMITED' });
+
+    clock += 61_000;
+    const held = await run();
+    expect(held.held).toBe(true);
+    expect(api.submitPhoto).toHaveBeenCalledTimes(1);
+
+    clock += 900_000;
+    api.submitPhoto.mockResolvedValue(remote());
+    await run();
+    expect(photo()).toMatchObject({ syncStatus: 'synced' });
+  });
+
+  it('fails a photo whose saved file is gone without calling the office', async () => {
+    queue();
+    // The request goes out; only the follow-up photo's own file is missing.
+    const result = await run({ imageExists: (uri: string) => !uri.includes(CHECK_AGAIN) });
+    expect(result.failed).toBe(1);
+    expect(api.submitPhoto).not.toHaveBeenCalled();
+    expect(photo()).toMatchObject({ syncStatus: 'failed', lastSyncErrorCode: 'IMAGE_MISSING' });
+  });
+});
+

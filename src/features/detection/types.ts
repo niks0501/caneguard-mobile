@@ -70,6 +70,8 @@ export interface ScanSessionState {
   guardPassed?: boolean;
   /** The person chose to analyse a photo the guard judged not to be sugarcane. */
   guardOverride?: boolean;
+  /** The person chose to analyse a photo the image-quality gate flagged; its warnings stay with the scan. */
+  qualityOverride?: boolean;
   /** Set when this scan is a Check Again of the saved scan with this id. */
   followUpOf?: string | null;
   /** The farmer's own words about what they see now (follow-up only). */
@@ -104,6 +106,7 @@ export type ScanSessionAction =
   | { type: 'START_INFERENCE' }
   | { type: 'GUARD_ACCEPTED' }
   | { type: 'OVERRIDE_GUARD' }
+  | { type: 'OVERRIDE_QUALITY' }
   | { type: 'START_RESULT_PREPARATION' }
   | { type: 'COMPLETE_INFERENCE'; payload: DetectionResult }
   | { type: 'SET_SYMPTOMS'; payload: ChecklistObservationId[] }

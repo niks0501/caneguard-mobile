@@ -94,6 +94,14 @@ export function scanSessionReducer(
             errorMessage: null,
           }
         : state;
+    case 'OVERRIDE_QUALITY':
+      // Only a flagged photo that was read fine can be used as-is; its warnings stay on the scan.
+      return state.qualityAssessment &&
+        state.qualityAssessment.warnings.length > 0 &&
+        !state.photoPreparationFailed &&
+        state.status === 'image-selected'
+        ? { ...state, qualityOverride: true, errorMessage: null }
+        : state;
     case 'START_RESULT_PREPARATION':
       return {
         ...state,

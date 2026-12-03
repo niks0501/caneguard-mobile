@@ -149,30 +149,77 @@ export type SyncWordingInput = {
   isSyncing?: boolean;
   pendingCompletionsCount?: number;
   pendingSurveysCount?: number;
+  pendingAerialsCount?: number;
+  pendingAnswersCount?: number;
   pendingCount: number;
   pendingReportsCount?: number;
   sessionVerification?: string;
 };
+
+/** Saved work waiting on this phone, by kind. Zero kinds are left out. */
+export interface SavedWorkCounts {
+  reports: number;
+  visits: number;
+  plotMaps: number;
+  aerials: number;
+  answers: number;
+}
+
+const SAVED_WORK_NOUNS: Record<keyof SavedWorkCounts, [string, string]> = {
+  plotMaps: ['plot map', 'plot maps'],
+  reports: ['report', 'reports'],
+  visits: ['visit', 'visits'],
+  aerials: ['aerial photo', 'aerial photos'],
+  answers: ['answer', 'answers'],
+};
+
+/** "1 plot map, 2 reports, 1 visit": the itemized list, or null when nothing is waiting by kind. */
+export function formatSavedWorkItems(counts: Partial<SavedWorkCounts>): string | null {
+  const parts = (['plotMaps', 'reports', 'visits', 'aerials', 'answers'] as const)
+    .map((kind) => {
+      const count = counts[kind] ?? 0;
+      return count > 0 ? `${count} ${SAVED_WORK_NOUNS[kind][count === 1 ? 0 : 1]}` : null;
+    })
+    .filter((part): part is string => part !== null);
+  return parts.length ? parts.join(', ') : null;
+}
 
 export function formatPendingSummary(
   pendingCount: number,
   reportsCount: number = pendingCount,
   completionsCount: number = 0,
   surveysCount: number = 0,
+  aerialsCount: number = 0,
+  answersCount: number = 0,
 ): string {
-  const parts = [
-    surveysCount > 0 ? `${surveysCount} ${surveysCount === 1 ? 'field map' : 'field maps'}` : null,
-    reportsCount > 0 ? `${reportsCount} ${reportsCount === 1 ? 'report' : 'reports'}` : null,
-    completionsCount > 0 ? `${completionsCount} ${completionsCount === 1 ? 'visit' : 'visits'}` : null,
-  ].filter((part): part is string => part !== null);
-  if (parts.length) {
-    return `${parts.join(', ')} waiting to send`;
+  const items = formatSavedWorkItems({
+    reports: reportsCount,
+    visits: completionsCount,
+    plotMaps: surveysCount,
+    aerials: aerialsCount,
+    answers: answersCount,
+  });
+  if (items) {
+    return `${items} waiting to send`;
   }
   if (pendingCount <= 0) {
-    return '0 reports waiting to send';
+    return 'Nothing waiting to send';
   }
   // No per-kind count to name: say "saved items" rather than guessing "reports".
   return `${pendingCount} ${pendingCount === 1 ? 'saved item' : 'saved items'} waiting to send`;
+}
+
+/** Whole seconds left until `holdUntilMs`, or null when sends are not held. */
+export function retryHoldSecondsLeft(holdUntilMs: number | null | undefined, nowMs: number): number | null {
+  if (!holdUntilMs) return null;
+  const seconds = Math.ceil((holdUntilMs - nowMs) / 1000);
+  return seconds > 0 ? seconds : null;
+}
+
+/** "42s" under a minute, "2m 05s" after: the live countdown shown while the office asks the phone to wait. */
+export function formatRetryCountdown(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`;
 }
 
 export function isServerUnavailable(
@@ -242,6 +289,8 @@ export function getSyncRowSummary(input: SyncWordingInput): string {
     pendingCount,
     pendingReportsCount = pendingCount,
     pendingSurveysCount = 0,
+    pendingAerialsCount = 0,
+    pendingAnswersCount = 0,
     sessionVerification,
   } = input;
 
@@ -252,16 +301,18 @@ export function getSyncRowSummary(input: SyncWordingInput): string {
     pendingReportsCount,
     pendingCompletionsCount,
     pendingSurveysCount,
+    pendingAerialsCount,
+    pendingAnswersCount,
   );
 
   if (isSyncing) {
-    return 'Sending saved reports…';
+    return 'Sending saved work…';
   }
   if (isOnline === null) {
     return 'Checking connection';
   }
   if (isOnline === false) {
-    return 'Offline · saved reports stay on this device';
+    return 'Offline · saved work stays on this device';
   }
   if (serverUnavail) {
     return hasPending
@@ -274,7 +325,7 @@ export function getSyncRowSummary(input: SyncWordingInput): string {
   if (apiReachability === 'unknown') {
     return 'Network available · Office status not checked';
   }
-  return 'Office connected · All saved reports are sent';
+  return 'Office connected · All saved work is sent';
 }
 
 export type ReportSyncAttemptKind =
@@ -431,12 +482,16 @@ function formatPendingCounts(input: SyncWordingInput): string {
     pendingCount,
     pendingReportsCount = pendingCount,
     pendingSurveysCount = 0,
+    pendingAerialsCount = 0,
+    pendingAnswersCount = 0,
   } = input;
   return formatPendingSummary(
     pendingCount,
     pendingReportsCount,
     pendingCompletionsCount,
     pendingSurveysCount,
+    pendingAerialsCount,
+    pendingAnswersCount,
   ).replace(/ waiting to send$/, '');
 }
 
@@ -458,7 +513,7 @@ export function getHomeSyncNote(input: SyncWordingInput): string | null {
       : 'Cannot reach the office.';
   }
   if (isSyncing) {
-    return counts ? `Sending ${counts}…` : 'Sending saved reports…';
+    return counts ? `Sending ${counts}…` : 'Sending saved work…';
   }
   if (counts) {
     return `${capitalize(counts)} waiting to send.`;

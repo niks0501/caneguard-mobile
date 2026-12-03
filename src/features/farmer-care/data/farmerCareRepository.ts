@@ -5,8 +5,10 @@ import { requireOwnerIdentity } from '@/database/ownerIdentity';
 import {
   farmerAdvisories,
   farmerInquiries,
+  farmerInquiryPhotos,
   scanRecords,
   type FarmerAdvisoryRow,
+  type FarmerInquiryPhotoRow,
   type FarmerInquiryRow,
 } from '@/database/schema';
 import type { FarmerInquiryReply } from '@/features/farmer-care/domain/farmerCareTypes';
@@ -129,6 +131,16 @@ export function listFarmerInquiries(
     .orderBy(desc(farmerInquiries.createdAt))
     .all()
     .map(toItem);
+}
+
+/** Requests saved on this phone that the office has not received yet (waiting, sending or failed). */
+export function countUnsentFarmerInquiries(database: CaneGuardDatabase, ownerIdentity: string): number {
+  const owner = requireOwnerIdentity(ownerIdentity);
+  return database
+    .select({ id: farmerInquiries.id })
+    .from(farmerInquiries)
+    .where(and(eq(farmerInquiries.ownerIdentity, owner), sql`${farmerInquiries.syncStatus} != 'synced'`))
+    .all().length + countUnsentFarmerInquiryPhotos(database, owner);
 }
 
 /** Whether this request is still waiting on the office, so asking again would only repeat it. */
@@ -348,6 +360,265 @@ export function deleteUnsentFarmerInquiry(
   return result.changes === 1;
 }
 
+/** A follow-up photo the farmer added to a request. */
+export interface FarmerInquiryPhotoItem {
+  id: string;
+  inquiryId: string;
+  scanRecordId: string;
+  syncStatus: FarmerInquiryPhotoRow['syncStatus'];
+  lastSyncErrorCode: string | null;
+  createdAt: string;
+}
+
+/** The office has this many photos already (the request's first one counts). Never retried. */
+export const PHOTO_LIMIT_CODE = 'PHOTO_LIMIT';
+/** The office closed the request, so it takes no more photos. Never retried. */
+export const INQUIRY_CLOSED_CODE = 'INQUIRY_CLOSED';
+
+function toPhotoItem(row: FarmerInquiryPhotoRow): FarmerInquiryPhotoItem {
+  return {
+    id: row.id,
+    inquiryId: row.inquiryId,
+    scanRecordId: row.scanRecordId,
+    syncStatus: row.syncStatus,
+    lastSyncErrorCode: row.lastSyncErrorCode,
+    createdAt: row.createdAt,
+  };
+}
+
+export interface EnqueueFarmerInquiryPhotoInput {
+  id: string;
+  ownerIdentity: string;
+  inquiryId: string;
+  scanRecordId: string;
+  createdAt: string;
+}
+
+/**
+ * Saves a Check Again photo for sending to the request the office already holds.
+ * Only a later scan of the same plant can be added (the request's own photo was
+ * sent with it), only while the request is still open, and the same scan is
+ * never queued twice.
+ */
+export function enqueueFarmerInquiryPhoto(
+  database: CaneGuardDatabase,
+  input: EnqueueFarmerInquiryPhotoInput,
+): { item: FarmerInquiryPhotoItem; created: boolean } {
+  const owner = requireOwnerIdentity(input.ownerIdentity);
+  const saved = database.transaction((transaction) => {
+    const tx = transaction as unknown as CaneGuardDatabase;
+    const inquiry = tx
+      .select()
+      .from(farmerInquiries)
+      .where(and(eq(farmerInquiries.id, input.inquiryId), eq(farmerInquiries.ownerIdentity, owner)))
+      .get();
+    if (!inquiry || !isInquiryOpen(toItem(inquiry))) {
+      throw new Error('This request is not open for another photo.');
+    }
+    if (input.scanRecordId === inquiry.scanRecordId || resolveScanChainId(tx, owner, input.scanRecordId) !== inquiry.scanChainId) {
+      throw new Error('This photo does not belong to the same plant as the request.');
+    }
+    const existing = tx
+      .select()
+      .from(farmerInquiryPhotos)
+      .where(
+        and(
+          eq(farmerInquiryPhotos.inquiryId, input.inquiryId),
+          eq(farmerInquiryPhotos.scanRecordId, input.scanRecordId),
+          eq(farmerInquiryPhotos.ownerIdentity, owner),
+        ),
+      )
+      .get();
+    if (existing) return { item: toPhotoItem(existing), created: false };
+    transaction
+      .insert(farmerInquiryPhotos)
+      .values({
+        id: input.id,
+        ownerIdentity: owner,
+        inquiryId: input.inquiryId,
+        scanRecordId: input.scanRecordId,
+        syncStatus: 'pending',
+        createdAt: input.createdAt,
+        updatedAt: input.createdAt,
+      })
+      .run();
+    const row = transaction.select().from(farmerInquiryPhotos).where(eq(farmerInquiryPhotos.id, input.id)).get();
+    if (!row) throw new Error('The photo could not be saved.');
+    return { item: toPhotoItem(row), created: true };
+  });
+  if (saved.created) emitSyncRecordsChanged();
+  return saved;
+}
+
+export function listFarmerInquiryPhotos(
+  database: CaneGuardDatabase,
+  ownerIdentity: string,
+): FarmerInquiryPhotoItem[] {
+  const owner = requireOwnerIdentity(ownerIdentity);
+  return database
+    .select()
+    .from(farmerInquiryPhotos)
+    .where(eq(farmerInquiryPhotos.ownerIdentity, owner))
+    .orderBy(asc(farmerInquiryPhotos.createdAt))
+    .all()
+    .map(toPhotoItem);
+}
+
+/** Photos saved on this phone that the office has not received yet (waiting or sending). */
+export function countUnsentFarmerInquiryPhotos(database: CaneGuardDatabase, ownerIdentity: string): number {
+  const owner = requireOwnerIdentity(ownerIdentity);
+  return database
+    .select({ id: farmerInquiryPhotos.id })
+    .from(farmerInquiryPhotos)
+    .where(
+      and(
+        eq(farmerInquiryPhotos.ownerIdentity, owner),
+        inArray(farmerInquiryPhotos.syncStatus, ['pending', 'syncing']),
+      ),
+    )
+    .all().length;
+}
+
+/**
+ * Photos the phone should try to send now: waiting, or left "sending" by a closed app, and only
+ * once the office holds the request they belong to (they carry its office id).
+ */
+export function findFarmerInquiryPhotoSendCandidates(
+  database: CaneGuardDatabase,
+  ownerIdentity: string,
+  options: { nowMs?: number; limit?: number } = {},
+): { photo: FarmerInquiryPhotoItem; remoteInquiryId: string }[] {
+  const owner = requireOwnerIdentity(ownerIdentity);
+  const nowMs = options.nowMs ?? Date.now();
+  const cooledBefore = new Date(nowMs - FARMER_INQUIRY_RETRY_COOLDOWN_MS).toISOString();
+  const staleBefore = new Date(nowMs - FARMER_INQUIRY_STALE_SYNCING_MS).toISOString();
+  return database
+    .select({ photo: farmerInquiryPhotos, remoteInquiryId: farmerInquiries.remoteId })
+    .from(farmerInquiryPhotos)
+    .innerJoin(farmerInquiries, eq(farmerInquiries.id, farmerInquiryPhotos.inquiryId))
+    .where(
+      and(
+        eq(farmerInquiryPhotos.ownerIdentity, owner),
+        sql`${farmerInquiries.remoteId} is not null`,
+        or(
+          and(
+            eq(farmerInquiryPhotos.syncStatus, 'pending'),
+            or(
+              sql`${farmerInquiryPhotos.lastSyncAttemptAt} is null`,
+              lt(farmerInquiryPhotos.lastSyncAttemptAt, cooledBefore),
+            ),
+          ),
+          and(eq(farmerInquiryPhotos.syncStatus, 'syncing'), lt(farmerInquiryPhotos.lastSyncAttemptAt, staleBefore)),
+        ),
+      ),
+    )
+    .orderBy(asc(farmerInquiryPhotos.createdAt))
+    .limit(options.limit ?? 5)
+    .all()
+    .flatMap((row) => (row.remoteInquiryId ? [{ photo: toPhotoItem(row.photo), remoteInquiryId: row.remoteInquiryId }] : []));
+}
+
+/** Claims a photo for sending. False when another send already holds it or it is no longer waiting. */
+export function markFarmerInquiryPhotoSyncing(
+  database: CaneGuardDatabase,
+  ownerIdentity: string,
+  id: string,
+  attemptedAt: string,
+  staleBefore: string,
+): boolean {
+  const owner = requireOwnerIdentity(ownerIdentity);
+  const result = database
+    .update(farmerInquiryPhotos)
+    .set({
+      syncStatus: 'syncing',
+      syncAttemptCount: sql`${farmerInquiryPhotos.syncAttemptCount} + 1`,
+      lastSyncAttemptAt: attemptedAt,
+      updatedAt: attemptedAt,
+    })
+    .where(
+      and(
+        eq(farmerInquiryPhotos.id, id),
+        eq(farmerInquiryPhotos.ownerIdentity, owner),
+        or(
+          eq(farmerInquiryPhotos.syncStatus, 'pending'),
+          and(eq(farmerInquiryPhotos.syncStatus, 'syncing'), lt(farmerInquiryPhotos.lastSyncAttemptAt, staleBefore)),
+        ),
+      ),
+    )
+    .run();
+  return result.changes === 1;
+}
+
+export function markFarmerInquiryPhotoSent(
+  database: CaneGuardDatabase,
+  ownerIdentity: string,
+  id: string,
+  syncedAt: string,
+): void {
+  const owner = requireOwnerIdentity(ownerIdentity);
+  database
+    .update(farmerInquiryPhotos)
+    .set({ syncStatus: 'synced', lastSyncErrorCode: null, lastSyncedAt: syncedAt, updatedAt: syncedAt })
+    .where(and(eq(farmerInquiryPhotos.id, id), eq(farmerInquiryPhotos.ownerIdentity, owner)))
+    .run();
+  emitSyncRecordsChanged();
+}
+
+/** The photo goes back to waiting: signal loss, a throttle, or any answer that says "later". */
+export function markFarmerInquiryPhotoWaiting(
+  database: CaneGuardDatabase,
+  ownerIdentity: string,
+  id: string,
+  errorCode: string,
+  at: string,
+): void {
+  const owner = requireOwnerIdentity(ownerIdentity);
+  database
+    .update(farmerInquiryPhotos)
+    .set({ syncStatus: 'pending', lastSyncErrorCode: errorCode, lastSyncAttemptAt: at, updatedAt: at })
+    .where(and(eq(farmerInquiryPhotos.id, id), eq(farmerInquiryPhotos.ownerIdentity, owner)))
+    .run();
+  emitSyncRecordsChanged();
+}
+
+/** The office will never take this photo (limit reached, request closed, or the file is gone). */
+export function markFarmerInquiryPhotoFailed(
+  database: CaneGuardDatabase,
+  ownerIdentity: string,
+  id: string,
+  errorCode: string,
+  at: string,
+): void {
+  const owner = requireOwnerIdentity(ownerIdentity);
+  database
+    .update(farmerInquiryPhotos)
+    .set({ syncStatus: 'failed', lastSyncErrorCode: errorCode, lastSyncAttemptAt: at, updatedAt: at })
+    .where(and(eq(farmerInquiryPhotos.id, id), eq(farmerInquiryPhotos.ownerIdentity, owner)))
+    .run();
+  emitSyncRecordsChanged();
+}
+
+/** Removes a photo that never reached the office. A sent one stays as the farmer's record. */
+export function deleteUnsentFarmerInquiryPhoto(
+  database: CaneGuardDatabase,
+  ownerIdentity: string,
+  id: string,
+): boolean {
+  const owner = requireOwnerIdentity(ownerIdentity);
+  const result = database
+    .delete(farmerInquiryPhotos)
+    .where(
+      and(
+        eq(farmerInquiryPhotos.id, id),
+        eq(farmerInquiryPhotos.ownerIdentity, owner),
+        inArray(farmerInquiryPhotos.syncStatus, ['pending', 'failed']),
+      ),
+    )
+    .run();
+  emitSyncRecordsChanged();
+  return result.changes === 1;
+}
+
 export interface FarmerAdvisoryItem {
   remoteId: string;
   headlineTl: string;
@@ -430,6 +701,7 @@ export function deleteFarmerCareForOwner(
 ): number {
   const owner = requireOwnerIdentity(ownerIdentity);
   return (
+    database.delete(farmerInquiryPhotos).where(eq(farmerInquiryPhotos.ownerIdentity, owner)).run().changes +
     database.delete(farmerInquiries).where(eq(farmerInquiries.ownerIdentity, owner)).run().changes +
     database.delete(farmerAdvisories).where(eq(farmerAdvisories.ownerIdentity, owner)).run().changes
   );

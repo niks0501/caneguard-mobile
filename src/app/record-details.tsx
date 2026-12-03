@@ -374,6 +374,11 @@ export default function RecordDetailsScreen() {
                     onCheckAgain={startCheckAgain}
                   />
                   <FarmerCheckAgain record={record.data} hideAction />
+                  <Text
+                    testID="records.check-vs-ask"
+                    style={[styles.reportMessage, { color: theme.textSecondary }]}>
+                    {farmerCopy.care.ask.difference}
+                  </Text>
                   <FarmerAskOffice scanId={record.data.id} />
                 </>
               ) : null}

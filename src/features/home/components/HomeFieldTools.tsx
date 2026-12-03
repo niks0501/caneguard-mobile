@@ -1,9 +1,9 @@
 import { Feather } from '@expo/vector-icons';
 import { Image, type ImageSourcePropType, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { HOME_NOTE_COPY } from '@/constants/copy';
+import { HOME_NOTE_COPY, type FarmerLanguage } from '@/constants/copy';
 import { Radius, Spacing, Typography } from '@/constants/theme';
-import { fieldGuideEntries } from '@/features/field-guide/constants/fieldGuideEntries';
+import { fieldGuideEntries, localizeFieldGuideEntry } from '@/features/field-guide/constants/fieldGuideEntries';
 import { useTheme } from '@/hooks/use-theme';
 
 export type HomeToolTile = {
@@ -40,7 +40,7 @@ export function HomeToolTiles({ tiles }: { tiles: HomeToolTile[] }) {
   );
 }
 
-const SIGN_ENTRY_IDS = ['healthy', 'mosaic', 'rust', 'smut'] as const;
+const SIGN_ENTRY_IDS = ['healthy', 'mosaic', 'rust', 'smut', 'rssi'] as const;
 
 type SignsCopy = {
   referencePhoto: string;
@@ -51,16 +51,19 @@ type SignsCopy = {
 const signEntries = SIGN_ENTRY_IDS.flatMap((id) => {
   const entry = fieldGuideEntries.find((candidate) => candidate.id === id);
   const photo = entry?.images[0];
-  return entry && photo ? [{ id, name: entry.shortName, photo }] : [];
+  return entry && photo ? [{ id, entry, photo }] : [];
 });
 
 /** Horizontal strip of reference photos with one sign each; tapping opens that field-guide entry. */
 export function HomeSignsStrip({
   copy = HOME_NOTE_COPY,
+  language = 'en',
   onOpenEntry,
 }: {
   /** Heading and sign wording; the farmer's language block on a farmer session. */
   copy?: SignsCopy;
+  /** Names the cards in the reader's language; English when omitted. */
+  language?: FarmerLanguage;
   onOpenEntry: (id: string) => void;
 }) {
   const theme = useTheme();
@@ -73,7 +76,9 @@ export function HomeSignsStrip({
         {copy.signsHeading}
       </Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
-        {signEntries.map((entry) => (
+        {signEntries.map(({ id, entry: seedEntry, photo }) => {
+          const entry = { id, name: localizeFieldGuideEntry(seedEntry, language).shortName, photo };
+          return (
           <Pressable
             accessibilityLabel={`${entry.name}. ${copy.signPhrases[entry.id]}`}
             accessibilityRole="button"
@@ -101,7 +106,8 @@ export function HomeSignsStrip({
               </Text>
             </View>
           </Pressable>
-        ))}
+          );
+        })}
       </ScrollView>
     </View>
   );

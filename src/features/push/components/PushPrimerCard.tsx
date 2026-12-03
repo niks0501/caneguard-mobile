@@ -5,6 +5,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { AppButton } from '@/components/ui/AppButton';
 import { PUSH_COPY } from '@/constants/copy';
 import { ComponentTokens, Spacing, Typography } from '@/constants/theme';
+import { useAuth } from '@/features/auth/hooks/useAuth';
 import { usePush } from '@/features/push/providers/PushProvider';
 import { useTheme } from '@/hooks/use-theme';
 import { useOptionalLanguage } from '@/providers/LanguagePreferenceProvider';
@@ -16,7 +17,13 @@ import { useOptionalLanguage } from '@/providers/LanguagePreferenceProvider';
  */
 export function PushPrimerCard() {
   const theme = useTheme();
-  const copy = PUSH_COPY[useOptionalLanguage()].primer;
+  const pushCopy = PUSH_COPY[useOptionalLanguage()];
+  const { user } = useAuth();
+  // A farmer never gets field visits or follow-ups, so the card talks about advice and replies.
+  const isFarmer = user?.role === 'farmer';
+  const copy = isFarmer
+    ? { ...pushCopy.primer, title: pushCopy.farmer.primerTitle, body: pushCopy.farmer.primerBody }
+    : pushCopy.primer;
   const { primerVisible, requestPermission, snoozePrimer } = usePush();
   const [busy, setBusy] = useState(false);
 

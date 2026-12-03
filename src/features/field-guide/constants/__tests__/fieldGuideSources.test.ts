@@ -10,7 +10,7 @@ import {
 import type { FieldGuideEntry } from '@/features/field-guide/domain/fieldGuideTypes';
 
 describe('field guide sources', () => {
-  it('publishes only https sources and marks every missing document as awaiting supply', () => {
+  it('publishes only https sources', () => {
     const ids = fieldGuideSources.map((source) => source.id);
     expect(new Set(ids).size).toBe(ids.length);
 
@@ -26,18 +26,12 @@ describe('field guide sources', () => {
     }
   });
 
-  it('records the missing SRA documents as awaiting supply, never as dead links', () => {
-    const missing = fieldGuideSources.filter((source) => source.availability === 'awaiting-supply');
-    expect(missing.map((source) => source.id)).toEqual([
-      'sra-booklet-smut',
-      'sra-brochure-rssi-2025',
-      'sra-brochure-rssi-2026',
-    ]);
-    for (const source of missing) {
-      expect(source.url).toBeNull();
-      expect(source.publisher).toMatch(/Sugar Regulatory Administration/);
+  it('cites no document the app does not have, so no reader sees a "not supplied" row', () => {
+    expect(fieldGuideSources.filter((source) => source.availability === 'awaiting-supply')).toEqual([]);
+    for (const entry of fieldGuideEntries) {
+      expect(entry.sourceIds).not.toEqual(expect.arrayContaining(['sra-booklet-smut']));
+      expect(entry.sourceIds.join(' ')).not.toMatch(/brochure/);
     }
-    expect(findFieldGuideSource('sra-booklet-smut')?.passage).toBe('pages 21-22');
   });
 
   it('resolves every source id an entry cites', () => {
@@ -52,14 +46,14 @@ describe('field guide sources', () => {
     expect(sourcesForEntry(['not-a-real-source'])).toEqual([]);
   });
 
-  it('cites the local SRA sources on the pest entry and the booklet on smut', () => {
+  it('cites the local SRA sources on the pest entry and a published source on smut', () => {
     const pest = findFieldGuideEntry('rssi');
     const smut = findFieldGuideEntry('smut');
 
     expect(pest?.sourceIds).toEqual(
       expect.arrayContaining(['sra-rssi-profile', 'sra-rssi-awareness', 'fpa-registered-products']),
     );
-    expect(smut?.sourceIds).toEqual(expect.arrayContaining(['sra-booklet-smut']));
+    expect(smut?.sourceIds).toEqual(expect.arrayContaining(['lsu-idm']));
   });
 
   it('keeps rust at the model condition level without claiming a rust species', () => {

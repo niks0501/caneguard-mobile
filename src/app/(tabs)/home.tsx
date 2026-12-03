@@ -1,7 +1,7 @@
 import { Feather } from '@expo/vector-icons';
 import { router, type Href } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppButton } from '@/components/ui/AppButton';
@@ -41,11 +41,14 @@ import {
 } from '@/constants/theme';
 import { useNow } from '@/hooks/use-now';
 import { useTheme } from '@/hooks/use-theme';
+import { FarmerGraceSignInButton } from '@/features/auth/components/FarmerGraceSignInButton';
 import { useLanguagePreference } from '@/providers/LanguagePreferenceProvider';
+import { useThemePreference } from '@/providers/ThemePreferenceProvider';
 
 export default function HomeScreen() {
   const theme = useTheme();
-  const colorScheme = useColorScheme();
+  // The in-app theme choice, not the phone's: the logo must match the screen it sits on.
+  const { colorScheme } = useThemePreference();
   const logoSource = colorScheme === 'dark'
     ? require('../../../assets/cane_guard_logo_onDark.png')
     : require('../../../assets/cane_guard_logo.png');
@@ -71,6 +74,9 @@ export default function HomeScreen() {
   const { open: openOfficeUpdates, unreadCount } = useOfficeUpdates();
   const [dismissedUpdateCount, setDismissedUpdateCount] = useState(0);
   const showOfficeUpdatesPill = unreadCount > dismissedUpdateCount;
+  // The dismissed count is a high-water mark: when updates are read and the count drops, lower it, so
+  // the next new update shows the pill again instead of hiding behind an old, larger number.
+  if (unreadCount < dismissedUpdateCount) setDismissedUpdateCount(unreadCount);
   const syncNote = getHomeSyncNote({
     apiReachability: sync.apiReachability,
     isOnline: sync.isOnline,
@@ -78,6 +84,8 @@ export default function HomeScreen() {
     pendingCompletionsCount: sync.pendingCompletionsCount,
     pendingCount: sync.pendingCount,
     pendingReportsCount: sync.pendingReportsCount,
+    pendingAerialsCount: sync.pendingAerialsCount,
+    pendingAnswersCount: sync.pendingAnswersCount,
     pendingSurveysCount: sync.pendingSurveysCount,
     sessionVerification,
   });
@@ -223,12 +231,15 @@ export default function HomeScreen() {
 
               {isFarmer ? (
                 farmerOfflineGrace ? (
-                  <Text
-                    accessibilityLiveRegion="polite"
-                    testID="home.farmer-offline-grace"
-                    style={[styles.syncLine, { color: theme.textSecondary }]}>
-                    {farmerCopy.offlineStatus.graceHomeNotice}
-                  </Text>
+                  <>
+                    <Text
+                      accessibilityLiveRegion="polite"
+                      testID="home.farmer-offline-grace"
+                      style={[styles.syncLine, { color: theme.textSecondary }]}>
+                      {farmerCopy.offlineStatus.graceHomeNotice}
+                    </Text>
+                    <FarmerGraceSignInButton copy={farmerCopy.offlineStatus} testID="home.farmer-grace-sign-in" />
+                  </>
                 ) : null
               ) : (
                 <HomeReadinessLine />
@@ -294,6 +305,7 @@ export default function HomeScreen() {
                       }
                     : undefined
                 }
+                language={isFarmer ? language : 'en'}
                 onOpenEntry={(id) => router.push(`/field-guide/${id}` as Href)} />
             </View>
           </View>

@@ -5,22 +5,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ComponentTokens, Layout, Radius, Spacing, Typography } from '@/constants/theme';
-import {
-  FIELD_GUIDE_EDUCATION_DISCLAIMER,
-  FIELD_GUIDE_NOT_FOUND_ACTION,
-  FIELD_GUIDE_NOT_FOUND_MESSAGE,
-  FIELD_GUIDE_NOT_FOUND_TITLE,
-  FIELD_GUIDE_PHOTO_VIEWER_CLOSE,
-  FIELD_GUIDE_PHOTO_VIEWER_HINT,
-  FIELD_GUIDE_PHOTO_VIEWER_MISSING_ACTION,
-  FIELD_GUIDE_PHOTO_VIEWER_MISSING_MESSAGE,
-  FIELD_GUIDE_PHOTO_VIEWER_MISSING_TITLE,
-} from '@/constants/copy';
+import { FIELD_GUIDE_UI } from '@/constants/copy';
 import { FieldGuidePhotoCredits } from '@/features/field-guide/components/FieldGuidePhotoCredits';
 import { ZoomablePhoto } from '@/features/field-guide/components/ZoomablePhoto';
 import { findFieldGuideEntry } from '@/features/field-guide/constants/fieldGuideEntries';
 import type { FieldGuideImage } from '@/features/field-guide/domain/fieldGuideTypes';
 import { useTheme } from '@/hooks/use-theme';
+import { useOptionalLanguage } from '@/providers/LanguagePreferenceProvider';
 
 const PHOTO_BACKDROP = '#000000';
 
@@ -39,8 +30,10 @@ function isBundledPhoto(image: FieldGuideImage): image is FieldGuideImage & { so
  */
 export default function FieldGuidePhotoScreen() {
   const theme = useTheme();
+  const language = useOptionalLanguage();
+  const ui = FIELD_GUIDE_UI[language];
   const { entryId, index } = useLocalSearchParams<{ entryId?: string; index?: string }>();
-  const entry = findFieldGuideEntry(entryId);
+  const entry = findFieldGuideEntry(entryId, language);
   const photos = entry ? entry.images.filter(isBundledPhoto) : [];
   const parsedIndex = Number.parseInt(index ?? '0', 10);
   const photo = Number.isInteger(parsedIndex) ? photos[parsedIndex] : undefined;
@@ -61,13 +54,13 @@ export default function FieldGuidePhotoScreen() {
           <EmptyState
             icon="image"
             message={
-              entry ? FIELD_GUIDE_PHOTO_VIEWER_MISSING_MESSAGE : FIELD_GUIDE_NOT_FOUND_MESSAGE
+              entry ? ui.photoMissingMessage : ui.notFoundMessage
             }
-            title={entry ? FIELD_GUIDE_PHOTO_VIEWER_MISSING_TITLE : FIELD_GUIDE_NOT_FOUND_TITLE}
+            title={entry ? ui.photoMissingTitle : ui.notFoundTitle}
             action={{
               label: entry
-                ? FIELD_GUIDE_PHOTO_VIEWER_MISSING_ACTION
-                : FIELD_GUIDE_NOT_FOUND_ACTION,
+                ? ui.photoMissingAction
+                : ui.notFoundAction,
               onPress: entry ? backToEntry : backToGallery,
               icon: entry ? 'arrow-left' : 'book-open',
               testID: 'field-guide.photo.not-found.action',
@@ -89,7 +82,7 @@ export default function FieldGuidePhotoScreen() {
           {entry.displayName}
         </Text>
         <Pressable
-          accessibilityLabel={FIELD_GUIDE_PHOTO_VIEWER_CLOSE}
+          accessibilityLabel={ui.photoClose}
           accessibilityRole="button"
           hitSlop={8}
           onPress={() => (router.canGoBack() ? router.back() : backToEntry())}
@@ -112,14 +105,14 @@ export default function FieldGuidePhotoScreen() {
           {photo.caption}
         </Text>
         <Text style={[styles.hint, { color: theme.textSecondary }]}>
-          {FIELD_GUIDE_PHOTO_VIEWER_HINT}
+          {ui.photoHint}
         </Text>
         <FieldGuidePhotoCredits
           images={[photo]}
           testID="field-guide.photo.credits"
         />
         <Text style={[styles.disclaimer, { color: theme.textSecondary }]}>
-          {FIELD_GUIDE_EDUCATION_DISCLAIMER}
+          {ui.disclaimer}
         </Text>
       </ScrollView>
     </SafeAreaView>

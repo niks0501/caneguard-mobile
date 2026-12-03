@@ -62,12 +62,15 @@ export function useScanAnalysis(replacing = false) {
     result,
     qualityAssessment,
     guardOverride,
+    qualityOverride,
   } = state;
   const generation = draft.sessionGeneration;
   const appActive = draft.appActive ?? true;
   const key = sourceUri ? workKey(draft.sessionIdentity, generation, sourceUri) : null;
   const prepared = key ? preparedPhotos.get(key) : undefined;
-  const photoHasWarnings = (qualityAssessment?.warnings.length ?? 0) > 0;
+  const photoHasQualityWarnings = (qualityAssessment?.warnings.length ?? 0) > 0;
+  // "Use photo anyway": the warnings stay on the scan but no longer stop the check.
+  const photoHasWarnings = photoHasQualityWarnings && !qualityOverride;
   const guardReady = guard.state === 'loaded';
 
   const startModel = modelState.start;
@@ -118,8 +121,9 @@ export function useScanAnalysis(replacing = false) {
         ) {
           return;
         }
-        const hasQualityWarnings = preprocessingResult.qualityAssessment.warnings.length > 0;
-        if (!hasQualityWarnings) {
+        // A flagged photo is never cached, so picking it again cannot skip the quality gate.
+        // The one exception is a photo the person already chose to use anyway.
+        if (qualityOverride || preprocessingResult.qualityAssessment.warnings.length === 0) {
           preparedPhotos.set(key, {
             inputBuffer: preprocessingResult.inputBuffer,
             preprocessMs: preprocessingResult.preprocessMs,
@@ -163,6 +167,7 @@ export function useScanAnalysis(replacing = false) {
     key,
     photoHasWarnings,
     qualityAssessment,
+    qualityOverride,
     result,
     sourceHeight,
     sourceUri,
@@ -304,7 +309,7 @@ export function useScanAnalysis(replacing = false) {
   ]);
 
   const guardLoadFailed = guard.state === 'error';
-  const photoFailedCheck = Boolean(state.photoPreparationFailed) || photoHasWarnings;
+  const photoFailedCheck = Boolean(state.photoPreparationFailed) || photoHasQualityWarnings;
   const checkState = deriveScanCheckState({
     session: state,
     modelState: guardLoadFailed
@@ -325,6 +330,8 @@ export function useScanAnalysis(replacing = false) {
     isChecking:
       status === 'preprocessing' || status === 'running' || status === 'finalizing',
     isReady: status === 'completed' && isGuardedResult(result),
-    photoFailedCheck,
+    // Still blocking the check: a flagged photo the person has not chosen to use.
+    photoFailedCheck: Boolean(state.photoPreparationFailed) || photoHasWarnings,
+    qualityOverridden: photoHasQualityWarnings && Boolean(qualityOverride),
   };
 }

@@ -13,27 +13,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { Pill } from '@/components/ui/Pill';
 import { ReferenceMedia } from '@/components/ui/ReferenceMedia';
 import { ComponentTokens, Layout, Radius, Spacing, Typography } from '@/constants/theme';
-import {
-  FIELD_GUIDE_APP_CAN_CHECK,
-  FIELD_GUIDE_APP_CANNOT_CHECK,
-  FIELD_GUIDE_APP_OBSERVATION_LABEL,
-  FIELD_GUIDE_EDUCATION_DISCLAIMER,
-  FIELD_GUIDE_NOT_FOUND_ACTION,
-  FIELD_GUIDE_NOT_FOUND_MESSAGE,
-  FIELD_GUIDE_NOT_FOUND_TITLE,
-  FIELD_GUIDE_READ_FULL_GUIDE,
-  FIELD_GUIDE_SCIENTIFIC_NAME_LABEL,
-  FIELD_GUIDE_SECTION_DETAIL,
-  FIELD_GUIDE_SECTION_IMPACT,
-  FIELD_GUIDE_SECTION_MANAGEMENT,
-  FIELD_GUIDE_SECTION_PREVENTION,
-  FIELD_GUIDE_SECTION_SIGNS,
-  FIELD_GUIDE_SECTION_SOURCES_AND_CREDITS,
-  FIELD_GUIDE_SECTION_SOURCES_AND_CREDITS_SUMMARY,
-  FIELD_GUIDE_SECTION_WHERE_TO_LOOK,
-  FIELD_GUIDE_TITLE,
-  fieldGuidePhotoOpenLabel,
-} from '@/constants/copy';
+import { FIELD_GUIDE_UI } from '@/constants/copy';
 import {
   catalogObservationalWording,
   findFieldGuideEntry,
@@ -43,6 +23,7 @@ import { FieldGuidePhotoCredits } from '@/features/field-guide/components/FieldG
 import { FieldGuideSources } from '@/features/field-guide/components/FieldGuideSources';
 import type { FieldGuideEntry, FieldGuideImage } from '@/features/field-guide/domain/fieldGuideTypes';
 import { useTheme } from '@/hooks/use-theme';
+import { useOptionalLanguage } from '@/providers/LanguagePreferenceProvider';
 
 /**
  * The entry's bundled photos, in reading order. `FieldGuideImage.source` also
@@ -72,8 +53,10 @@ function bundledPhotos(
  */
 export default function FieldGuideEntryScreen() {
   const theme = useTheme();
+  const language = useOptionalLanguage();
+  const ui = FIELD_GUIDE_UI[language];
   const { entryId } = useLocalSearchParams<{ entryId?: string }>();
-  const entry = findFieldGuideEntry(entryId);
+  const entry = findFieldGuideEntry(entryId, language);
 
   if (!entry) {
     return (
@@ -81,14 +64,14 @@ export default function FieldGuideEntryScreen() {
         edges={['top']}
         style={[styles.safe, { backgroundColor: theme.background }]}
         testID="field-guide.detail.screen">
-        <BrandedScreenHeader title={FIELD_GUIDE_TITLE} variant="plain" />
+        <BrandedScreenHeader title={ui.title} variant="plain" />
         <View style={styles.notFoundWrap}>
           <EmptyState
             icon="search"
-            message={FIELD_GUIDE_NOT_FOUND_MESSAGE}
-            title={FIELD_GUIDE_NOT_FOUND_TITLE}
+            message={ui.notFoundMessage}
+            title={ui.notFoundTitle}
             action={{
-              label: FIELD_GUIDE_NOT_FOUND_ACTION,
+              label: ui.notFoundAction,
               onPress: () => router.replace('/field-guide'),
               icon: 'book-open',
               testID: 'field-guide.detail.not-found.action',
@@ -128,7 +111,7 @@ export default function FieldGuideEntryScreen() {
               <Text
                 style={[styles.scientificName, { color: theme.textSecondary }]}
                 testID={`field-guide.detail.${entry.id}.scientific-name`}>
-                {`${FIELD_GUIDE_SCIENTIFIC_NAME_LABEL}: ${entry.scientificName}`}
+                {`${ui.scientificNameLabel}: ${entry.scientificName}`}
               </Text>
             ) : null}
 
@@ -168,7 +151,7 @@ export default function FieldGuideEntryScreen() {
               <Feather name="info" size={16} color={theme.primary} />
               <View style={styles.calloutBody}>
                 <Text style={[styles.calloutText, { color: theme.textSecondary }]}>
-                  {FIELD_GUIDE_EDUCATION_DISCLAIMER}
+                  {ui.disclaimer}
                 </Text>
               </View>
             </View>
@@ -177,15 +160,15 @@ export default function FieldGuideEntryScreen() {
               <Text
                 style={[styles.sectionTitle, { color: theme.primaryDark }]}
                 testID={`field-guide.detail.${entry.id}.app-check`}>
-                {canCheck ? FIELD_GUIDE_APP_CAN_CHECK : FIELD_GUIDE_APP_CANNOT_CHECK}
+                {canCheck ? ui.appCanCheck : ui.appCannotCheck}
               </Text>
               {canCheck && entry.modelLabel ? (
                 <>
                   <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>
-                    {FIELD_GUIDE_APP_OBSERVATION_LABEL}
+                    {ui.appObservationLabel}
                   </Text>
                   <Text style={[styles.sectionBody, { color: theme.text }]}>
-                    {catalogObservationalWording(entry.modelLabel)}
+                    {catalogObservationalWording(entry.modelLabel, language)}
                   </Text>
                 </>
               ) : null}
@@ -195,7 +178,7 @@ export default function FieldGuideEntryScreen() {
               <Text
                 style={[styles.sectionLabel, { color: theme.textSecondary }]}
                 testID={`field-guide.detail.${entry.id}.signs`}>
-                {FIELD_GUIDE_SECTION_SIGNS}
+                {ui.sectionSigns}
               </Text>
               <View style={styles.bulletList}>
                 {entry.signs.map((sign) => (
@@ -208,12 +191,12 @@ export default function FieldGuideEntryScreen() {
             </Card>
 
             <ReadingBlock
-              label={FIELD_GUIDE_SECTION_WHERE_TO_LOOK}
+              label={ui.sectionWhereToLook}
               body={entry.whereToLook}
               testID={`field-guide.detail.${entry.id}.where-to-look`}
             />
             <ReadingBlock
-              label={FIELD_GUIDE_SECTION_IMPACT}
+              label={ui.sectionImpact}
               body={entry.impact}
               testID={`field-guide.detail.${entry.id}.impact`}
             />
@@ -222,7 +205,7 @@ export default function FieldGuideEntryScreen() {
               <Text
                 style={[styles.sectionLabel, { color: theme.textSecondary }]}
                 testID={`field-guide.detail.${entry.id}.prevention`}>
-                {FIELD_GUIDE_SECTION_PREVENTION}
+                {ui.sectionPrevention}
               </Text>
               <View style={styles.bulletList}>
                 {entry.prevention.map((action) => (
@@ -238,7 +221,7 @@ export default function FieldGuideEntryScreen() {
               <Text
                 style={[styles.sectionLabel, { color: theme.textSecondary }]}
                 testID={`field-guide.detail.${entry.id}.management`}>
-                {FIELD_GUIDE_SECTION_MANAGEMENT}
+                {ui.sectionManagement}
               </Text>
               <View style={styles.bulletList}>
                 {entry.management.map((action) => (
@@ -252,7 +235,7 @@ export default function FieldGuideEntryScreen() {
 
             <Card>
               <Text style={[styles.sectionLabel, { color: theme.textSecondary }]}>
-                {FIELD_GUIDE_SECTION_DETAIL}
+                {ui.sectionDetail}
               </Text>
               <ClampedText
                 testID={`field-guide.detail.${entry.id}.detail`}
@@ -262,18 +245,18 @@ export default function FieldGuideEntryScreen() {
             </Card>
 
             <AppButton
-              accessibilityLabel={`${FIELD_GUIDE_READ_FULL_GUIDE}: ${entry.displayName}`}
+              accessibilityLabel={`${ui.readFullGuide}: ${entry.displayName}`}
               onPress={() => router.push(`/field-guide/${entry.id}/guide`)}
               testID={`field-guide.detail.${entry.id}.full-guide`}
               trailingIcon="arrow-right"
               variant="secondary">
-              {FIELD_GUIDE_READ_FULL_GUIDE}
+              {ui.readFullGuide}
             </AppButton>
 
             <DisclosureSection
-              summary={FIELD_GUIDE_SECTION_SOURCES_AND_CREDITS_SUMMARY}
+              summary={ui.sectionSourcesAndCreditsSummary}
               testID={`field-guide.detail.${entry.id}.sources`}
-              title={FIELD_GUIDE_SECTION_SOURCES_AND_CREDITS}>
+              title={ui.sectionSourcesAndCredits}>
               <FieldGuideSources
                 sourceIds={entry.sourceIds}
                 testID={`field-guide.detail.${entry.id}.sources.list`}
@@ -315,11 +298,12 @@ function GalleryPhoto({
   testID: string;
 }) {
   const theme = useTheme();
+  const ui = FIELD_GUIDE_UI[useOptionalLanguage()];
 
   return (
     <View style={styles.photoFigure}>
       <Pressable
-        accessibilityLabel={fieldGuidePhotoOpenLabel(caption)}
+        accessibilityLabel={ui.photoOpenLabel(caption)}
         accessibilityRole="imagebutton"
         onPress={onPress}
         style={({ pressed }) => [

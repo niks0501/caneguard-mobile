@@ -147,6 +147,8 @@ export const FARMER_LINK_COPY = {
   resultLabel: (name: string, barangay: string) => `${name}, ${barangay}. Link this farmer`,
   chipLabel: (name: string, barangay: string) => `Linked farmer: ${name}, ${barangay}`,
   removeLabel: (name: string) => `Remove linked farmer ${name}`,
+  clearedOnBarangayChange: (name: string) =>
+    `Barangay changed, so the linked farmer ${name} was removed. Search again in the new barangay if needed.`,
   linkedHeading: 'Linked farmer',
   reviewLabel: 'Registered farmer',
   rejectedNote: 'Report sent. Office needs to link farmer.',
@@ -681,6 +683,145 @@ export const FIELD_GUIDE_NOT_FOUND_MESSAGE =
 export const FIELD_GUIDE_NOT_FOUND_ACTION = 'Back to field guide';
 
 /**
+ * Field guide chrome in both languages. The English values are the constants
+ * above (single-sourced); the Tagalog block is plain words a farmer uses. The
+ * guide screens read this through `useOptionalLanguage()` because they are
+ * readable with no session. The reading content itself is in
+ * `fieldGuideEntryContentTl.ts`.
+ */
+export type FieldGuideUiCopy = {
+  title: string;
+  intro: string;
+  eyebrow: string;
+  categoryHeadings: { healthy: string; disease: string; pest: string };
+  sectionSigns: string;
+  sectionWhereToLook: string;
+  sectionImpact: string;
+  sectionPrevention: string;
+  sectionManagement: string;
+  sectionDetail: string;
+  sectionSourcesAndCredits: string;
+  sectionSourcesAndCreditsSummary: string;
+  readFullGuide: string;
+  guideTitle: string;
+  guideSourcesTitle: string;
+  scientificNameLabel: string;
+  disclaimer: string;
+  sourceOpenLabel: string;
+  sourceInternetRequired: string;
+  sourceOpenFailed: string;
+  sourceAwaitingSupply: string;
+  sourceAwaitingSupplyNote: string;
+  creditMissing: string;
+  creditCreatorLabel: string;
+  creditLicenseLabel: string;
+  creditSourceLabel: string;
+  photoHint: string;
+  photoReset: string;
+  photoClose: string;
+  photoMissingTitle: string;
+  photoMissingMessage: string;
+  photoMissingAction: string;
+  photoOpenLabel: (caption: string) => string;
+  openEntryLabel: (name: string) => string;
+  appCanCheck: string;
+  appCannotCheck: string;
+  appObservationLabel: string;
+  notFoundTitle: string;
+  notFoundMessage: string;
+  notFoundAction: string;
+};
+
+export const FIELD_GUIDE_UI: Record<FarmerLanguage, FieldGuideUiCopy> = {
+  en: {
+    title: FIELD_GUIDE_TITLE,
+    intro: FIELD_GUIDE_INTRO,
+    eyebrow: 'OBSERVATIONAL GUIDE',
+    categoryHeadings: { healthy: 'Baseline', disease: 'Diseases', pest: 'Pests' },
+    sectionSigns: FIELD_GUIDE_SECTION_SIGNS,
+    sectionWhereToLook: FIELD_GUIDE_SECTION_WHERE_TO_LOOK,
+    sectionImpact: FIELD_GUIDE_SECTION_IMPACT,
+    sectionPrevention: FIELD_GUIDE_SECTION_PREVENTION,
+    sectionManagement: FIELD_GUIDE_SECTION_MANAGEMENT,
+    sectionDetail: FIELD_GUIDE_SECTION_DETAIL,
+    sectionSourcesAndCredits: FIELD_GUIDE_SECTION_SOURCES_AND_CREDITS,
+    sectionSourcesAndCreditsSummary: FIELD_GUIDE_SECTION_SOURCES_AND_CREDITS_SUMMARY,
+    readFullGuide: FIELD_GUIDE_READ_FULL_GUIDE,
+    guideTitle: FIELD_GUIDE_GUIDE_TITLE,
+    guideSourcesTitle: FIELD_GUIDE_GUIDE_SOURCES_TITLE,
+    scientificNameLabel: FIELD_GUIDE_SCIENTIFIC_NAME_LABEL,
+    disclaimer: FIELD_GUIDE_EDUCATION_DISCLAIMER,
+    sourceOpenLabel: FIELD_GUIDE_SOURCE_OPEN_LABEL,
+    sourceInternetRequired: FIELD_GUIDE_SOURCE_INTERNET_REQUIRED,
+    sourceOpenFailed: FIELD_GUIDE_SOURCE_OPEN_FAILED,
+    sourceAwaitingSupply: FIELD_GUIDE_SOURCE_AWAITING_SUPPLY,
+    sourceAwaitingSupplyNote: FIELD_GUIDE_SOURCE_AWAITING_SUPPLY_NOTE,
+    creditMissing: FIELD_GUIDE_CREDIT_MISSING,
+    creditCreatorLabel: FIELD_GUIDE_CREDIT_CREATOR_LABEL,
+    creditLicenseLabel: FIELD_GUIDE_CREDIT_LICENSE_LABEL,
+    creditSourceLabel: FIELD_GUIDE_CREDIT_SOURCE_LABEL,
+    photoHint: FIELD_GUIDE_PHOTO_VIEWER_HINT,
+    photoReset: FIELD_GUIDE_PHOTO_VIEWER_RESET,
+    photoClose: FIELD_GUIDE_PHOTO_VIEWER_CLOSE,
+    photoMissingTitle: FIELD_GUIDE_PHOTO_VIEWER_MISSING_TITLE,
+    photoMissingMessage: FIELD_GUIDE_PHOTO_VIEWER_MISSING_MESSAGE,
+    photoMissingAction: FIELD_GUIDE_PHOTO_VIEWER_MISSING_ACTION,
+    photoOpenLabel: fieldGuidePhotoOpenLabel,
+    openEntryLabel: (name) => `Open the ${name} field guide entry`,
+    appCanCheck: FIELD_GUIDE_APP_CAN_CHECK,
+    appCannotCheck: FIELD_GUIDE_APP_CANNOT_CHECK,
+    appObservationLabel: FIELD_GUIDE_APP_OBSERVATION_LABEL,
+    notFoundTitle: FIELD_GUIDE_NOT_FOUND_TITLE,
+    notFoundMessage: FIELD_GUIDE_NOT_FOUND_MESSAGE,
+    notFoundAction: FIELD_GUIDE_NOT_FOUND_ACTION,
+  },
+  tl: {
+    title: 'Gabay sa bukid',
+    intro:
+      'Maiikling babasahin tungkol sa bawat problema ng tubo: kung paano ito makilala, bantayan, linisin at iulat.',
+    eyebrow: 'GABAY SA PAGTINGIN',
+    categoryHeadings: { healthy: 'Batayan ng malusog', disease: 'Mga sakit', pest: 'Mga peste' },
+    sectionSigns: 'Mga palatandaan',
+    sectionWhereToLook: 'Saan titingin',
+    sectionImpact: 'Bakit mahalaga',
+    sectionPrevention: 'Pag-iwas',
+    sectionManagement: 'Ano ang magagawa mo',
+    sectionDetail: 'Dagdag na detalye',
+    sectionSourcesAndCredits: 'Pinagmulan at kredito ng larawan',
+    sectionSourcesAndCreditsSummary: 'Kung saan galing ang pahinang ito at sino ang kumuha ng mga larawan',
+    readFullGuide: 'Basahin ang buong gabay',
+    guideTitle: 'Buong gabay',
+    guideSourcesTitle: 'Mga pinagmulan ng gabay na ito',
+    scientificNameLabel: 'Siyentipikong pangalan',
+    disclaimer:
+      'Pang-edukasyon lang ang gabay na ito. Hindi nito kinukumpirma ang sakit — hilingin sa agriculture officer na kumpirmahin ang nakikita mo.',
+    sourceOpenLabel: 'Basahin ang orihinal na pinagmulan',
+    sourceInternetRequired: 'Bubukas sa browser. Kailangan ng internet.',
+    sourceOpenFailed: 'Hindi mabuksan ang link. Gumagana pa rin ang gabay kahit walang internet.',
+    sourceAwaitingSupply: 'Wala pa',
+    sourceAwaitingSupplyNote: 'Hiniling na ng opisina ang dokumentong ito.',
+    creditMissing: 'Hindi pa naitatala kung sino ang kumuha at ang lisensya ng larawang ito.',
+    creditCreatorLabel: 'Kuha ni',
+    creditLicenseLabel: 'Lisensya',
+    creditSourceLabel: 'Orihinal na pahina',
+    photoHint: 'I-pinch para palakihin, saka i-drag para igalaw ang larawan.',
+    photoReset: 'I-reset ang zoom',
+    photoClose: 'Isara ang larawan',
+    photoMissingTitle: 'Walang larawan',
+    photoMissingMessage: 'Wala sa telepono mo ang larawang ito.',
+    photoMissingAction: 'Bumalik sa pahina',
+    photoOpenLabel: (caption) => `Buksan ang larawan: ${caption}`,
+    openEntryLabel: (name) => `Buksan ang pahina ng gabay: ${name}`,
+    appCanCheck: 'Kaya itong suriin ng app',
+    appCannotCheck: 'Hindi ito kayang suriin ng app — itala ito bilang nakita mo',
+    appObservationLabel: 'Hinahanap ng app',
+    notFoundTitle: 'Walang nahanap na pahina',
+    notFoundMessage: 'Wala sa telepono mo ang pahinang ito ng gabay.',
+    notFoundAction: 'Bumalik sa gabay sa bukid',
+  },
+};
+
+/**
  * Home wording: the "Morning Note" sentences, plus the header band and signs
  * strip labels. The sentences are proposals awaiting owner review; the
  * app has no i18n layer, so any Filipino or Tagalog wording is a separate
@@ -718,6 +859,7 @@ export const HOME_NOTE_COPY = {
     mosaic: 'Pale green mottling',
     rust: 'Orange pustules beneath',
     smut: 'Dark whip on the shoot',
+    rssi: 'Red-striped insects',
   },
 } as const;
 
@@ -801,7 +943,7 @@ export type FarmerCopyBlock = {
     knowSigns: string;
     referencePhoto: string;
     fieldGuideLabel: string;
-    signPhrases: { healthy: string; mosaic: string; rust: string; smut: string };
+    signPhrases: { healthy: string; mosaic: string; rust: string; smut: string; rssi: string };
   };
   tabs: { home: string; scan: string; myScans: string; activityWithUpdates: (count: number) => string };
   officeUpdates: {
@@ -980,7 +1122,9 @@ export type FarmerCopyBlock = {
     removedWithWarnings: string; removed: string;
     localItemsNote: (count: number) => string;
     cachedClearedMessage: (count: number) => string;
-    removalCounts: (counts: { reports: number; visits: number; boundaries: number; scans: number; drafts: number; assignments: number; notifications: number }) => string;
+    removalCounts: (counts: { reports: number; visits: number; boundaries: number; scans: number; drafts: number; assignments: number; notifications: number; requests?: number; guidance?: number }) => string;
+    /** Logout warning: office requests saved on this phone that have not been sent yet. */
+    unsentRequestsNote: (count: number) => string;
     localItemsWarning: (count: number) => string;
     localItemsDeletionMessage: (count: number) => string;
   };
@@ -1043,6 +1187,11 @@ export type FarmerCopyBlock = {
     graceTitle: string;
     graceBody: string;
     graceHomeNotice: string;
+    signIn: string;
+    signInAccessibility: string;
+    signInFailed: string;
+    /** Shown on a row that needs the office while the phone is in offline grace. */
+    needsSignIn: string;
   };
   /** Offline-unlock wording, the single owner for every unlock surface. */
   unlock: { biometric: OfflineUnlockVariantCopy; deviceCredential: OfflineUnlockVariantCopy };
@@ -1092,6 +1241,28 @@ export type FarmerCopyBlock = {
     analyzeAccessibility: string; analyzing: string; prepareImage: string; analyze: string;
     retrySetupAccessibility: string; retrySetup: string; cancelTitle: string;
     cancelMessage: string; keepDraft: string; discardDraft: string;
+    useAnyway: string; useAnywayHint: string; usedAnywayNotice: string;
+  };
+  /** Step 2 of a scan: the "which picture looks like your plant" screen, in plain words. */
+  checklist: {
+    title: string; question: string; questionHint: string; questionLocked: string;
+    checking: string; yourPhoto: string;
+    continue: string; continueWaiting: string; continueNeedsChoice: string;
+    continueAccessibility: string; cancelAccessibility: string;
+    pictureNames: Record<'mosaic' | 'rust' | 'smut' | 'rssi' | 'none' | 'something-else' | 'unable-to-tell', string>;
+    optionLabels: Record<'mosaic' | 'rust' | 'smut' | 'rssi' | 'none' | 'something-else' | 'unable-to-tell', string>;
+    states: Record<
+      | 'no-photo' | 'checking-photo' | 'photo-rejected' | 'waiting-model' | 'checking-sugarcane'
+      | 'not-sugarcane' | 'photo-unusable' | 'model-failed' | 'check-failed' | 'analysing'
+      | 'result' | 'result-doubtful',
+      { title: string; detail: string }
+    >;
+    qualityWarnings: Record<'low-resolution' | 'too-dark' | 'too-bright' | 'low-contrast', string>;
+    failedTitle: string; failedHint: string; tryAgain: string; goHome: string;
+    discardAccessibility: string;
+    notSugarcaneTitle: string; notSugarcaneBody: string; notSugarcaneTip: string;
+    notSugarcaneHint: string; notSugarcaneUseAnyway: string;
+    keptToast: string; keepFailedToast: string; discardFailedToast: string; discardedToast: string;
   };
   scanScreen: {
     title: string;
@@ -1230,6 +1401,8 @@ export type FarmerCopyBlock = {
     ask: {
       action: string;
       actionHint: string;
+      /** One line on a saved scan: what Check again does and what asking the office does. */
+      difference: string;
       title: string;
       reassurance: string;
       willSee: string;
@@ -1262,11 +1435,23 @@ export type FarmerCopyBlock = {
       askAgain: string;
       removeUnsent: string;
     };
+    /** A later Check again photo added to a request the office already holds. */
+    photo: {
+      action: string; hint: string; pending: string; sent: string;
+      limit: string; closed: string; failed: string; addFailed: string;
+    };
     advisories: {
       heading: string;
       forBarangay: string;
       setBarangay: string;
       setBarangayAction: string;
+      /** The saved barangay is not one the office covers yet. */
+      unsupportedBarangay: string;
+      unsupportedBarangayAction: string;
+      /** Phone notifications are not on, so new guidance would not be announced. */
+      pushOffEmpty: string;
+      pushOffWithGuidance: string;
+      pushOffAction: string;
       empty: string;
       open: string;
       close: string;
@@ -1309,6 +1494,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         mosaic: 'Pale green mottling',
         rust: 'Orange pustules beneath',
         smut: 'Dark whip on the shoot',
+        rssi: 'Red-striped insects',
       },
     },
     tabs: {
@@ -1522,7 +1708,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       title: 'Settings', displaySection: 'DISPLAY & ACCESSIBILITY', darkMode: 'Dark Mode',
       darkModeDescription: 'Use a darker appearance throughout CaneGuard', fieldGuideSection: 'FIELD GUIDE',
       fieldGuideTitle: 'Field guide', fieldGuideDescription: 'Read about sugarcane diseases and pests',
-      accountSection: 'ACCOUNT & SECURITY', fallbackName: 'Field Inspector', fallbackAccount: 'Authenticated mobile account',
+      accountSection: 'ACCOUNT & SECURITY', fallbackName: 'Farmer', fallbackAccount: 'Authenticated mobile account',
       accountSecurity: 'Account security', accountSecurityDescription: 'Password, email, device, and biometric controls',
       logout: 'Logout', logoutAccessibility: 'Log out of your account', clearCached: 'Clear downloaded office data',
       clearingCached: 'Clearing downloaded data…', clearCachedAccessibility: 'Clear downloaded office data only',
@@ -1545,14 +1731,15 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       removed: 'Saved scans, drafts, reports, field maps, visits, and cached account data were removed from this device.',
       localItemsNote: (count) => `${count} saved item${count === 1 ? ' remains' : 's remain'} only on this phone.`,
       cachedClearedMessage: (count) => `${count} downloaded ${count === 1 ? 'item was' : 'items were'} removed. Saved scans and drafts were kept.`,
-      removalCounts: (counts) => `${counts.reports} reports · ${counts.visits} visits · ${counts.boundaries} field maps · ${counts.scans} scans · ${counts.drafts} drafts · ${counts.assignments} downloaded visits · ${counts.notifications} office updates.`,
+      removalCounts: (counts) => `${counts.reports} reports · ${counts.visits} visits · ${counts.boundaries} field maps · ${counts.scans} scans · ${counts.drafts} drafts · ${counts.assignments} downloaded visits · ${counts.notifications} office updates${counts.requests ? ` · ${counts.requests} office ${counts.requests === 1 ? 'request' : 'requests'}` : ''}${counts.guidance ? ` · ${counts.guidance} barangay ${counts.guidance === 1 ? 'advisory' : 'advisories'}` : ''}.`,
+      unsentRequestsNote: (count) => `${count} request${count === 1 ? '' : 's'} to the office ${count === 1 ? 'has' : 'have'} not been sent yet. ${count === 1 ? 'It stays' : 'They stay'} on this phone and will send when you sign in again with signal.`,
       localItemsWarning: (count) => `Removing these ${count} local-only item${count === 1 ? '' : 's'} will permanently erase them from this phone.`,
       localItemsDeletionMessage: (count) => `This will permanently delete ${count} item${count === 1 ? '' : 's'} stored only on this phone.`,
     },
     accountSecurityScreen: {
       title: 'Account & security',
       subtitle: 'Protect your account without changing the offline reports and scans saved on this device.',
-      fallbackName: 'Field Inspector', fallbackEmail: 'Authenticated mobile account', defaultInstallationName: 'CaneGuard mobile device',
+      fallbackName: 'Farmer', fallbackEmail: 'Authenticated mobile account', defaultInstallationName: 'CaneGuard mobile device',
       expiresUnavailable: 'Local session safety expiry unavailable; sign in again before continuing.',
       sessionExpiryUnavailable: 'Session expiry is unavailable. Sign in again to establish a server session.',
       biometricAvailable: 'Your phone’s biometric or screen lock can protect CaneGuard when opening offline.',
@@ -1618,6 +1805,10 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       graceTitle: 'Working offline (personal scans)',
       graceBody: 'You can keep scanning and viewing your saved scans offline. Sign in when online for account changes.',
       graceHomeNotice: 'Working offline for personal scans. Sign in when online to refresh your account.',
+      signIn: 'Sign in',
+      signInAccessibility: 'Sign in again to refresh your account. Your saved scans stay on this phone.',
+      signInFailed: 'Could not start sign in. Please try again.',
+      needsSignIn: 'Sign in first to use this.',
     },
     unlock: {
       biometric: {
@@ -1766,6 +1957,69 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       cancelTitle: 'Cancel scan?',
       cancelMessage: 'Do you want to keep your in-progress scan draft or discard it before returning home?',
       keepDraft: 'Keep draft', discardDraft: 'Discard draft',
+      useAnyway: 'Use this photo anyway (with quality warning)',
+      useAnywayHint: 'Strong sun or deep shade is hard to avoid in the field. The warning is saved with this scan and the result may be less sure.',
+      usedAnywayNotice: 'You chose to use this photo even with its quality warning. The warning is kept with this scan.',
+    },
+    checklist: {
+      title: 'Check your photo',
+      question: 'Which picture looks most like your plant?',
+      questionHint: 'Your choice is saved with this scan. It does not change the result.',
+      questionLocked: 'You can choose once the app sees that the photo is sugarcane.',
+      checking: 'Checking your photo…',
+      yourPhoto: 'Your sugarcane photo',
+      continue: 'Continue', continueWaiting: 'Checking photo…', continueNeedsChoice: 'Choose a picture',
+      continueAccessibility: 'Continue to the result',
+      cancelAccessibility: 'Cancel the scan and go back to Home',
+      pictureNames: {
+        mosaic: 'Mosaic', rust: 'Rust', smut: 'Smut', rssi: 'RSSI', none: 'Looks healthy',
+        'something-else': 'Something else', 'unable-to-tell': 'Not sure',
+      },
+      optionLabels: {
+        mosaic: 'Patches of pale green or yellow between normal green on the leaf',
+        rust: 'Orange-brown spots on the leaf, mostly underneath',
+        smut: 'A long, thin black growth coming out of the top of the plant',
+        rssi: 'Small insects with red stripes, in clusters under the lower leaves',
+        none: 'None of the pictures match what I see',
+        'something-else': 'Something else',
+        'unable-to-tell': 'Not sure',
+      },
+      states: {
+        'no-photo': { title: 'No photo selected', detail: 'Take or choose a sugarcane photo to start.' },
+        'checking-photo': { title: 'Checking your photo…', detail: 'Checking light and sharpness…' },
+        'photo-rejected': { title: 'Photo not used', detail: 'This photo was not checked. Please use a new photo.' },
+        'waiting-model': { title: 'Checking your photo…', detail: 'Getting ready…' },
+        'checking-sugarcane': { title: 'Checking your photo…', detail: 'Checking that this is sugarcane…' },
+        'not-sugarcane': {
+          title: 'Photo not used',
+          detail: 'We could not see sugarcane in this photo, so it was not checked. Take a new photo of a sugarcane leaf, stalk or shoot and fill most of the picture with the plant.',
+        },
+        'photo-unusable': { title: "This photo can't be checked", detail: 'This photo could not be used.' },
+        'model-failed': { title: 'The check did not finish', detail: 'The check could not finish. Your photo was not checked. Please try again.' },
+        'check-failed': { title: 'Photo could not be used', detail: 'This photo was not checked. Please use a new photo.' },
+        analysing: { title: 'Checking your photo…', detail: 'Sugarcane found. Reading the photo…' },
+        result: { title: 'Photo checked', detail: 'Photo checked. Choose a picture, then continue.' },
+        'result-doubtful': { title: 'Photo checked', detail: 'Photo checked. Choose a picture, then continue.' },
+      },
+      qualityWarnings: {
+        'low-resolution': 'The photo is not sharp enough. Move closer and keep the affected part in focus.',
+        'too-dark': 'The photo may be too dark. Take it again where there is more light.',
+        'too-bright': 'The photo may be too bright. Avoid glare and direct sun when you take it again.',
+        'low-contrast': 'The photo looks flat. Use even light and keep the affected part clearly in view.',
+      },
+      failedTitle: 'This photo may be hard to read',
+      failedHint: 'A new photo usually gives a clearer result.',
+      tryAgain: 'Try again', goHome: 'Go to Home',
+      discardAccessibility: 'Throw away this scan and go to Home',
+      notSugarcaneTitle: 'This does not look like sugarcane',
+      notSugarcaneBody: 'This photo was not checked. Nothing was saved or sent.',
+      notSugarcaneTip: 'Take a close, well-lit photo of a sugarcane leaf, stalk or shoot. Fill most of the picture.',
+      notSugarcaneHint: 'The check can be wrong. If this is sugarcane, continue with this photo.',
+      notSugarcaneUseAnyway: 'Use this photo anyway',
+      keptToast: 'Scan kept for later',
+      keepFailedToast: 'Could not keep the scan on this phone — try again',
+      discardFailedToast: 'Could not remove the saved scan — try again',
+      discardedToast: 'Scan thrown away',
     },
     scanScreen: {
       title: 'Scan sugarcane', intro: 'Add a clear photo of the affected leaf, stalk, or central shoot.',
@@ -1858,7 +2112,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       title: 'My Scans',
       subtitle: 'Your saved scans on this phone.',
       searchLabel: 'Search my scans',
-      searchPlaceholder: 'Search result or barangay',
+      searchPlaceholder: 'Search result, place or note',
       filterAll: 'All',
       stateNeedsChecking: 'Needs checking',
       stateFollowedUp: 'Followed up',
@@ -1901,6 +2155,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       ask: {
         action: 'Ask the office to look',
         actionHint: 'Optional. Your scan stays on your phone until you ask.',
+        difference: 'Check again keeps a new photo of this plant for you to compare. Ask the office to look sends this scan to the office.',
         title: 'Ask the office to look',
         reassurance: 'This is not an official report. There are no wrong answers.',
         willSee: 'The office will see this photo, your barangay and what you choose below. Nothing else.',
@@ -1938,11 +2193,26 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         askAgain: 'Ask again',
         removeUnsent: 'Remove this question',
       },
+      photo: {
+        action: 'Add this photo to my request',
+        hint: 'The office is already looking at this plant. Add this new photo so they can see how it changed.',
+        pending: 'Photo saved. It will be sent when you have signal.',
+        sent: 'Photo sent to the office.',
+        limit: 'The office already has enough photos for this request, so this one was not added.',
+        closed: 'The office has finished with this request, so this photo was not added.',
+        failed: 'This photo could not be added.',
+        addFailed: 'Could not save the photo. Try again.',
+      },
       advisories: {
         heading: 'From the office',
         forBarangay: 'For your barangay',
         setBarangay: 'Set your barangay to get guidance for your area.',
         setBarangayAction: 'Set barangay',
+        unsupportedBarangay: 'So far the office has guidance only for barangays in Nasugbu. Check or change your barangay in Settings.',
+        unsupportedBarangayAction: 'Open Settings',
+        pushOffEmpty: 'No new guidance right now. Turn on notifications to be told when the office shares some.',
+        pushOffWithGuidance: 'Turn on notifications to be told when new guidance arrives.',
+        pushOffAction: 'Turn on notifications',
         empty: 'No new guidance from the office right now.',
         open: 'Read',
         close: 'Close',
@@ -1983,6 +2253,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         mosaic: 'Mapusyaw na berdeng batik',
         rust: 'Kulay-kahel na butlig sa ilalim',
         smut: 'Maitim na latigo sa usbong',
+        rssi: 'Insektong may pulang guhit',
       },
     },
     tabs: {
@@ -2126,21 +2397,21 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       imageLabel: 'Larawan ng tubo na sinuri',
       closeLabel: 'Kanselahin at bumalik sa home',
       decisionSupport: {
-        healthy: 'Posibleng Kondisyon lamang ito. Hindi pinakamataas ang marka ng modelo sa Mosaic, Rust, Smut, o RSSI. Hindi nito sinasabi kung ano ang tiyak na sakit.',
+        healthy: 'Posibleng Kondisyon lamang ito. Hindi pinakamataas ang marka ng app sa Mosaic, Rust, Smut, o RSSI. Hindi nito sinasabi kung ano ang tiyak na sakit.',
         mosaic: 'Posibleng Kondisyon lamang ito. Maaaring makita ang Mosaic bilang hindi pantay na mapusyaw at maitim na kulay o batik sa dahon. Hindi nito sinasabi kung ano ang tiyak na sakit.',
         rust: 'Posibleng Kondisyon lamang ito. Maaaring makita ang Rust bilang mga batik o butlig na kahel-kayumanggi o kulay-kalawang. Hindi nito sinasabi kung ano ang tiyak na sakit.',
-        smut: 'Posibleng Kondisyon lamang ito. Tingnan kung may maitim at parang latigong tubo mula sa gitnang usbong o tangkay, ngunit huwag ituring na tiyak ang nakikita o resulta ng modelo.',
-        rssi: 'Posibleng Kondisyon lamang ito. Tingnan ang ilalim ng mga mababang dahon para sa maliliit na insektong may pulang guhit, malagkit na honeydew, o itim na amag, ngunit huwag ituring na tiyak ang nakikita o resulta ng modelo. Magtanong sa agriculture officer bago kumilos.',
+        smut: 'Posibleng Kondisyon lamang ito. Tingnan kung may maitim at parang latigong tubo mula sa gitnang usbong o tangkay, ngunit huwag ituring na tiyak ang nakikita o resulta ng app.',
+        rssi: 'Posibleng Kondisyon lamang ito. Tingnan ang ilalim ng mga mababang dahon para sa maliliit na insektong may pulang guhit, malagkit na likidong parang pulot, o itim na amag, ngunit huwag ituring na tiyak ang nakikita o resulta ng app. Magtanong sa agriculture officer bago kumilos.',
         unknown: 'Pantulong lamang sa pagpapasya ang resultang ito. Hindi nito sinasabi kung ano ang tiyak na sakit.',
       },
       aboutTitle: 'Tungkol sa resultang ito',
-      scoresTitle: 'Mga marka ng modelo',
+      scoresTitle: 'Mga marka ng app',
       explanations: {
-        healthy: { message: 'Pinakamataas ang markang ibinigay ng modelo sa Healthy batay sa isinumiteng larawan.', description: 'Hindi Mosaic, Rust, Smut, o RSSI ang may pinakamataas na marka.' },
-        rssi: { message: 'Pinakamataas ang markang ibinigay ng modelo sa RSSI batay sa isinumiteng larawan.', description: 'Ang RSSI ay peste na sumisipsip ng katas, hindi sakit sa dahon. Maaaring may maliliit na insektong may pulang guhit, malagkit na honeydew, o itim na amag, higit sa ilalim ng mga mababang dahon. Paglalarawan lamang ito ng nakikita at hindi pagpapatunay ng pagkakaroon ng peste.' },
-        mosaic: { message: 'Pinakamataas ang markang ibinigay ng modelo sa Mosaic batay sa isinumiteng larawan.', description: 'Maaaring magpakita ang Mosaic ng hindi pantay na mapusyaw at maitim na kulay o batik sa dahon.' },
-        rust: { message: 'Pinakamataas ang markang ibinigay ng modelo sa Rust batay sa isinumiteng larawan.', description: 'Maaaring magpakita ang Rust ng kahel-kayumanggi o kulay-kalawang na batik at butlig sa dahon.' },
-        smut: { message: 'Pinakamataas ang markang ibinigay ng modelo sa Smut batay sa isinumiteng larawan.', description: 'Maaaring may maitim at parang latigong tubo mula sa gitnang usbong o tangkay. Paglalarawan lamang ito ng nakikita at hindi pagpapatunay ng sakit.' },
+        healthy: { message: 'Pinakamataas ang markang ibinigay ng app sa Healthy batay sa isinumiteng larawan.', description: 'Hindi Mosaic, Rust, Smut, o RSSI ang may pinakamataas na marka.' },
+        rssi: { message: 'Pinakamataas ang markang ibinigay ng app sa RSSI batay sa isinumiteng larawan.', description: 'Ang RSSI ay peste na sumisipsip ng katas, hindi sakit sa dahon. Maaaring may maliliit na insektong may pulang guhit, malagkit na likidong parang pulot, o itim na amag, higit sa ilalim ng mga mababang dahon. Paglalarawan lamang ito ng nakikita at hindi pagpapatunay ng pagkakaroon ng peste.' },
+        mosaic: { message: 'Pinakamataas ang markang ibinigay ng app sa Mosaic batay sa isinumiteng larawan.', description: 'Maaaring magpakita ang Mosaic ng hindi pantay na mapusyaw at maitim na kulay o batik sa dahon.' },
+        rust: { message: 'Pinakamataas ang markang ibinigay ng app sa Rust batay sa isinumiteng larawan.', description: 'Maaaring magpakita ang Rust ng kahel-kayumanggi o kulay-kalawang na batik at butlig sa dahon.' },
+        smut: { message: 'Pinakamataas ang markang ibinigay ng app sa Smut batay sa isinumiteng larawan.', description: 'Maaaring may maitim at parang latigong tubo mula sa gitnang usbong o tangkay. Paglalarawan lamang ito ng nakikita at hindi pagpapatunay ng sakit.' },
         unknown: { message: 'Hindi matukoy ng app ang resultang ito.', description: 'Hindi kinikilala ng bersyong ito ng app ang resulta.' },
       },
       consistency: {
@@ -2197,7 +2468,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       title: 'Mga setting', displaySection: 'ITSURA AT ACCESSIBILITY', darkMode: 'Madilim na itsura',
       darkModeDescription: 'Gumamit ng mas madilim na itsura sa buong CaneGuard', fieldGuideSection: 'GABAY SA BUKID',
       fieldGuideTitle: 'Gabay sa bukid', fieldGuideDescription: 'Alamin ang tungkol sa mga sakit at peste ng tubo',
-      accountSection: 'ACCOUNT AT SEGURIDAD', fallbackName: 'Inspektor sa bukid', fallbackAccount: 'Authenticated na mobile account',
+      accountSection: 'ACCOUNT AT SEGURIDAD', fallbackName: 'Magsasaka', fallbackAccount: 'Authenticated na mobile account',
       accountSecurity: 'Seguridad ng account', accountSecurityDescription: 'Password, email, device, at biometric na mga kontrol',
       logout: 'Mag-log out', logoutAccessibility: 'Mag-log out sa iyong account', clearCached: 'Burahin ang na-download na datos ng opisina',
       clearingCached: 'Binubura ang na-download na datos…', clearCachedAccessibility: 'Burahin lamang ang na-download na datos ng opisina',
@@ -2208,7 +2479,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       logoutIncomplete: 'Hindi kumpleto ang pag-log out', logoutIncompleteMessage: 'Hindi naalis ng CaneGuard ang ligtas na imbakan ng session. I-restart ang app at subukan muli.',
       signedOutLocally: 'Naka-log out sa device', remoteLogoutMessage: 'Hindi makontak ang server, kaya maaaring manatiling aktibo ang remote session hanggang mag-expire o mabawi ito.',
       signedOut: 'Naka-log out', clearCachedTitle: 'Burahin ang na-download na datos ng opisina?',
-      clearCachedMessage: 'Aalisin nito ang mga pagbisita at update sa opisina na maaaring i-download muli. Mananatili sa teleponong ito ang mga na-save na scan, draft, ulat, hangganan at kumpletong pagbisita.',
+      clearCachedMessage: 'Aalisin nito ang mga pagbisita at update sa opisina na maaaring i-download muli. Mananatili sa teleponong ito ang mga na-save na scan, scan na hindi pa tapos, ulat, hangganan at kumpletong pagbisita.',
       cancel: 'Kanselahin', clearCachedConfirm: 'Burahin ang na-download na datos', cachedCleared: 'Nabura ang na-download na datos ng opisina',
       cachedClearFailed: 'Hindi nabura ang na-download na datos', removeLocalTitle: 'Alisin ang lahat ng lokal na tala?',
       removeLocalMessage: 'Hindi na ito maibabalik. Hindi mababago ang datos sa server at ng ibang account.',
@@ -2217,17 +2488,18 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       removeLocalBusy: 'May ipinapadalang datos. Hintaying matapos ito, saka suriin muli ang mga lokal na tala.',
       removeLocalFailed: 'Hindi naalis ang mga lokal na tala', removeLocalWarning: 'Naalis ang mga lokal na tala ngunit may babala sa paglilinis',
       removedWithWarnings: 'Naalis ang mga lokal na tala, ngunit may isa o higit pang litrato na hindi pa mabura.',
-      removed: 'Inalis sa teleponong ito ang mga na-save na scan, draft, ulat, hangganan, pagbisita at naka-cache na datos ng account.',
+      removed: 'Inalis sa teleponong ito ang mga na-save na scan, scan na hindi pa tapos, ulat, hangganan, pagbisita at naka-cache na datos ng account.',
       localItemsNote: (count) => `Nasa teleponong ito lamang ang ${count} na-save na item.`,
-      cachedClearedMessage: (count) => `Inalis ang ${count} na-download na item. Napanatili ang mga na-save na scan at draft.`,
-      removalCounts: (counts) => `${counts.reports} ulat · ${counts.visits} pagbisita · ${counts.boundaries} hangganan · ${counts.scans} scan · ${counts.drafts} draft · ${counts.assignments} na-download na pagbisita · ${counts.notifications} update sa opisina.`,
+      cachedClearedMessage: (count) => `Inalis ang ${count} na-download na item. Napanatili ang mga na-save na scan at scan na hindi pa tapos.`,
+      removalCounts: (counts) => `${counts.reports} ulat · ${counts.visits} pagbisita · ${counts.boundaries} hangganan · ${counts.scans} scan · ${counts.drafts} hindi pa tapos · ${counts.assignments} na-download na pagbisita · ${counts.notifications} update sa opisina${counts.requests ? ` · ${counts.requests} tanong sa opisina` : ''}${counts.guidance ? ` · ${counts.guidance} payo para sa barangay` : ''}.`,
+      unsentRequestsNote: (count) => `${count} tanong sa opisina ang hindi pa naipapadala. Mananatili ito sa teleponong ito at ipapadala kapag nag-sign in ka ulit at may signal.`,
       localItemsWarning: (count) => `Permanenteng mabubura sa teleponong ito ang ${count} item na dito lamang naka-save.`,
       localItemsDeletionMessage: (count) => `Permanenteng mabubura ang ${count} item na naka-save lamang sa teleponong ito.`
     },
     accountSecurityScreen: {
       title: 'Seguridad ng account',
       subtitle: 'Protektahan ang iyong account nang hindi binabago ang mga ulat at scan na naka-save sa device na ito.',
-      fallbackName: 'Inspektor sa bukid', fallbackEmail: 'Naka-sign in na mobile account', defaultInstallationName: 'Mobile device ng CaneGuard',
+      fallbackName: 'Magsasaka', fallbackEmail: 'Naka-sign in na mobile account', defaultInstallationName: 'Mobile device ng CaneGuard',
       expiresUnavailable: 'Hindi makuha ang lokal na takdang oras ng session; mag-sign in muli bago magpatuloy.',
       sessionExpiryUnavailable: 'Hindi makuha ang takdang oras ng session. Mag-sign in muli para magkaroon ng server session.',
       biometricAvailable: 'Magagamit ang biometric o screen lock ng telepono para protektahan ang CaneGuard.',
@@ -2293,6 +2565,10 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       graceTitle: 'Gumagana offline (personal na scan)',
       graceBody: 'Maaari ka pa ring mag-scan at tumingin ng mga na-save na scan offline. Mag-sign in kapag may signal para sa mga pagbabago sa account.',
       graceHomeNotice: 'Gumagana offline para sa mga personal na scan. Mag-sign in kapag may signal para i-refresh ang account.',
+      signIn: 'Mag-sign in',
+      signInAccessibility: 'Mag-sign in ulit para i-refresh ang account mo. Mananatili sa teleponong ito ang mga na-save mong scan.',
+      signInFailed: 'Hindi masimulan ang pag-sign in. Subukan muli.',
+      needsSignIn: 'Mag-sign in muna para magamit ito.',
     },
     unlock: {
       biometric: {
@@ -2413,7 +2689,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       replaceShow: 'Ipakita ang mga opsyon sa pagpapalit ng larawan', replaceHide: 'Itago ang mga opsyon sa pagpapalit ng larawan', expandedSummary: 'Itago ang mga opsyon sa pagpapalit',
       replaceCameraAccessibility: 'Kumuha ng ibang litrato gamit ang camera', replaceCamera: 'Kumuha ng ibang litrato',
       replaceGalleryAccessibility: 'Pumili ng ibang larawan mula sa gallery', replaceGallery: 'Pumili ng ibang larawan',
-      replacementSelected: 'Napili ang bagong larawan. Inalis ang dating resulta, mga sagot tungkol sa sintomas, at draft ng scan.',
+      replacementSelected: 'Napili ang bagong larawan. Inalis ang dating resulta, mga sagot tungkol sa sintomas, at scan na hindi pa tapos.',
       imageReplaced: 'Napaltan ang larawan',
       permissionCanAsk: 'Kailangan ng pahintulot sa camera para kumuha ng larawan ng tubo. Subukang muli.',
       permissionBlocked: 'Naka-off ang pahintulot sa camera. Buksan ang settings ng device para payagan ang CaneGuard.',
@@ -2423,7 +2699,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       unsupportedImage: 'Hindi suportado ang format ng larawan. Pumili ng JPEG, PNG o WebP na larawan.',
       preparingResult: 'Inihahanda ang resulta ng pagsusuri', checkingImage: 'Sinusuri ang larawan',
       preparingImage: 'Inihahanda ang larawan', modelLoading: 'Inihahanda bago suriin…',
-      modelError: 'Hindi ma-load ang modelong nasa device. I-restart ang app at subukan muli.',
+      modelError: 'Hindi maihanda ang pagsusuri sa teleponong ito. I-restart ang app at subukan muli.',
       analysisComplete: 'Tapos na ang pagsusuri. Buksan ang resulta para repasuhin at i-save ang scan.',
       imageReady: 'Handa na ang larawan. Subukang muli ang pagsusuri para magpatuloy.',
       analysisWaiting: 'Mananatili rito ang pagsusuri hanggang matapos ito.',
@@ -2439,12 +2715,75 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       prepareImage: 'Inihahanda ang larawan…', analyze: 'Suriin',
       retrySetupAccessibility: 'Subukang muli ang paghahanda ng pagsusuri', retrySetup: 'Subukang muli ang paghahanda',
       cancelTitle: 'Kanselahin ang scan?',
-      cancelMessage: 'Itago ang kasalukuyang draft ng scan o itapon ito bago bumalik sa home?',
-      keepDraft: 'Itago ang draft', discardDraft: 'Itapon ang draft',
+      cancelMessage: 'Itago ang scan na ito para ituloy mamaya, o itapon ito bago bumalik sa Home?',
+      keepDraft: 'Itago para ituloy', discardDraft: 'Itapon ang scan',
+      useAnyway: 'Gamitin pa rin ang larawan (may babala sa kalidad)',
+      useAnywayHint: 'Mahirap iwasan ang matinding sikat ng araw o dilim sa bukid. Naka-save ang babala kasama ng scan na ito, at maaaring hindi gaanong sigurado ang resulta.',
+      usedAnywayNotice: 'Pinili mong gamitin ang larawang ito kahit may babala sa kalidad. Naka-save ang babala kasama ng scan na ito.',
+    },
+    checklist: {
+      title: 'Suriin ang larawan',
+      question: 'Alin sa mga larawan ang pinakakamukha ng halaman mo?',
+      questionHint: 'Naka-save ang pinili mo kasama ng scan na ito. Hindi nito binabago ang resulta.',
+      questionLocked: 'Makakapili ka kapag nakita ng app na tubo ang larawan.',
+      checking: 'Sinusuri ang larawan mo…',
+      yourPhoto: 'Ang larawan mo ng tubo',
+      continue: 'Magpatuloy', continueWaiting: 'Sinusuri ang larawan…', continueNeedsChoice: 'Pumili ng larawan',
+      continueAccessibility: 'Magpatuloy sa resulta',
+      cancelAccessibility: 'Kanselahin ang scan at bumalik sa Tahanan',
+      pictureNames: {
+        mosaic: 'Mosaic', rust: 'Kalawang (Rust)', smut: 'Smut (itim na latigo)', rssi: 'RSSI (peste)',
+        none: 'Mukhang malusog', 'something-else': 'Iba pa', 'unable-to-tell': 'Hindi sigurado',
+      },
+      optionLabels: {
+        mosaic: 'Mapusyaw na berde o madilaw na tagpi sa gitna ng normal na berdeng dahon',
+        rust: 'Kulay-kahel na kayumangging batik sa dahon, higit sa ilalim',
+        smut: 'Mahaba, manipis at itim na tumutubo sa dulo ng halaman',
+        rssi: 'Maliliit na insektong may pulang guhit na nagkukumpulan sa ilalim ng ibabang dahon',
+        none: 'Walang tugma sa nakikita ko ang mga larawan',
+        'something-else': 'Iba pa',
+        'unable-to-tell': 'Hindi sigurado',
+      },
+      states: {
+        'no-photo': { title: 'Walang napiling larawan', detail: 'Kumuha o pumili ng larawan ng tubo para magsimula.' },
+        'checking-photo': { title: 'Sinusuri ang larawan mo…', detail: 'Tinitingnan ang liwanag at linaw…' },
+        'photo-rejected': { title: 'Hindi nagamit ang larawan', detail: 'Hindi nasuri ang larawang ito. Gumamit ng bagong larawan.' },
+        'waiting-model': { title: 'Sinusuri ang larawan mo…', detail: 'Inihahanda ang pagsusuri…' },
+        'checking-sugarcane': { title: 'Sinusuri ang larawan mo…', detail: 'Tinitiyak na tubo ito…' },
+        'not-sugarcane': {
+          title: 'Hindi nagamit ang larawan',
+          detail: 'Walang nakitang tubo sa larawang ito, kaya hindi ito nasuri. Kumuha ng bagong larawan ng dahon, tangkay o usbong ng tubo at punuin ng halaman ang larawan.',
+        },
+        'photo-unusable': { title: 'Hindi masuri ang larawang ito', detail: 'Hindi magamit ang larawang ito.' },
+        'model-failed': { title: 'Hindi natapos ang pagsusuri', detail: 'Hindi natapos ang pagsusuri. Hindi nasuri ang larawan mo. Subukan muli.' },
+        'check-failed': { title: 'Hindi magamit ang larawan', detail: 'Hindi nasuri ang larawang ito. Gumamit ng bagong larawan.' },
+        analysing: { title: 'Sinusuri ang larawan mo…', detail: 'May nakitang tubo. Binabasa ang larawan…' },
+        result: { title: 'Nasuri na ang larawan', detail: 'Nasuri na ang larawan. Pumili ng larawan, saka magpatuloy.' },
+        'result-doubtful': { title: 'Nasuri na ang larawan', detail: 'Nasuri na ang larawan. Pumili ng larawan, saka magpatuloy.' },
+      },
+      qualityWarnings: {
+        'low-resolution': 'Hindi sapat ang linaw ng larawan. Lumapit at itutok ang kamera sa apektadong bahagi.',
+        'too-dark': 'Maaaring masyadong madilim ang larawan. Kumuha ulit kung saan mas maliwanag.',
+        'too-bright': 'Maaaring masyadong maliwanag ang larawan. Iwasan ang silaw at diretsong sikat ng araw kapag kukuha ulit.',
+        'low-contrast': 'Mukhang malabo ang larawan. Gumamit ng pantay na liwanag at ipakita nang malinaw ang apektadong bahagi.',
+      },
+      failedTitle: 'Mahirap basahin ang larawang ito',
+      failedHint: 'Mas malinaw ang resulta ng bagong larawan.',
+      tryAgain: 'Subukan muli', goHome: 'Pumunta sa Tahanan',
+      discardAccessibility: 'Itapon ang scan na ito at pumunta sa Tahanan',
+      notSugarcaneTitle: 'Mukhang hindi ito tubo',
+      notSugarcaneBody: 'Hindi nasuri ang larawang ito. Walang na-save o naipadala.',
+      notSugarcaneTip: 'Kumuha ng malapit at maliwanag na larawan ng dahon, tangkay o usbong ng tubo. Punuin ng halaman ang larawan.',
+      notSugarcaneHint: 'Maaaring mali ang pagsusuri. Kung tubo ito, ituloy gamit ang larawang ito.',
+      notSugarcaneUseAnyway: 'Gamitin pa rin ang larawang ito',
+      keptToast: 'Itinago ang scan para ituloy mamaya',
+      keepFailedToast: 'Hindi maitago ang scan sa telepono — subukan muli',
+      discardFailedToast: 'Hindi maalis ang naitagong scan — subukan muli',
+      discardedToast: 'Itinapon ang scan',
     },
     scanScreen: {
       title: 'Mag-scan ng tubo', intro: 'Magdagdag ng malinaw na litrato ng apektadong dahon, tangkay o gitnang usbong.',
-      errorTitle: 'Hindi naidagdag ang larawan', photoNotUsable: "This photo can't be used. Take or choose a new one.", recoveryUnverified: 'May naantalang pagpili ng larawan pero hindi matiyak ang pinagmulan nito. Piliin muli ang larawan.',
+      errorTitle: 'Hindi naidagdag ang larawan', photoNotUsable: "Hindi magagamit ang larawang ito. Kumuha o pumili ng bago.", recoveryUnverified: 'May naantalang pagpili ng larawan pero hindi matiyak ang pinagmulan nito. Piliin muli ang larawan.',
       recoveryFailed: 'Hindi maibalik ang naantalang pagpili ng larawan. Subukan muli.',
       deviceSettingsFailed: 'Hindi mabuksan ang settings ng device. Buksan ang Settings at payagan ang paggamit ng camera.',
       permissionCanAsk: 'Kailangan ang pahintulot sa camera para kunan ng tubo. Subukang muli.',
@@ -2459,7 +2798,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       idleDraft: 'Hindi pa na-save sa device.', cameraBusy: 'Binubuksan ang camera…', takePhoto: 'Kumuha ng litrato',
       galleryBusy: 'Binubuksan ang gallery…', chooseFromDevice: 'Pumili mula sa device',
       cancelTitle: 'Kanselahin ang scan?', cancelMessage: 'Itago ang kasalukuyang scan o itapon ito bago bumalik sa home?',
-      keepDraft: 'Itago ang draft', discardDraft: 'Itapon ang draft', selectedImage: 'Kasalukuyang piniling larawan ng tubo',
+      keepDraft: 'Itago para ituloy', discardDraft: 'Itapon ang scan', selectedImage: 'Kasalukuyang piniling larawan ng tubo',
       imageSelected: 'Napili ang larawan', selectedImageHelp: 'Tingnan ang napiling larawan o magsimula ng bagong scan.',
       checkingImage: 'Sinusuri kung may napiling larawan', checkingRecovery: 'Sinusuri ng CaneGuard kung naputol ang huling pagpili ng larawan sa Android.',
       noImage: 'Wala pang naidagdag na larawan', photoTip: 'Gumamit ng maliwanag at malinaw na larawan para sa mas kapaki-pakinabang na resulta.',
@@ -2470,7 +2809,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       guideLighting: 'Iwasan ang madilim, malabo o malayong larawan', guideSubject: 'Kunan ang apektadong dahon, tangkay o usbong',
       returnPreview: 'Bumalik sa preview ng napiling larawan', resumeSaved: 'Ituloy ang na-save na scan', viewSelected: 'Tingnan ang napiling larawan',
       captureAccessibility: 'Kumuha ng larawan gamit ang camera', galleryAccessibility: 'Pumili ng isang larawan mula sa gallery',
-      draftNotSaved: 'Hindi na-save ang draft sa device — subukan muli', draftKept: 'Itinago ang draft', draftDiscarded: 'Itinapon ang draft',
+      draftNotSaved: 'Hindi na-save sa telepono — subukan muli', draftKept: 'Naitago ang scan para ituloy', draftDiscarded: 'Naitapon ang scan',
     },
     resultUncertain: {
       title: 'Hindi tiyak ang resulta',
@@ -2498,10 +2837,10 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         'Magkatabi ang dalawang litrato para tingnan mo. Hindi pinaghahambing ng CaneGuard ang dalawang resulta para sa iyo.',
       noteLabel: 'Ano ang nakikita mo ngayon?',
       notePlaceholder: 'Isulat sa sarili mong salita',
-      saveFollowUp: 'I-save ang Follow-Up',
-      savingFollowUp: 'Sine-save ang follow-up...',
-      retrySaveFollowUp: 'Subukang muli at I-save ang Follow-Up',
-      followUpSaved: 'Na-save ang follow-up sa device na ito.',
+      saveFollowUp: 'I-save ang pagsusuri',
+      savingFollowUp: 'Sine-save ang pagsusuri...',
+      retrySaveFollowUp: 'Subukang muli at i-save ang pagsusuri',
+      followUpSaved: 'Na-save sa telepono mo ang pagsusuring ito.',
     },
     whatNow: {
       title: 'Ano ang susunod?',
@@ -2534,7 +2873,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       title: 'Aking mga Scan',
       subtitle: 'Ang mga na-save mong scan sa teleponong ito.',
       searchLabel: 'Hanapin ang aking mga scan',
-      searchPlaceholder: 'Hanapin ang resulta o barangay',
+      searchPlaceholder: 'Hanapin ang resulta, lugar o tala',
       filterAll: 'Lahat',
       stateNeedsChecking: 'Kailangang suriin',
       stateFollowedUp: 'Nasundan na',
@@ -2577,6 +2916,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       ask: {
         action: 'Humingi ng tulong sa opisina',
         actionHint: 'Opsyonal. Nasa telepono mo lang ang scan hangga\u2019t hindi ka humihingi ng tulong.',
+        difference: 'Ang Suriin muli ay para ikumpara ang bagong larawan ng halamang ito. Ang Humingi ng tulong sa opisina ay nagpapadala ng scan na ito sa opisina.',
         title: 'Humingi ng tulong sa opisina',
         reassurance: 'Hindi ito opisyal na ulat. Walang maling sagot.',
         willSee: 'Makikita ng opisina ang larawang ito, ang iyong barangay, at ang pipiliin mo sa ibaba. Wala nang iba.',
@@ -2614,11 +2954,26 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         askAgain: 'Magtanong muli',
         removeUnsent: 'Alisin ang tanong na ito',
       },
+      photo: {
+        action: 'Idagdag ang larawang ito sa hiling ko',
+        hint: 'Tinitingnan na ng opisina ang halamang ito. Idagdag ang bagong larawan para makita nila ang pagbabago.',
+        pending: 'Naka-save ang larawan. Ipapadala ito kapag may signal.',
+        sent: 'Naipadala na ang larawan sa opisina.',
+        limit: 'Sapat na ang larawan ng opisina para sa hiling na ito, kaya hindi naidagdag ang isang ito.',
+        closed: 'Tapos na ang opisina sa hiling na ito, kaya hindi naidagdag ang larawang ito.',
+        failed: 'Hindi naidagdag ang larawang ito.',
+        addFailed: 'Hindi na-save ang larawan. Subukan muli.',
+      },
       advisories: {
         heading: 'Mula sa opisina',
         forBarangay: 'Para sa iyong barangay',
         setBarangay: 'Itakda ang iyong barangay para makuha ang payo para sa inyong lugar.',
         setBarangayAction: 'Itakda ang barangay',
+        unsupportedBarangay: 'Sa ngayon, may gabay lang ang opisina para sa mga barangay sa Nasugbu. Tingnan o palitan ang iyong barangay sa Settings.',
+        unsupportedBarangayAction: 'Buksan ang Settings',
+        pushOffEmpty: 'Walang bagong gabay ngayon. I-on ang mga abiso para malaman kapag may ibinahagi ang opisina.',
+        pushOffWithGuidance: 'I-on ang mga abiso para malaman kapag may bagong gabay.',
+        pushOffAction: 'I-on ang mga abiso',
         empty: 'Wala pang bagong payo mula sa opisina.',
         open: 'Basahin',
         close: 'Isara',
@@ -2633,7 +2988,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         homeBarangayNotSet: 'Hindi pa naitakda',
         homeBarangaySaved: 'Na-save ang barangay mo.',
         homeBarangayLocalOnly: 'Naka-save sa telepono. Maa-update kapag may signal.',
-        homeBarangayPendingSync: 'Naghihintay ng sync — ia-update sa opisina pag may signal.',
+        homeBarangayPendingSync: 'Naghihintay ng signal — ia-update sa opisina pag may signal.',
         homeBarangayUnsupported: 'Wala ang barangay na ito sa listahan ng Nasugbu. Piliin ang iyong barangay sa itaas para makatanggap ng payo mula sa opisina.',
         homeBarangayInvalid: 'Pumili ng barangay mula sa listahan ng Nasugbu.',
       },
@@ -2758,6 +3113,11 @@ export const SCAN_CHECK_COPY = {
   noPicturedSigns: 'None of the pictured signs are visible',
   failedTitle: 'This photo may be hard to read',
   failedHint: 'A new photo usually gives a clearer result.',
+  useAnyway: 'Use photo anyway (with quality warning)',
+  useAnywayHint:
+    'Glare or deep shade can be hard to avoid outdoors. The warning is saved with this scan and the result may be less reliable.',
+  usedAnywayNotice:
+    'You chose to use this photo despite its quality warning. The warning is kept with this scan.',
   retakeCamera: 'Take another photo',
   retakeGallery: 'Choose another photo',
   tryAgain: 'Try again',
@@ -2899,6 +3259,15 @@ export type PushCopy = {
     saved: string;
   };
   tap: { notOnPhone: string };
+  /**
+   * What a farmer sees instead: no field visits, follow-ups or assignments, only the office's
+   * advice and replies. The other categories stay as the server has them but are not shown.
+   */
+  farmer: {
+    primerTitle: string;
+    primerBody: string;
+    categories: Partial<Record<PushCategoryId, { title: string; description: string }>>;
+  };
 };
 
 export const PUSH_COPY: Record<FarmerLanguage, PushCopy> = {
@@ -2955,6 +3324,14 @@ export const PUSH_COPY: Record<FarmerLanguage, PushCopy> = {
       saved: 'Saved',
     },
     tap: { notOnPhone: 'Not on this phone: open on the web' },
+    farmer: {
+      primerTitle: 'Get advice from the office',
+      primerBody: "Get the office's advice and replies to your requests, even when the app is closed.",
+      categories: {
+        advisory: { title: 'Advice', description: 'Advice the office sends for your area' },
+        update: { title: 'Replies and updates', description: "The office's replies and changes to your requests" },
+      },
+    },
   },
   tl: {
     channels: {
@@ -3009,5 +3386,13 @@ export const PUSH_COPY: Record<FarmerLanguage, PushCopy> = {
       saved: 'Na-save',
     },
     tap: { notOnPhone: 'Wala sa teleponong ito: buksan sa web' },
+    farmer: {
+      primerTitle: 'Tumanggap ng payo mula sa opisina',
+      primerBody: 'Makatanggap ng payo ng opisina at sagot sa mga hiling mo kahit sarado ang app.',
+      categories: {
+        advisory: { title: 'Mga payo', description: 'Payong ipinapadala ng opisina para sa inyong lugar' },
+        update: { title: 'Mga sagot at update', description: 'Sagot ng opisina at mga pagbabago sa hiling mo' },
+      },
+    },
   },
 };

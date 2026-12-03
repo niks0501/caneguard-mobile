@@ -3,11 +3,10 @@ import type { FieldGuideSource, FieldGuideSourceId } from '../domain/fieldGuideT
 /**
  * The documents the gallery cites.
  *
- * Only links the captain's launch brief lists as verified are registered as
- * `published`. Researcher-supplied documents that are still missing are
- * registered as `awaiting-supply` with `url: null`, so the reading surface can
- * show the citation and an honest "not supplied yet" row instead of a dead
- * link or a silently omitted source.
+ * Only verified links are registered as `published`. A document that is not in
+ * hand is not cited at all: a farmer-facing page never shows a "requested from
+ * the researcher" row. The `awaiting-supply` availability stays in the type for
+ * a future document that has a real citation but no link yet.
  */
 const SOURCES: readonly FieldGuideSource[] = [
   {
@@ -75,39 +74,6 @@ const SOURCES: readonly FieldGuideSource[] = [
       'The official Philippine register to check before any product is considered. A registration entry is not a recommendation for RSSI or for this farm.',
     availability: 'published',
     publishedDate: null,
-  },
-  {
-    id: 'sra-booklet-smut',
-    title: 'Sugarcane smut (SRA booklet, pages 21-22)',
-    publisher: 'Sugar Regulatory Administration (SRA), Philippines',
-    url: null,
-    passage: 'pages 21-22',
-    supports:
-      'Primary source for the smut entry. The booklet has been requested from the researcher and is not supplied to this build yet.',
-    availability: 'awaiting-supply',
-    publishedDate: null,
-  },
-  {
-    id: 'sra-brochure-rssi-2025',
-    title: 'Red-Striped Soft Scale Insect brochure (2025)',
-    publisher: 'Sugar Regulatory Administration (SRA), Philippines',
-    url: null,
-    passage: null,
-    supports:
-      'Requested 2025 brochure. Until it arrives this guide gives no life-stage timing for RSSI.',
-    availability: 'awaiting-supply',
-    publishedDate: '2025',
-  },
-  {
-    id: 'sra-brochure-rssi-2026',
-    title: 'Red-Striped Soft Scale Insect brochure (2026)',
-    publisher: 'Sugar Regulatory Administration (SRA), Philippines',
-    url: null,
-    passage: null,
-    supports:
-      'Requested 2026 brochure. Until it arrives this guide gives no life-stage timing for RSSI.',
-    availability: 'awaiting-supply',
-    publishedDate: '2026',
   },
 ];
 

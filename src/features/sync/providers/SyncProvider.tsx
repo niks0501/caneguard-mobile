@@ -75,6 +75,12 @@ interface SyncContextValue {
   pendingReportsCount: number;
   pendingSurveysCount: number;
   pendingCompletionsCount: number;
+  /** Saved aerial photos waiting to send. */
+  pendingAerialsCount?: number;
+  /** Saved answers to office detail requests waiting to send. */
+  pendingAnswersCount?: number;
+  /** Wall-clock time (ms) until which the office asked the phone to wait, or null when sends are not held. */
+  retryHoldUntilMs?: number | null;
   retryReport: (reportId: string) => Promise<SyncBatchResult | null>;
   /** Re-queues every failed send that sending again could fix, then sends. */
   sendAllAgain: () => Promise<SyncBatchResult | null>;
@@ -113,6 +119,9 @@ export function SyncProvider({ children }: PropsWithChildren) {
   const [pendingReportsCount, setPendingReportsCount] = useState(0);
   const [pendingCompletionsCount, setPendingCompletionsCount] = useState(0);
   const [pendingSurveysCount, setPendingSurveysCount] = useState(0);
+  const [pendingAerialsCount, setPendingAerialsCount] = useState(0);
+  const [pendingAnswersCount, setPendingAnswersCount] = useState(0);
+  const [retryHoldUntilMs, setRetryHoldUntilMs] = useState<number | null>(null);
   const [lastSuccessfulSyncAt, setLastSuccessfulSyncAt] = useState<string | null>(
     null,
   );
@@ -142,6 +151,13 @@ export function SyncProvider({ children }: PropsWithChildren) {
       retryTimer.current = null;
     }
     retryTimerSessionKey.current = null;
+  }, []);
+
+  // The screen counts this down; it never gates a send, so a stale value only changes wording.
+  const noteRetryHold = useCallback((delayMs: number) => {
+    if (mounted.current && delayMs > 0) {
+      setRetryHoldUntilMs(Date.now() + delayMs);
+    }
   }, []);
 
   const armRetryTimer = useCallback((delayMs: number) => {
@@ -195,6 +211,7 @@ export function SyncProvider({ children }: PropsWithChildren) {
       clearRetryTimer();
       retryNotBefore.current = 0;
       latestReachabilityRef.current = 'unknown';
+      setRetryHoldUntilMs(null);
     },
     [clearRetryTimer, sessionKey],
   );
@@ -215,6 +232,8 @@ export function SyncProvider({ children }: PropsWithChildren) {
         setPendingReportsCount(0);
         setPendingSurveysCount(0);
         setPendingCompletionsCount(0);
+        setPendingAerialsCount(0);
+        setPendingAnswersCount(0);
         setLastSuccessfulSyncAt(null);
       }
       return 0;
@@ -232,6 +251,8 @@ export function SyncProvider({ children }: PropsWithChildren) {
         setPendingReportsCount(0);
         setPendingSurveysCount(0);
         setPendingCompletionsCount(0);
+        setPendingAerialsCount(0);
+        setPendingAnswersCount(0);
         setLastSuccessfulSyncAt(null);
       }
       if (isFarmerSession) {
@@ -290,6 +311,8 @@ export function SyncProvider({ children }: PropsWithChildren) {
       setPendingReportsCount(reportCount);
       setPendingSurveysCount(surveyCount);
       setPendingCompletionsCount(completionCount);
+      setPendingAerialsCount(aerialCount);
+      setPendingAnswersCount(detailCount);
       setLastSuccessfulSyncAt(lastSyncedAt);
     }
     return nextPendingCount;
@@ -358,6 +381,9 @@ export function SyncProvider({ children }: PropsWithChildren) {
           // One locked case waits on its own record cooldown; it must not freeze the other
           // outboxes or manual sends, so no send-wide hold is set. Only a retry is scheduled.
           armRetryTimer(nextAutoRetryDelayMs(result.error.retryAfterMs));
+          if (result.error.retryAfterMs !== null) {
+            noteRetryHold(nextAutoRetryDelayMs(result.error.retryAfterMs));
+          }
         } else if (
           result.status === 'failed' &&
           result.error.retryAfterMs !== null &&
@@ -365,6 +391,7 @@ export function SyncProvider({ children }: PropsWithChildren) {
         ) {
           retryNotBefore.current = Math.max(retryNotBefore.current, performance.now() + nextAutoRetryDelayMs(result.error.retryAfterMs));
           armRetryTimer(retryNotBefore.current - performance.now());
+          noteRetryHold(retryNotBefore.current - performance.now());
         }
       };
       try {
@@ -507,6 +534,7 @@ export function SyncProvider({ children }: PropsWithChildren) {
       clearRetryTimer,
       database,
       markSessionExpired,
+      noteRetryHold,
       refreshPendingCount,
       reportCapabilityRevoked,
       session,
@@ -829,6 +857,9 @@ export function SyncProvider({ children }: PropsWithChildren) {
       pendingCompletionsCount: canSyncOfficialRecords
         ? pendingCompletionsCount
         : 0,
+      pendingAerialsCount: canSyncOfficialRecords ? pendingAerialsCount : 0,
+      pendingAnswersCount: canSyncOfficialRecords ? pendingAnswersCount : 0,
+      retryHoldUntilMs: canSyncOfficialRecords ? retryHoldUntilMs : null,
       retryAerialAnalysis,
       retryFieldValidationCompletion,
       retryReport,
@@ -845,6 +876,9 @@ export function SyncProvider({ children }: PropsWithChildren) {
       pendingReportsCount,
       pendingSurveysCount,
       pendingCompletionsCount,
+      pendingAerialsCount,
+      pendingAnswersCount,
+      retryHoldUntilMs,
       retryAerialAnalysis,
       retryFieldValidationCompletion,
       retryReport,

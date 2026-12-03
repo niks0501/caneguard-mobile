@@ -48,6 +48,10 @@ jest.mock('@/database/localDataLifecycle', () => ({
   })),
   getLocalDataRemovalPreview: jest.fn(() => preview),
 }));
+let mockUnsentRequests = 0;
+jest.mock('@/features/farmer-care/data/farmerCareRepository', () => ({
+  countUnsentFarmerInquiries: jest.fn(() => mockUnsentRequests),
+}));
 const mockReadinessSession = {
   expiresAt: '2030-01-01T00:00:00.000Z',
   token: 'token-1',
@@ -88,6 +92,7 @@ describe('SettingsScreen', () => {
     mockRole = 'field_reporter';
     mockCapabilities = [];
     mockPendingCount = 0;
+    mockUnsentRequests = 0;
     mockLogout.mockClear();
   });
 
@@ -226,6 +231,67 @@ describe('SettingsScreen', () => {
     const message = screen.getByTestId('settings.logout-dialog');
     expect(message).toHaveTextContent(/Nasa teleponong ito lamang ang 3 na-save na item\./);
     expect(message).not.toHaveTextContent(/hindi pa (naipadala|nakararating)|not sent|not reached/i);
+  });
+
+  it('warns a farmer, in Tagalog and English, about unsent requests to the office before logout', async () => {
+    mockRole = 'farmer';
+    mockUnsentRequests = 2;
+    await render(
+      <ToastProvider>
+        <SettingsScreen />
+      </ToastProvider>,
+    );
+    await fireEvent.press(screen.getByTestId('settings.logout'));
+    expect(screen.getByTestId('settings.logout-dialog')).toHaveTextContent(
+      /2 tanong sa opisina ang hindi pa naipapadala/,
+    );
+    await fireEvent.press(screen.getByText('Cancel'));
+
+    await fireEvent.press(screen.getByTestId('settings.language.en'));
+    await fireEvent.press(screen.getByTestId('settings.logout'));
+    expect(screen.getByTestId('settings.logout-dialog')).toHaveTextContent(
+      /2 requests to the office have not been sent yet/,
+    );
+  });
+
+  it('lists unsent answers to office detail requests in the inspector removal breakdown', async () => {
+    jest.spyOn(Alert, 'alert');
+    jest.mocked(getLocalDataRemovalPreview).mockReturnValueOnce({
+      ...preview,
+      detailAnswers: 3,
+      unsentDetailAnswers: 2,
+      totalUnsent: 4,
+    });
+    await render(
+      <ToastProvider>
+        <SettingsScreen />
+      </ToastProvider>,
+    );
+
+    await fireEvent.press(screen.getByTestId('settings.remove-local-records'));
+    const firstCall = jest
+      .mocked(Alert.alert)
+      .mock.calls.find((call) => call[0] === 'Remove all local records?');
+    expect(firstCall?.[1]).toContain('3 answers to office detail requests (2 not sent)');
+  });
+
+  it('counts farmer requests and barangay advisories in the farmer removal breakdown', async () => {
+    mockRole = 'farmer';
+    jest.spyOn(Alert, 'alert');
+    jest.mocked(getLocalDataRemovalPreview).mockReturnValueOnce({
+      ...preview,
+      farmerRequests: 2,
+      farmerAdvisories: 1,
+    });
+    await render(
+      <ToastProvider>
+        <SettingsScreen />
+      </ToastProvider>,
+    );
+    await fireEvent.press(screen.getByTestId('settings.remove-local-records'));
+    const call = jest.mocked(Alert.alert).mock.calls.find((c) => String(c[1]).includes('office requests'));
+    expect(call?.[1]).toContain('2 office requests');
+    expect(call?.[1]).toContain('1 barangay advisory');
   });
 
   it('clears only downloaded office data without touching unsent work', async () => {

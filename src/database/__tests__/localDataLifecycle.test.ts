@@ -19,6 +19,7 @@ import {
   purgeExpiredLocalData,
 } from '@/database/localDataLifecycle';
 import * as schema from '@/database/schema';
+import { holdLiveScanImage, releaseLiveScanImage } from '@/features/records/services/liveScanImages';
 import { lastAdvisoryRefreshAt } from '@/features/farmer-care/services/advisoryRefreshClock';
 import { getAerialUploadPhotoDirectory } from '@/features/assignments/services/aerialPhotoStorage';
 import { getFieldValidationPhotoDirectory } from '@/features/assignments/services/fieldValidationPhotoStorage';
@@ -694,6 +695,26 @@ describe('local data lifecycle', () => {
     expect(getOwnerMobileDataStore(database, OWNER_ID).generation).toBeGreaterThan(
       generationBefore,
     );
+    native.close();
+  });
+
+  it('the routine purge sweeps an orphaned scan image but spares one the app still shows', async () => {
+    const { database, native } = openTestDatabase();
+    const scanDirectory = getManagedScanImageDirectory(OWNER_ID);
+    mockFsDirectories.add(scanDirectory.uri);
+    const orphan = `${scanDirectory.uri}/11111111-1111-4111-8111-111111111111.jpg`;
+    const live = `${scanDirectory.uri}/22222222-2222-4222-8222-222222222222.jpg`;
+    mockFsFiles.set(orphan, { size: 10 });
+    mockFsFiles.set(live, { size: 10 });
+    holdLiveScanImage(live);
+
+    await purgeExpiredLocalData(database, OWNER_ID, new Date(NOW));
+    expect(mockFsFiles.has(orphan)).toBe(false);
+    expect(mockFsFiles.has(live)).toBe(true);
+
+    releaseLiveScanImage(live);
+    await purgeExpiredLocalData(database, OWNER_ID, new Date(NOW));
+    expect(mockFsFiles.has(live)).toBe(false);
     native.close();
   });
 

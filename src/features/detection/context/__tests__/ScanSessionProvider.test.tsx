@@ -144,6 +144,11 @@ function SessionProbe() {
       />
       <Pressable
         accessibilityRole="button"
+        accessibilityLabel="Override guard"
+        onPress={() => dispatch({ type: 'OVERRIDE_GUARD' })}
+      />
+      <Pressable
+        accessibilityRole="button"
         accessibilityLabel="Change test symptoms"
         onPress={() =>
           dispatch({ type: 'SET_SYMPTOMS', payload: ['rust'] })
@@ -263,25 +268,39 @@ describe('ScanSessionProvider', () => {
     expect(screen.getByText('draft:saved')).toBeOnTheScreen();
   });
 
-  // Proves: a guard-rejected photo auto-saved at pick time is dropped (row and image) and never restored on restart; a new photo saves again.
-  it('drops the saved draft when the guard rejects the photo and saves a new one', async () => {
+  // Proves: a guard-rejected photo's checkpoint is dropped (never restored on restart) but its image stays until replaced.
+  it('drops the checkpoint but keeps the image when the guard rejects the photo, until it is replaced', async () => {
     await render(<Harness owner={OWNER_A} />);
     await fireEvent.press(screen.getByLabelText('Select test image'));
     await waitFor(() => expect(screen.getByText('draft:saved')).toBeOnTheScreen());
-    expect(mockDraftRows.get(`${OWNER_A}:scan:current`)).toBeDefined();
+    const keptUri = (mockDraftRows.get(`${OWNER_A}:scan:current`)?.payload as { managedImageUri: string }).managedImageUri;
 
     await fireEvent.press(screen.getByLabelText('Reject test photo'));
     await waitFor(() => expect(screen.getByText('draft:idle')).toBeOnTheScreen());
     expect(mockDraftRows.get(`${OWNER_A}:scan:current`)).toBeUndefined();
-    expect(mockDeleteManagedScanImage).toHaveBeenCalledWith(
-      expect.stringContaining(`/scan-images/${OWNER_A}/`),
-      OWNER_A,
-    );
+    expect(mockDeleteManagedScanImage).not.toHaveBeenCalledWith(keptUri, OWNER_A);
 
-    // A new photo clears the rejection and checkpoints normally.
+    // A new photo clears the rejection, checkpoints normally and removes the replaced image.
     await fireEvent.press(screen.getByLabelText('Select test image'));
     await waitFor(() => expect(screen.getByText('draft:saved')).toBeOnTheScreen());
     expect(mockDraftRows.get(`${OWNER_A}:scan:current`)).toBeDefined();
+    await waitFor(() => expect(mockDeleteManagedScanImage).toHaveBeenCalledWith(keptUri, OWNER_A));
+  });
+
+  // Proves: "Use this photo anyway" re-saves the kept image without copying the photo again.
+  it('saves the kept image again when the guard rejection is overridden', async () => {
+    await render(<Harness owner={OWNER_A} />);
+    await fireEvent.press(screen.getByLabelText('Select test image'));
+    await waitFor(() => expect(screen.getByText('draft:saved')).toBeOnTheScreen());
+    const keptUri = (mockDraftRows.get(`${OWNER_A}:scan:current`)?.payload as { managedImageUri: string }).managedImageUri;
+    await fireEvent.press(screen.getByLabelText('Reject test photo'));
+    await waitFor(() => expect(screen.getByText('draft:idle')).toBeOnTheScreen());
+    const copies = mockCopyScanImageToManagedStorage.mock.calls.length;
+
+    await fireEvent.press(screen.getByLabelText('Override guard'));
+    await waitFor(() => expect(screen.getByText('draft:saved')).toBeOnTheScreen());
+    expect(mockDraftRows.get(`${OWNER_A}:scan:current`)?.payload).toMatchObject({ managedImageUri: keptUri });
+    expect(mockCopyScanImageToManagedStorage.mock.calls.length).toBe(copies);
   });
 
   it('keeps the newest selection when an older image copy settles later', async () => {

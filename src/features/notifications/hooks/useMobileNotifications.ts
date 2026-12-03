@@ -20,7 +20,10 @@ import {
   setCachedMobileNotificationState,
 } from '@/features/notifications/data/notificationCacheRepository';
 import { enqueueNotificationSeen } from '@/features/notifications/data/notificationSeenRepository';
-import { enqueueNotificationStateChange } from '@/features/notifications/data/notificationStateOutboxRepository';
+import {
+  enqueueNotificationStateChange,
+  reconcileNotificationReadChanges,
+} from '@/features/notifications/data/notificationStateOutboxRepository';
 import {
   isOnOrBefore,
   isPhase2Server,
@@ -574,6 +577,13 @@ export function useMobileNotifications(enabledRequest = true, refreshOnFocus = t
         readAt,
         ...(before ? [before] : []),
       );
+      // The server now holds everything in scope as read, so queued read/unread choices for those
+      // items are stale: a queued "unread" sent later would silently undo this.
+      await reconcileNotificationReadChanges(
+        database,
+        requestedSession.user.uuid,
+        (ownerStore?.notifications?.value ?? []).filter(inScope).map((notification) => notification.id),
+      ).catch(() => undefined);
       const notifications = (ownerStore?.notifications?.value ?? []).map((notification) =>
         notification.isRead || !inScope(notification)
           ? notification

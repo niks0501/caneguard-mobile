@@ -1,5 +1,5 @@
 import { apiRequest } from '@/features/shared/api/apiClient';
-import { fetchFarmerInquiry } from '@/features/farmer-care/api/farmerCareApi';
+import { buildFarmerInquiryForm, fetchFarmerInquiry, readInquiryLimit } from '@/features/farmer-care/api/farmerCareApi';
 
 jest.mock('@/features/shared/api/apiClient', () => ({
   ...jest.requireActual('@/features/shared/api/apiClient'),
@@ -40,5 +40,22 @@ describe('farmer inquiry reply parsing', () => {
     ]));
     const result = await fetchFarmerInquiry('inq-1', 't');
     expect(result.replies[0]).toMatchObject({ advisoryContent: null, officerNote: 'Hi' });
+  });
+});
+
+describe('farmer inquiry submission', () => {
+  it('sends the rssi label the on-device model can produce', () => {
+    const form = buildFarmerInquiryForm(
+      { clientUuid: 'c', barangay: 'Aga', landmark: null, concern: null, scanChainId: 's', aiLabel: 'rssi', aiConfidencePercent: 80, image: { uri: 'file:///x.jpg', mimeType: 'image/jpeg' } },
+      () => new Blob(['x']),
+    );
+    expect(form.get('ai_label')).toBe('rssi');
+  });
+
+  it('reads the inquiry limit from the code alone, with or without numeric fields', () => {
+    expect(readInquiryLimit({ code: 'INQUIRY_LIMIT' })).toEqual({ retryAfterMs: null });
+    expect(readInquiryLimit({ code: 'INQUIRY_LIMIT', retry_after_seconds: 30 })).toEqual({ retryAfterMs: 30_000 });
+    expect(readInquiryLimit({ message: 'Too many' })).toBeNull();
+    expect(readInquiryLimit(null)).toBeNull();
   });
 });

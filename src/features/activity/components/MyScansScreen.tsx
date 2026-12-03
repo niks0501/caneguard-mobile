@@ -20,6 +20,7 @@ import { BrandedScreenHeader } from '@/components/ui/BrandedScreenHeader';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { RecordCard } from '@/components/ui/RecordCard';
+import { FARMER_COPY } from '@/constants/copy';
 import {
   ComponentTokens,
   Layout,
@@ -38,6 +39,7 @@ import { useDeleteSelectedRecords } from '@/features/records/hooks/useDeleteSele
 import { useRecordSelection } from '@/features/records/hooks/useRecordSelection';
 import { usePaginatedScanRecords } from '@/features/records/hooks/useRecords';
 import { possibleConditionLine } from '@/features/records/components/possibleConditionLine';
+import { diseaseCatalog } from '@/features/detection/constants/diseaseCatalog';
 import { useFarmerScans } from '@/features/records/hooks/useScanStates';
 import type { ScanRecordListItem } from '@/features/records/domain/recordTypes';
 import { useTheme } from '@/hooks/use-theme';
@@ -55,6 +57,17 @@ function TimelineSeparator() {
   return <View style={styles.separator} />;
 }
 
+/** Labels whose displayed condition name, in either language, contains the search text. */
+function matchingConditionLabels(search: string): string[] {
+  const needle = search.trim().toLowerCase();
+  if (!needle) return [];
+  return Object.keys(diseaseCatalog).filter((label) =>
+    [FARMER_COPY.tl, FARMER_COPY.en].some((copy) =>
+      possibleConditionLine(copy, label).toLowerCase().includes(needle),
+    ),
+  );
+}
+
 /** Farmer version of the Activity tab: the farmer's own scans with a computed state. */
 export default function MyScansScreen() {
   const theme = useTheme();
@@ -64,11 +77,24 @@ export default function MyScansScreen() {
   const [filter, setFilter] = useState<StateFilter>('all');
   const [searchInput, setSearchInput] = useState('');
   const [submittedSearch, setSubmittedSearch] = useState('');
+  const { states, threads, status: threadStatus, refresh: refreshThreads } = useFarmerScans();
+  // The state filter runs in SQLite over the ids that have that state, so a match beyond the first
+  // loaded page still shows; the search also reads place, note and the condition names shown.
+  const recordIds = useMemo(
+    () =>
+      filter === 'all'
+        ? undefined
+        : [...states].filter(([, state]) => state === filter).map(([id]) => id).sort(),
+    [filter, states],
+  );
+  const searchPredictedLabels = useMemo(
+    () => (submittedSearch ? matchingConditionLabels(submittedSearch) : undefined),
+    [submittedSearch],
+  );
   const records = usePaginatedScanRecords(
-    { search: submittedSearch || undefined },
+    { recordIds, search: submittedSearch || undefined, searchPredictedLabels },
     DEFAULT_RECORD_PAGE_SIZE,
   );
-  const { states, threads, status: threadStatus, refresh: refreshThreads } = useFarmerScans();
   const { user } = useAuth();
   const selection = useRecordSelection();
   const deleteCopy = copy.deleteRecords;
@@ -87,13 +113,12 @@ export default function MyScansScreen() {
     if (threadStatus !== 'ready') return [];
     const seenPlants = new Set<string>();
     return records.data.filter((record) => {
-      if (filter !== 'all' && states.get(record.id) !== filter) return false;
       const plant = threads.get(record.id)?.originalId ?? record.id;
       if (seenPlants.has(plant)) return false;
       seenPlants.add(plant);
       return true;
     });
-  }, [filter, records.data, states, threads, threadStatus]);
+  }, [records.data, threads, threadStatus]);
   const hasFilters = filter !== 'all' || Boolean(submittedSearch);
   const chips: { key: StateFilter; label: string }[] = [
     { key: 'all', label: copy.filterAll },

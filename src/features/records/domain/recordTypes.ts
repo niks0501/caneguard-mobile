@@ -20,7 +20,11 @@ export interface ScanRecordQuery {
   limit?: number;
   offset?: number;
   predictedLabel?: string;
+  /** Restrict to these scan ids (an empty list matches nothing); lets a computed state filter run in SQLite. */
+  recordIds?: readonly string[];
   search?: string;
+  /** Labels whose displayed (localized) condition name matches the search text. */
+  searchPredictedLabels?: readonly string[];
   syncStatus?: SyncStatus;
 }
 
@@ -32,6 +36,10 @@ export interface ScanRecordListItem {
   /** Never sent and no finalized report: the only scans a person may delete on this phone. */
   deletable?: boolean;
   hasFieldReport?: boolean;
+  /** Why the last send failed; lets a calm automatic retry read as waiting instead of failed. */
+  lastSyncErrorCode?: string | null;
+  /** The farmer's own place name for this scan, shown on the card. */
+  personalPlace?: string | null;
   /** The linked Field Report is still an unfinished draft on this device. */
   reportDraft?: boolean;
   id: string;

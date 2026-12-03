@@ -4,6 +4,7 @@ import {
   desc,
   eq,
   gte,
+  inArray,
   lte,
   ne,
   or,
@@ -110,6 +111,10 @@ export async function listScanRecords(
             select 1 from field_reports as fr
             where fr.scan_record_id = ${scanRecords.id} and fr.authoring_state <> 'draft'
           ) then 1 else 0 end`,
+        lastSyncErrorCode: includeFieldReports
+          ? fieldReports.lastSyncErrorCode
+          : sql<null>`null`,
+        personalPlace: scanRecords.personalPlace,
         id: scanRecords.id,
         managedImageUri: scanRecords.managedImageUri,
         predictedLabel: scanRecords.predictedLabel,
@@ -380,6 +385,11 @@ function buildConditions(
   if (query.predictedLabel) {
     conditions.push(eq(scanRecords.predictedLabel, query.predictedLabel));
   }
+  if (query.recordIds) {
+    conditions.push(
+      query.recordIds.length > 0 ? inArray(scanRecords.id, [...query.recordIds]) : sql`1 = 0`,
+    );
+  }
   if (query.syncStatus) {
     conditions.push(
       includeFieldReports
@@ -421,6 +431,11 @@ function buildConditions(
     conditions.push(
       or(
         sql`instr(lower(${scanRecords.predictedLabel}), ${search}) > 0`,
+        sql`instr(lower(coalesce(${scanRecords.personalPlace}, '')), ${search}) > 0`,
+        sql`instr(lower(coalesce(${scanRecords.personalNote}, '')), ${search}) > 0`,
+        ...(query.searchPredictedLabels && query.searchPredictedLabels.length > 0
+          ? [inArray(scanRecords.predictedLabel, [...query.searchPredictedLabels])]
+          : []),
         includeFieldReports
           ? sql`instr(lower(coalesce(${fieldReports.barangay}, ${scanRecords.barangay}, '')), ${search}) > 0`
           : sql`instr(lower(coalesce(${scanRecords.barangay}, '')), ${search}) > 0`,

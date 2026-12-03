@@ -33,6 +33,8 @@ function openDatabase(): { database: CaneGuardDatabase; native: DatabaseSync } {
     '0024_active_affected_waypoints.sql', '0025_field_survey_author_role.sql',
     '0028_field_report_survey_link.sql', '0029_scan_personal_place.sql', '0052_scan_saved_for_report.sql', '0034_authority_workflow_status.sql',
     '0036_net3_report_provenance.sql', '0037_net3_survey_provenance.sql', '0039_field_map_label_outline.sql',
+    '0026_scan_follow_up_check.sql',
+    '0042_farmer_care_loop.sql',
     '0043_measured_zero_plot_area.sql',
     '0046_farmer_user_link.sql',
     '0047_farmer_link_receipt.sql',
@@ -157,6 +159,51 @@ describe('deleteUnsentScans', () => {
     deleteUnsentScans(database, OWNER, [SCAN_ID], { deleteImage: jest.fn() });
 
     expect(native.prepare("SELECT COUNT(*) AS n FROM field_surveys WHERE client_uuid = 'plot-queued'").get()).toEqual({ n: 1 });
+  });
+});
+
+describe('Check Again chains and farmer questions', () => {
+  const followsUp = (native: DatabaseSync, id: string) =>
+    (native.prepare('SELECT follows_up_scan_id AS f FROM scan_records WHERE id = ?').get(id) as { f: string | null }).f;
+  const addInquiry = (native: DatabaseSync, id: string, scan: string, chain: string, extra = '') =>
+    native.exec(`INSERT INTO farmer_inquiries (id, owner_identity, scan_record_id, scan_chain_id, barangay, created_at, updated_at${extra ? ', remote_id, sync_status' : ''})
+      VALUES ('${id}', '${OWNER}', '${scan}', '${chain}', 'Brgy', '${NOW}', '${NOW}'${extra ? `, 'remote-q', 'synced'` : ''})`);
+
+  it('re-parents later checks when the first check is deleted', async () => {
+    const { database, native } = await seed();
+    native.exec(`UPDATE scan_records SET follows_up_scan_id = '${ONLY_SCAN_ID}', created_at = '2026-08-10T02:00:00.000Z' WHERE id = '${SCAN_ID}'`);
+    native.exec(`UPDATE scan_records SET follows_up_scan_id = '${ONLY_SCAN_ID}', created_at = '2026-08-10T03:00:00.000Z' WHERE id = '${FINAL_SCAN_ID}'`);
+    addInquiry(native, 'inq-wait', ONLY_SCAN_ID, ONLY_SCAN_ID);
+    addInquiry(native, 'inq-later', SCAN_ID, ONLY_SCAN_ID);
+
+    const result = deleteUnsentScans(database, OWNER, [ONLY_SCAN_ID], { deleteImage: jest.fn() });
+
+    expect(result.deletedIds).toEqual([ONLY_SCAN_ID]);
+    expect(followsUp(native, SCAN_ID)).toBeNull();
+    expect(followsUp(native, FINAL_SCAN_ID)).toBe(SCAN_ID);
+    expect(native.prepare("SELECT COUNT(*) AS n FROM farmer_inquiries WHERE id = 'inq-wait'").get()).toEqual({ n: 0 });
+    expect(native.prepare("SELECT scan_chain_id AS c FROM farmer_inquiries WHERE id = 'inq-later'").get()).toEqual({ c: SCAN_ID });
+  });
+
+  it('links a deleted middle check\'s follow-up to its parent', async () => {
+    const { database, native } = await seed();
+    native.exec(`UPDATE scan_records SET follows_up_scan_id = '${ONLY_SCAN_ID}' WHERE id = '${SCAN_ID}'`);
+    native.exec(`UPDATE scan_records SET follows_up_scan_id = '${SCAN_ID}' WHERE id = '${FINAL_SCAN_ID}'`);
+
+    deleteUnsentScans(database, OWNER, [SCAN_ID], { deleteImage: jest.fn() });
+
+    expect(followsUp(native, FINAL_SCAN_ID)).toBe(ONLY_SCAN_ID);
+  });
+
+  it('refuses to delete a scan whose question the office already holds', async () => {
+    const { database, native } = await seed();
+    addInquiry(native, 'inq-sent', ONLY_SCAN_ID, ONLY_SCAN_ID, 'sent');
+
+    const result = deleteUnsentScans(database, OWNER, [ONLY_SCAN_ID], { deleteImage: jest.fn() });
+
+    expect(result).toEqual({ deletedIds: [], refusedIds: [ONLY_SCAN_ID] });
+    expect(exists(native, ONLY_SCAN_ID).n).toBe(1);
+    expect(native.prepare("SELECT COUNT(*) AS n FROM farmer_inquiries WHERE id = 'inq-sent'").get()).toEqual({ n: 1 });
   });
 });
 

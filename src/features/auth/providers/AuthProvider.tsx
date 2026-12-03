@@ -539,6 +539,12 @@ export function AuthProvider({ children }: PropsWithChildren) {
         if (!isCurrent()) {
           return false;
         }
+        if (isFarmerTokenExpiry(stored, error)) {
+          // A plain expired token is not a revoked account: the farmer keeps
+          // offline personal-scan access and signs in again when online.
+          hydrateFarmerGraceSession(stored);
+          return true;
+        }
         if (isAuthoritativeSessionRejection(error)) {
           await clearMobileSession().catch(() => undefined);
           if (isCurrent()) {
@@ -571,7 +577,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
         return true;
       }
     },
-    [recordVerified, refreshPersistedSessionSilently, setCurrentSession],
+    [hydrateFarmerGraceSession, recordVerified, refreshPersistedSessionSilently, setCurrentSession],
   );
 
   /**
@@ -631,6 +637,10 @@ export function AuthProvider({ children }: PropsWithChildren) {
         if (!isCurrent()) {
           return sessionVerificationRef.current;
         }
+        if (isFarmerTokenExpiry(activeSession, error)) {
+          await markSessionExpired(activeSession.token);
+          return 'unavailable';
+        }
         if (isAuthoritativeSessionRejection(error)) {
           await clearMobileSession().catch(() => undefined);
           if (isCurrent()) {
@@ -664,7 +674,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
     holder.current = operation;
     verificationRetryRef.current = operation;
     return operation;
-  }, [recordVerified, refreshPersistedSessionSilently, setCurrentSession]);
+  }, [markSessionExpired, recordVerified, refreshPersistedSessionSilently, setCurrentSession]);
 
   useEffect(() => {
     if (status !== 'authenticated') {
@@ -1729,10 +1739,24 @@ function unverifiedSession(session: MobileSession): MobileSession {
   };
 }
 
+/**
+ * A farmer's server 401 for an expired or unknown token. It is not an account
+ * decision (ACCOUNT_DISABLED, wrong role, unverified email), so the farmer keeps
+ * offline personal-scan grace access instead of being signed out.
+ */
+function isFarmerTokenExpiry(session: MobileSession, error: unknown): boolean {
+  return (
+    session.user.role === 'farmer' &&
+    error instanceof MobileAuthError &&
+    error.code === 'SESSION_EXPIRED'
+  );
+}
+
 function isAuthoritativeSessionRejection(error: unknown): boolean {
   return (
     error instanceof MobileAuthError &&
-    (error.code === 'EMAIL_NOT_VERIFIED' ||
+    (error.code === 'ACCOUNT_DISABLED' ||
+      error.code === 'EMAIL_NOT_VERIFIED' ||
       error.code === 'FORBIDDEN_ROLE' ||
       error.code === 'INVALID_CREDENTIALS' ||
       error.code === 'SESSION_EXPIRED')

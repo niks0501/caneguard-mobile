@@ -40,6 +40,7 @@ import { FarmerAskOffice } from '@/features/farmer-care/components/FarmerAskOffi
 import { FarmerCheckAgain, useStartCheckAgain } from '@/features/records/components/FarmerCheckAgain';
 import { WhatNowCard } from '@/features/records/components/WhatNowCard';
 import { possibleConditionLine } from '@/features/records/components/possibleConditionLine';
+import { getScanCardId } from '@/features/records/domain/scanId';
 import { returnToTab } from '@/features/navigation/returnToTab';
 import type { ScanRecordDetails } from '@/features/records/domain/recordTypes';
 import type { SyncStatus } from '@/database/schema';
@@ -284,6 +285,22 @@ export default function RecordDetailsScreen() {
                     ? possibleConditionLine(farmerCopy, record.data.predictedLabel)
                     : getResultLabel(record.data.predictedLabel)}
                 </Text>
+                {isFarmer ? (
+                  <View testID="records.farmer-identity" style={styles.farmerIdentity}>
+                    {record.data.personalPlace ? (
+                      <Text
+                        testID="records.personal-place"
+                        style={[styles.reportMessage, { color: theme.textSecondary }]}>
+                        {`${farmerCopy.scanCard.placeCardLabel}: ${record.data.personalPlace}`}
+                      </Text>
+                    ) : null}
+                    <Text
+                      testID="records.scan-id"
+                      style={[styles.reportMessage, { color: theme.textSecondary }]}>
+                      {`${farmerCopy.scanCard.scanIdLabel}: ${getScanCardId(record.data.id)}`}
+                    </Text>
+                  </View>
+                ) : null}
                 {/* Farmers send nothing to the office, so a send state would only
                     mislead them. */}
                 {isFarmer ? null : (
@@ -760,6 +777,7 @@ function formatSavedAt(value: string): string {
 }
 
 const styles = StyleSheet.create({
+  farmerIdentity: { gap: Spacing.xs },
   safe: { flex: 1 },
   root: { flex: 1 },
   scrollContent: { alignItems: 'center' },

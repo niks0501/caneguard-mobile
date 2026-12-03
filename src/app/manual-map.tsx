@@ -125,8 +125,11 @@ export default function ManualMapScreen() {
                 }>
                 {!isFullscreen ? (
                   <Text style={[styles.instructions, { color: theme.text }]}>
-                    Move and zoom the online map, then tap the observation
+                    Move and zoom the map, then tap the observation
                     location. Confirm only after checking the pin coordinates.
+                    {isOnline === true
+                      ? ''
+                      : ' Offline, only areas whose map tiles were saved earlier can be used.'}
                   </Text>
                 ) : null}
                 <OnlineMapPicker
@@ -169,7 +172,6 @@ export default function ManualMapScreen() {
                       busy={report.savingManualLocation}
                       disabled={
                         !selection ||
-                        isOnline !== true ||
                         report.savingManualLocation
                       }
                       leadingIcon="map-pin"
@@ -206,7 +208,6 @@ export default function ManualMapScreen() {
                       busy={report.savingManualLocation}
                       disabled={
                         !selection ||
-                        isOnline !== true ||
                         report.savingManualLocation
                       }
                       leadingIcon="map-pin"

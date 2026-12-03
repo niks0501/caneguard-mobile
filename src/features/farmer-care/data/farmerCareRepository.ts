@@ -145,7 +145,7 @@ export function enqueueFarmerInquiry(
   input: EnqueueFarmerInquiryInput,
 ): { item: FarmerInquiryItem; created: boolean } {
   const owner = requireOwnerIdentity(input.ownerIdentity);
-  return database.transaction((transaction) => {
+  const saved = database.transaction((transaction) => {
     const chainId = resolveScanChainId(transaction as unknown as CaneGuardDatabase, owner, input.scanRecordId);
     if (chainId === null) {
       throw new Error('The saved scan for this request was not found.');
@@ -175,6 +175,9 @@ export function enqueueFarmerInquiry(
     if (!row) throw new Error('The request could not be saved.');
     return { item: toItem(row), created: true };
   });
+  // After the commit, so an open screen re-reads the saved request instead of staying stale.
+  if (saved.created) emitSyncRecordsChanged();
+  return saved;
 }
 
 /** Requests the phone should try to send now: waiting, or left "sending" by a closed app. */
@@ -309,7 +312,7 @@ export function applyFarmerInquiryRemoteState(
   at: string,
 ): void {
   const owner = requireOwnerIdentity(ownerIdentity);
-  database
+  const result = database
     .update(farmerInquiries)
     .set({
       syncStatus: 'synced',
@@ -320,6 +323,8 @@ export function applyFarmerInquiryRemoteState(
     })
     .where(and(eq(farmerInquiries.remoteId, remoteId), eq(farmerInquiries.ownerIdentity, owner)))
     .run();
+  // An office reply must re-render a screen that is already open.
+  if (result.changes > 0) emitSyncRecordsChanged();
 }
 
 /** Removes a request that never reached the office. A sent request stays as the farmer's record. */

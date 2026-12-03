@@ -34,6 +34,31 @@ describe('mobile notifications API', () => {
 
   afterEach(() => warn.mockRestore());
 
+  describe('409 SYNC_RESTART', () => {
+    const restart = () =>
+      Object.assign(new ApiHttpError(409, 'restart'), { body: { code: 'SYNC_RESTART' } });
+
+    it('restarts from page one without the stale version', async () => {
+      request.mockRejectedValueOnce(restart()).mockResolvedValueOnce(MOBILE_NOTIFICATIONS_V1_FIXTURE);
+
+      await expect(fetchAllMobileNotifications({ token: 't', since: 'v-old' })).resolves.toMatchObject({
+        syncBefore: CHECKPOINT,
+      });
+      expect(String(request.mock.calls[0][0])).toContain('since=v-old');
+      expect(String(request.mock.calls[1][0])).not.toContain('since=');
+    });
+
+    it('gives up after bounded restarts', async () => {
+      request.mockRejectedValue(restart());
+
+      await expect(fetchAllMobileNotifications({ token: 't' })).rejects.toMatchObject({
+        code: 'NETWORK',
+        status: 409,
+      });
+      expect(request).toHaveBeenCalledTimes(3);
+    });
+  });
+
   it('parses the canonical owner-scoped notification fixture', async () => {
     request.mockResolvedValueOnce(MOBILE_NOTIFICATIONS_V1_FIXTURE);
 

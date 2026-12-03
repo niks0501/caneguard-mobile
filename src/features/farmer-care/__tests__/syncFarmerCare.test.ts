@@ -48,8 +48,16 @@ describe('syncFarmerCare', () => {
   });
   afterEach(() => native.close());
 
+  const prepareImage = jest.fn(async (input: { submissionImageUri: string | null; sourceUri: string }) => ({
+    artifact: { uri: input.submissionImageUri ?? input.sourceUri, mimeType: 'image/jpeg' as const, sizeBytes: 1000 },
+    created: false,
+    requiresPersistence: false,
+  }));
   const run = (extra: Partial<Parameters<typeof syncFarmerCare>[0]> = {}) =>
-    syncFarmerCare({ database, ownerIdentity: FARMER_A, token: 'token', api, imageExists: () => true, nowMs: () => clock, ...extra });
+    syncFarmerCare({
+      database, ownerIdentity: FARMER_A, token: 'token', api, imageExists: () => true, nowMs: () => clock,
+      prepareImage: prepareImage as never, persistImage: jest.fn() as never, ...extra,
+    });
   const row = () => listFarmerInquiries(database, FARMER_A)[0];
 
   it('catches up an open local request whose reply is outside the newest 50', async () => {
@@ -87,6 +95,55 @@ describe('syncFarmerCare', () => {
     // Already sent: a second run does not send it again.
     await run();
     expect(api.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends the prepared (resized) photo and persists its metadata before uploading', async () => {
+    const persistImage = jest.fn();
+    prepareImage.mockResolvedValueOnce({
+      artifact: { uri: `file:///documents/${SCAN}-resized.jpg`, mimeType: 'image/jpeg', sizeBytes: 4_000_000 },
+      created: true,
+      requiresPersistence: true,
+    });
+    api.submit.mockResolvedValue({ remoteId: 'remote-1', clientUuid: REQ, status: 'new', replies: [] });
+
+    await run({ persistImage: persistImage as never });
+
+    expect(persistImage).toHaveBeenCalledWith(database, SCAN, FARMER_A, `file:///documents/${SCAN}.jpg`, expect.objectContaining({ sizeBytes: 4_000_000 }));
+    expect(api.submit.mock.calls[0][0].image).toEqual({ uri: `file:///documents/${SCAN}-resized.jpg`, mimeType: 'image/jpeg' });
+  });
+
+  it('fails a request calmly, without calling the office, when its photo cannot be prepared', async () => {
+    prepareImage.mockRejectedValueOnce(new Error('decode failed'));
+    const result = await run();
+    expect(result).toMatchObject({ sent: 0, failed: 1 });
+    expect(api.submit).not.toHaveBeenCalled();
+  });
+
+  it('reports the open-question limit explicitly instead of as a signal problem', async () => {
+    api.submit.mockRejectedValue(new ApiHttpError(429, 'limit', {
+      body: { code: 'INQUIRY_LIMIT', open_cap: 3, waiting: 3, retry_after_seconds: 900 },
+    }));
+    const result = await run();
+
+    expect(result).toMatchObject({ sent: 0, waiting: 1, failed: 0, inquiryLimited: true });
+    expect(row()).toMatchObject({ syncStatus: 'pending', lastSyncErrorCode: 'INQUIRY_LIMIT' });
+    // Held for the server-provided wait, not retried on the next run.
+    await run();
+    expect(api.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('treats an old-server INQUIRY_LIMIT without numeric fields as the limit state', async () => {
+    api.submit.mockRejectedValue(new ApiHttpError(429, 'limit', { body: { code: 'INQUIRY_LIMIT' } }));
+    const result = await run();
+    expect(result.inquiryLimited).toBe(true);
+    expect(row().lastSyncErrorCode).toBe('INQUIRY_LIMIT');
+  });
+
+  it('keeps a 429 without the limit code as a generic rate limit', async () => {
+    api.submit.mockRejectedValue(new ApiHttpError(429, 'slow', { body: { message: 'Too many' } }));
+    const result = await run();
+    expect(result.inquiryLimited).toBe(false);
+    expect(row().lastSyncErrorCode).toBe('API_RATE_LIMITED');
   });
 
   it('keeps the request queued, without an error, when there is no signal', async () => {

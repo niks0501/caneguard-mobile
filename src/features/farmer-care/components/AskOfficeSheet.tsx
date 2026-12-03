@@ -76,7 +76,10 @@ export function AskOfficeSheet() {
       const result = await syncNow(
         shouldRememberHome ? { refreshAdvisories: true, forceAdvisories: true } : undefined,
       );
-      showToast(created && result && result.sent > 0 ? copy.sentNow : copy.saved, 'success');
+      showToast(
+        created && result && result.sent > 0 ? copy.sentNow : result?.inquiryLimited ? copy.limitReached : copy.saved,
+        'success',
+      );
       router.back();
     } catch {
       setErrorMessage(copy.saveFailed);

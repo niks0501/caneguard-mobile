@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { AppButton } from '@/components/ui/AppButton';
 import { Radius, Spacing, Typography } from '@/constants/theme';
 import type { FarmerInquiryItem } from '@/features/farmer-care/data/farmerCareRepository';
-import { inquiryStage, type FarmerInquiryStage } from '@/features/farmer-care/domain/farmerCareTypes';
+import { INQUIRY_LIMIT_CODE, inquiryStage, type FarmerInquiryStage } from '@/features/farmer-care/domain/farmerCareTypes';
 import { useTheme } from '@/hooks/use-theme';
 import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
 
@@ -30,7 +30,9 @@ export function FarmerInquiryTracker({
   const message = failed
     ? copy.failed
     : stage === 'queued'
-      ? copy.queued
+      ? inquiry.lastSyncErrorCode === INQUIRY_LIMIT_CODE
+        ? copy.limitReached
+        : copy.queued
       : stage === 'sent'
         ? copy.sent
         : stage === 'looking'

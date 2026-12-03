@@ -1,8 +1,8 @@
 import { canAuthorInspectorWork } from '@/features/auth/capabilities';
 import { Feather } from '@expo/vector-icons';
 import { Image as ExpoImage } from 'expo-image';
-import { router, type Href } from 'expo-router';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { router, useFocusEffect, type Href } from 'expo-router';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -126,7 +126,22 @@ export default function AnalysisResultScreen() {
     };
   }, [dispatch]);
 
-  const handleCancel = () => {
+  // Coming back from the field report (or any screen pushed from here) leaves this screen mounted,
+  // so the "opening report" spinner is cleared whenever it regains focus.
+  useFocusEffect(
+    useCallback(() => {
+      setOpeningReport(false);
+    }, []),
+  );
+
+  const handleCancel = async () => {
+    // An already-saved scan has nothing left to keep or discard: Save/Keep/Discard would only
+    // confuse. Leave straight away; the saved record stays, and the session resets on unmount.
+    if (saveRecord.status === 'saved' && saveRecord.recordId) {
+      await persistScanForOutcome();
+      returnToTab('/home');
+      return;
+    }
     setShowCancelConfirm(true);
   };
 
@@ -238,7 +253,7 @@ export default function AnalysisResultScreen() {
           <BrandedScreenHeader
             title={isFarmer ? rc.headerTitle : 'Analysis result'}
             showClose
-            onClosePress={handleCancel}
+            onClosePress={() => void handleCancel()}
             closeTestID="analysis-result.header-close"
             closeAccessibilityLabel={isFarmer ? rc.closeLabel : undefined}
           />
@@ -369,7 +384,7 @@ export default function AnalysisResultScreen() {
         <BrandedScreenHeader
           title={isFarmer ? rc.headerTitle : 'Analysis result'}
           showClose
-          onClosePress={handleCancel}
+          onClosePress={() => void handleCancel()}
           closeTestID="analysis-result.header-close"
           closeAccessibilityLabel={isFarmer ? rc.closeLabel : undefined}
         />
@@ -679,7 +694,7 @@ export default function AnalysisResultScreen() {
               </AppButton>
               <AppButton
                 testID="analysis-result.cancel"
-                onPress={handleCancel}
+                onPress={() => void handleCancel()}
                 disabled={isSaving}
                 variant="text"
                 leadingIcon="x"

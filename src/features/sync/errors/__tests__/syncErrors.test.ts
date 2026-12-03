@@ -141,6 +141,13 @@ describe('synchronization retry policy', () => {
       expect(error.code).toBe('SERVER_ERROR');
       expect(error.retryable).toBe(true);
       expect(error.retryAfterMs).toBe(12_000);
+      // A case lock belongs to that one record, never to the whole send.
+      expect(error.itemScoped).toBe(true);
+    });
+
+    it('keeps a rate limit and a server outage as send-wide holds', () => {
+      expect(toSyncError(new ApiHttpError(429, 'Slow', { retryAfterMs: 5_000 })).itemScoped).toBe(false);
+      expect(toSyncError(new ApiHttpError(503, 'Down')).itemScoped).toBe(false);
     });
   });
 });

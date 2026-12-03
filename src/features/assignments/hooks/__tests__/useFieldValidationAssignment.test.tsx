@@ -24,6 +24,7 @@ import { useAuth } from '@/features/auth/hooks/useAuth';
 import { findFieldReportById } from '@/features/reports/data/fieldReportRepository';
 import { captureGpsLocation } from '@/features/reports/services/captureGpsLocation';
 import { useSync } from '@/features/sync/hooks/useSync';
+import { emitSyncRecordsChanged } from '@/features/sync/services/syncEvents';
 
 const DATABASE = {};
 const ASSIGNMENT_ID = '01a04de2-280e-7140-bf56-3c98f98259d5';
@@ -167,6 +168,43 @@ describe('useFieldValidationAssignment visit drafts', () => {
       capturedAt: SAVED_AT,
       outcome: 'unavailable',
     } as never);
+  });
+
+  // Proves: a background send/refusal updates the open screen from the saved completion row.
+  it('reloads the saved completion when the sync records change', async () => {
+    mockReadCheckpoint.mockReturnValue(null);
+    const pending = { id: 'completion-1', assignmentId: ASSIGNMENT_ID, syncStatus: 'pending', lastSyncErrorCode: null };
+    mockFindCompletion.mockResolvedValue(pending as never);
+
+    const { result } = await renderAssignment();
+    await waitFor(() => expect(result.current.completion).toMatchObject({ syncStatus: 'pending' }));
+
+    mockFindCompletion.mockResolvedValue({ ...pending, syncStatus: 'failed', lastSyncErrorCode: 'VISIT_CANCELLED' } as never);
+    await act(async () => {
+      emitSyncRecordsChanged();
+    });
+
+    await waitFor(() =>
+      expect(result.current.completion).toMatchObject({ syncStatus: 'failed', lastSyncErrorCode: 'VISIT_CANCELLED' }),
+    );
+  });
+
+  // Proves: once the visit has a saved completion, a leftover unfinished-visit draft and its own photo are cleared.
+  it('clears a leftover draft and its photo when a completion appears', async () => {
+    mockReadCheckpoint.mockReturnValue(checkpointWith(DRAFT_PHOTO));
+    const { result } = await renderAssignment();
+    await waitFor(() => expect(result.current.formDraft).not.toBeNull());
+
+    mockFindCompletion.mockResolvedValue({
+      id: 'completion-1', assignmentId: ASSIGNMENT_ID, syncStatus: 'pending', lastSyncErrorCode: null, freshPhotoUri: null,
+    } as never);
+    await act(async () => {
+      emitSyncRecordsChanged();
+    });
+
+    await waitFor(() => expect(result.current.formDraft).toBeNull());
+    expect(mockDeleteCheckpoint).toHaveBeenCalledWith(DATABASE, OWNER_ID, ASSIGNMENT_ID);
+    expect(mockDeletePhoto).toHaveBeenCalledWith(DRAFT_PHOTO.uri, OWNER_ID);
   });
 
   it('keeps the draft photo when recording the visit fails after reusing it', async () => {

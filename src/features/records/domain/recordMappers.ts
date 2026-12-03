@@ -28,6 +28,8 @@ export function mapScanRecordListItem(
       deletable?: boolean | number | null;
       hasFieldReport?: boolean | number | null;
       reportDraft?: boolean | number | null;
+      lastSyncErrorCode?: string | null;
+      personalPlace?: string | null;
     } &
     Partial<
       Pick<
@@ -66,6 +68,8 @@ export function mapScanRecordListItem(
     deletable: Boolean(row.deletable),
     hasFieldReport: Boolean(row.hasFieldReport),
     reportDraft: Boolean(row.reportDraft),
+    lastSyncErrorCode: row.lastSyncErrorCode ?? null,
+    personalPlace: row.personalPlace ?? null,
   };
 }
 

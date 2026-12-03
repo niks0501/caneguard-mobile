@@ -189,6 +189,59 @@ describe('AuthProvider Option C (role-aware offline persistence & Quick PIN)', (
     expect(verifyMobileSession).not.toHaveBeenCalled();
   });
 
+  it('keeps a farmer in offline grace when the server answers 401 for an expired token', async () => {
+    jest.mocked(hasPersistedMobileSession).mockResolvedValueOnce(true);
+    jest.mocked(getLocalLockMode).mockResolvedValueOnce('none');
+    jest.mocked(readPersistedMobileSession).mockResolvedValueOnce({
+      farmerOfflineGrace: false,
+      session: FARMER_SESSION,
+    });
+    jest
+      .mocked(verifyMobileSession)
+      .mockRejectedValueOnce(new MobileAuthError('SESSION_EXPIRED', 'Expired', { status: 401 }));
+
+    const { result } = await renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.farmerOfflineGrace).toBe(true));
+
+    expect(result.current.status).toBe('authenticated');
+    expect(result.current.user?.uuid).toBe(FARMER_SESSION.user.uuid);
+    expect(clearMobileSession).not.toHaveBeenCalled();
+  });
+
+  it('still signs a farmer out when the account is disabled', async () => {
+    jest.mocked(hasPersistedMobileSession).mockResolvedValueOnce(true);
+    jest.mocked(getLocalLockMode).mockResolvedValueOnce('none');
+    jest.mocked(readPersistedMobileSession).mockResolvedValueOnce({
+      farmerOfflineGrace: false,
+      session: FARMER_SESSION,
+    });
+    jest
+      .mocked(verifyMobileSession)
+      .mockRejectedValueOnce(new MobileAuthError('ACCOUNT_DISABLED', 'Disabled', { status: 403 }));
+
+    const { result } = await renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.status).toBe('unauthenticated'));
+
+    expect(result.current.farmerOfflineGrace).toBe(false);
+    expect(clearMobileSession).toHaveBeenCalled();
+  });
+
+  it('still signs an inspector out on a 401 expiry', async () => {
+    jest.mocked(hasPersistedMobileSession).mockResolvedValueOnce(true);
+    jest.mocked(getLocalLockMode).mockResolvedValueOnce('none');
+    jest.mocked(readPersistedMobileSession).mockResolvedValueOnce({
+      farmerOfflineGrace: false,
+      session: INSPECTOR_SESSION,
+    });
+    jest
+      .mocked(verifyMobileSession)
+      .mockRejectedValueOnce(new MobileAuthError('SESSION_EXPIRED', 'Expired', { status: 401 }));
+
+    const { result } = await renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.status).toBe('unauthenticated'));
+    expect(clearMobileSession).toHaveBeenCalled();
+  });
+
   it('persists lock-mode changes in farmer offline grace without a bearer token', async () => {
     jest.mocked(hasPersistedMobileSession).mockResolvedValueOnce(true);
     jest.mocked(getLocalLockMode).mockResolvedValueOnce('none');

@@ -968,6 +968,60 @@ describe('SyncProvider foreground triggers', () => {
     }
   });
 
+  // Proves: one HTTP 423 case lock waits on its own cooldown and does not freeze later sends.
+  it('does not hold every send when a single case is locked (HTTP 423)', async () => {
+    jest.useFakeTimers();
+    try {
+      jest.mocked(syncPendingFieldReports)
+        .mockImplementationOnce(batchEmittingOutcomes({
+          attempted: 1,
+          authRequired: false,
+          failed: 1,
+          haltReason: 'transient-blocker',
+          results: [
+            {
+              reportId: 'report-1',
+              status: 'failed',
+              error: new SyncError('SERVER_ERROR', 'Locked.', { itemScoped: true, retryAfterMs: 15_000 }),
+            },
+          ],
+          source: 'startup',
+          synced: 0,
+        }))
+        .mockResolvedValue({
+          attempted: 0,
+          authRequired: false,
+          failed: 0,
+          haltReason: 'empty',
+          results: [],
+          source: 'resume',
+          synced: 0,
+        });
+      await render(
+        <SyncProvider>
+          <Text>Ready</Text>
+        </SyncProvider>,
+      );
+      await waitFor(() => expect(NetInfo.addEventListener).toHaveBeenCalled());
+
+      await act(async () => {
+        networkListener(ONLINE);
+        await Promise.resolve();
+      });
+      expect(syncPendingFieldReports).toHaveBeenCalledTimes(1);
+
+      // Coming back to the app starts a send straight away: nothing is held for 60-90 s.
+      await act(async () => {
+        appStateListener('active');
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(syncPendingFieldReports).toHaveBeenCalledTimes(2));
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('holds a server Retry-After for its full elapsed time when the wall clock jumps forward', async () => {
     jest.useFakeTimers();
     let clockSkewMs = 0;

@@ -16,6 +16,10 @@ import {
   writeHomeBarangay,
   type HomeBarangayState,
 } from '@/features/farmer-care/data/homeBarangayStorage';
+import {
+  lastAdvisoryRefreshAt,
+  resetAdvisoryRefreshClock,
+} from '@/features/farmer-care/services/advisoryRefreshClock';
 import { syncFarmerCare } from '@/features/farmer-care/services/syncFarmerCare';
 import { net } from '@/features/net/reconnectCoordinator';
 import { NASUGBU_BARANGAYS } from '@/features/reports/referenceData/nasugbuSeed';
@@ -25,7 +29,6 @@ import { emitSyncRecordsChanged } from '@/features/sync/services/syncEvents';
 
 /** Guidance is downloaded at most this often on its own; opening Home never hammers the office. */
 export const ADVISORY_REFRESH_INTERVAL_MS = 10 * 60_000;
-const lastAdvisoryRefreshAt = new Map<string, number>();
 const selectionVersions = new Map<string, number>();
 const selectionWrites = new Map<string, Promise<void>>();
 const profileWrites = new Map<string, Promise<void>>();
@@ -46,9 +49,7 @@ function enqueueOwnerWork<T>(
   return result;
 }
 
-export function resetAdvisoryRefreshClock(): void {
-  lastAdvisoryRefreshAt.clear();
-}
+export { resetAdvisoryRefreshClock };
 
 export function isSupportedFarmerBarangay(value: string | null): boolean {
   return value !== null && NASUGBU_BARANGAYS.includes(value);

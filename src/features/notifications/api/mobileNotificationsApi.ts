@@ -39,6 +39,7 @@ export type MobileNotificationsApiErrorCode =
   | 'MALFORMED_RESPONSE'
   | 'NETWORK'
   | 'ORIGIN_MISMATCH'
+  | 'SYNC_RESTART'
   | 'TIMEOUT';
 
 export class MobileNotificationsApiError extends Error {
@@ -57,12 +58,38 @@ export class MobileNotificationsApiError extends Error {
   }
 }
 
+const MAX_RESTARTS = 2;
+
 export async function fetchAllMobileNotifications(options: {
   token: string;
   /** The version of the last complete download; an unchanged feed then costs one request. */
   since?: string | null;
 }): Promise<MobileNotificationsResult> {
-  const since = options.since ?? null;
+  let since = options.since ?? null;
+  for (let restarts = 0; ; restarts += 1) {
+    try {
+      return await downloadNotifications(options.token, since);
+    } catch (error: unknown) {
+      if (!(error instanceof MobileNotificationsApiError) || error.code !== 'SYNC_RESTART') {
+        throw error;
+      }
+      if (restarts >= MAX_RESTARTS) {
+        throw new MobileNotificationsApiError(
+          'NETWORK',
+          'The notification feed kept changing during the download.',
+          409,
+        );
+      }
+      // A partial download is discarded; the retry asks for the full feed from page one.
+      since = null;
+    }
+  }
+}
+
+async function downloadNotifications(
+  token: string,
+  since: string | null,
+): Promise<MobileNotificationsResult> {
   const visited = new Set<string>();
   const notifications: MobileNotificationUpdate[] = [];
   let partial = false;
@@ -83,7 +110,7 @@ export async function fetchAllMobileNotifications(options: {
     }
     visited.add(path);
 
-    const page = await requestPage(path, options.token);
+    const page = await requestPage(path, token);
     pagesRequested += 1;
     if (syncBefore && page.syncBefore !== syncBefore) {
       throw new MobileNotificationsApiError(
@@ -615,6 +642,7 @@ function mapApiError(error: unknown): MobileNotificationsApiError {
   if (error instanceof MobileNotificationsApiError) return error;
   if (error instanceof ApiHttpError) {
     if (error.status === 401) return new MobileNotificationsApiError('AUTH_REQUIRED', 'The notification session expired.', error.status);
+    if (error.status === 409 && isRecord(error.body) && error.body.code === 'SYNC_RESTART') return new MobileNotificationsApiError('SYNC_RESTART', 'The notification feed changed during the download.', error.status);
     if (error.status === 403 || error.status === 404) return new MobileNotificationsApiError('CAPABILITY_UNAVAILABLE', 'Mobile notifications are unavailable on this server.', error.status);
     return new MobileNotificationsApiError('NETWORK', 'Notifications could not be refreshed.', error.status);
   }

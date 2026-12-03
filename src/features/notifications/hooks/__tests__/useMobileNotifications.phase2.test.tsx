@@ -12,7 +12,10 @@ import {
   markAllCachedMobileNotificationsRead,
   setCachedMobileNotificationState,
 } from '@/features/notifications/data/notificationCacheRepository';
-import { enqueueNotificationStateChange } from '@/features/notifications/data/notificationStateOutboxRepository';
+import {
+  enqueueNotificationStateChange,
+  reconcileNotificationReadChanges,
+} from '@/features/notifications/data/notificationStateOutboxRepository';
 import type { MobileNotification } from '@/features/notifications/domain/notificationTypes';
 import { useMobileNotifications } from '@/features/notifications/hooks/useMobileNotifications';
 import { refreshMobileNotifications } from '@/features/notifications/services/refreshMobileNotifications';
@@ -39,6 +42,7 @@ jest.mock('@/features/notifications/data/notificationCacheRepository', () => ({
 }));
 jest.mock('@/features/notifications/data/notificationStateOutboxRepository', () => ({
   enqueueNotificationStateChange: jest.fn(),
+  reconcileNotificationReadChanges: jest.fn(async () => undefined),
 }));
 jest.mock('@/features/notifications/services/sendNotificationStateChanges', () => ({
   drainNotificationStateChanges: jest.fn(),
@@ -265,6 +269,23 @@ describe('useMobileNotifications Phase 2', () => {
       expect.any(String),
       BEFORE,
     );
+  });
+
+  // Proves: a queued read/unread choice for a notification mark-all just read is dropped, so it cannot flip it back.
+  it('reconciles the queued read choices for the notifications it just marked read', async () => {
+    await renderReady([
+      row(FIRST, { hasArchiveField: true }),
+      row(SECOND, { hasArchiveField: true, isRead: true, readAt: '2026-08-13T12:02:00.000Z' }),
+      row('late', { hasArchiveField: true, createdAt: '2026-08-13T12:10:00.000Z' }),
+    ]);
+    await act(async () => {
+      fireEvent.press(screen.getByText('Mark all before'));
+    });
+    await waitFor(() => expect(reconcileNotificationReadChanges).toHaveBeenCalledTimes(1));
+    const [, owner, ids] = jest.mocked(reconcileNotificationReadChanges).mock.calls[0];
+    expect(owner).toBe('owner-1');
+    // Everything on or before the cutoff, read or not; the later item is left alone.
+    expect([...ids].sort()).toEqual([FIRST, SECOND].sort());
   });
 
   it('sends today\'s request, without before, to a server that cannot take it', async () => {

@@ -209,6 +209,13 @@ describe('mobile authentication API', () => {
     });
   });
 
+  it('keeps a disabled account distinct from a plain expired token', async () => {
+    fetchMock.mockResolvedValueOnce(response(403, { code: 'ACCOUNT_DISABLED' }));
+    await expect(verifyMobileSession('test-session-value')).rejects.toMatchObject({
+      code: 'ACCOUNT_DISABLED',
+    });
+  });
+
   it('rejects malformed user DTOs without misclassifying them as a role denial', async () => {
     fetchMock.mockResolvedValueOnce(
       response(200, { user: { role: 'field_reporter' } }),

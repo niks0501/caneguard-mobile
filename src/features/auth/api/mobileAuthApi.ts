@@ -30,6 +30,7 @@ interface MobileTokenResponse {
 export const LOCAL_SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 export type MobileAuthErrorCode =
+  | 'ACCOUNT_DISABLED'
   | 'EMAIL_NOT_VERIFIED'
   | 'FORBIDDEN_ROLE'
   | 'INVALID_CREDENTIALS'
@@ -447,6 +448,8 @@ function mapAuthError(
     const fieldErrors = readFieldErrors(error.body);
 
     switch (apiCode) {
+      case 'ACCOUNT_DISABLED':
+        return authError('ACCOUNT_DISABLED', error.status);
       case 'EMAIL_NOT_VERIFIED':
         return authError('EMAIL_NOT_VERIFIED', error.status);
       case 'FORBIDDEN':
@@ -557,6 +560,7 @@ function authError(
 }
 
 const AUTH_ERROR_MESSAGES: Record<MobileAuthErrorCode, string> = {
+  ACCOUNT_DISABLED: 'This CaneGuard account has been disabled. Contact your administrator.',
   EMAIL_NOT_VERIFIED: 'Verify your email address before signing in to CaneGuard.',
   FORBIDDEN_ROLE: 'This account type cannot sign in to CaneGuard Mobile.',
   INVALID_CREDENTIALS: 'The email or password is incorrect.',

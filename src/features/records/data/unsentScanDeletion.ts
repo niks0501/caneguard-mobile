@@ -1,9 +1,9 @@
-import { and, eq, ne } from 'drizzle-orm';
+import { and, asc, eq, ne } from 'drizzle-orm';
 
 import type { CaneGuardDatabase } from '@/database/database';
 import { StorageError } from '@/database/errors';
 import { requireOwnerIdentity } from '@/database/ownerIdentity';
-import { fieldReports, fieldSurveys, scanRecords } from '@/database/schema';
+import { farmerInquiries, fieldReports, fieldSurveys, scanRecords } from '@/database/schema';
 import {
   deleteManagedScanImage,
   managedDisplayImageUri,
@@ -33,6 +33,7 @@ export function deleteUnsentScanInTransaction(
   const scan = transaction
     .select({
       managedImageUri: scanRecords.managedImageUri,
+      followsUpScanId: scanRecords.followsUpScanId,
       remoteId: scanRecords.remoteId,
       submissionImageUri: scanRecords.submissionImageUri,
       syncStatus: scanRecords.syncStatus,
@@ -73,6 +74,8 @@ export function deleteUnsentScanInTransaction(
     deleteDraftPlotOfReportInTransaction(transaction, owner, report);
   }
 
+  guardAndRepairFarmerCheckChain(transaction, owner, scanId, scan.followsUpScanId);
+
   const others = transaction
     .select({
       managedImageUri: scanRecords.managedImageUri,
@@ -94,6 +97,74 @@ export function deleteUnsentScanInTransaction(
       const display = managedDisplayImageUri(uri);
       return display ? [uri, display] : [uri];
     });
+}
+
+/**
+ * A farmer's Check Again chain and the question sent to the office hang off the scans in it.
+ * Before one scan goes:
+ * - a question the office already holds for this very photo keeps the scan (it is the farmer's
+ *   record, and the office reply is read against it);
+ * - a question still waiting for this photo goes with it, since it could never be sent;
+ * - the later checks are re-parented, so removing the first (or a middle) check does not cut the
+ *   chain in two, and the office question for the plant keeps following the chain's new first check.
+ */
+function guardAndRepairFarmerCheckChain(
+  transaction: Transaction,
+  owner: string,
+  scanId: string,
+  parentId: string | null,
+): void {
+  const linked = transaction
+    .select({ id: farmerInquiries.id, remoteId: farmerInquiries.remoteId, syncStatus: farmerInquiries.syncStatus })
+    .from(farmerInquiries)
+    .where(and(eq(farmerInquiries.scanRecordId, scanId), eq(farmerInquiries.ownerIdentity, owner)))
+    .all();
+  if (linked.some((inquiry) => inquiry.remoteId || inquiry.syncStatus === 'synced' || inquiry.syncStatus === 'syncing')) {
+    throw new StorageError(
+      'DELETE_FAILED',
+      'A scan with a question the office already holds cannot be deleted.',
+    );
+  }
+  for (const inquiry of linked) {
+    transaction.delete(farmerInquiries).where(eq(farmerInquiries.id, inquiry.id)).run();
+  }
+
+  const followUps = transaction
+    .select({ id: scanRecords.id })
+    .from(scanRecords)
+    .where(and(eq(scanRecords.followsUpScanId, scanId), eq(scanRecords.ownerIdentity, owner)))
+    .orderBy(asc(scanRecords.createdAt), asc(scanRecords.id))
+    .all();
+  if (followUps.length === 0) return;
+
+  if (parentId) {
+    // A middle check: its follow-ups now follow its own parent.
+    transaction
+      .update(scanRecords)
+      .set({ followsUpScanId: parentId })
+      .where(and(eq(scanRecords.followsUpScanId, scanId), eq(scanRecords.ownerIdentity, owner)))
+      .run();
+    return;
+  }
+  // The first check: the oldest follow-up becomes the new first check of the same plant.
+  const [newRoot, ...rest] = followUps;
+  transaction
+    .update(scanRecords)
+    .set({ followsUpScanId: null })
+    .where(eq(scanRecords.id, newRoot.id))
+    .run();
+  for (const follower of rest) {
+    transaction
+      .update(scanRecords)
+      .set({ followsUpScanId: newRoot.id })
+      .where(eq(scanRecords.id, follower.id))
+      .run();
+  }
+  transaction
+    .update(farmerInquiries)
+    .set({ scanChainId: newRoot.id })
+    .where(and(eq(farmerInquiries.scanChainId, scanId), eq(farmerInquiries.ownerIdentity, owner)))
+    .run();
 }
 
 /**

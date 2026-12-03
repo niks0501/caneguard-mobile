@@ -150,6 +150,8 @@ export const scanRecords = sqliteTable(
     personalNote: text('personal_note'),
     /** Optional place in the farmer's own words; never GPS, never uploaded. */
     personalPlace: text('personal_place'),
+    /** The farmer-facing `CG-P-xxxxxx` id, stored so a scan can be found by it. Derived from the id, never uploaded. */
+    scanCardId: text('scan_card_id'),
     /**
      * True when this scan was saved only to start a Field Report (Report to office), so
      * discarding that unsent report discards the scan too. A scan the user saved on its own
@@ -168,6 +170,7 @@ export const scanRecords = sqliteTable(
     ),
     index('scan_records_created_at_idx').on(table.createdAt),
     index('scan_records_follows_up_idx').on(table.followsUpScanId),
+    index('scan_records_owner_card_id_idx').on(table.ownerIdentity, table.scanCardId),
     index('scan_records_label_created_at_idx').on(table.predictedLabel, table.createdAt),
     index('scan_records_sync_created_at_idx').on(table.syncStatus, table.createdAt),
     index('scan_records_barangay_created_at_idx').on(table.barangay, table.createdAt),

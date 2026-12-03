@@ -91,6 +91,7 @@ function openTestDatabase(): {
   native.exec(readMigration('0026_scan_follow_up_check.sql'));
   native.exec(readMigration('0029_scan_personal_place.sql'));
   native.exec(readMigration('0052_scan_saved_for_report.sql'));
+  native.exec(readMigration('0053_scan_card_id.sql'));
   native.exec(readMigration('0034_authority_workflow_status.sql'));
   const client = {
     prepareSync(sql: string) {

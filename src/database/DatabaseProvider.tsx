@@ -18,6 +18,7 @@ import {
   View,
 } from 'react-native';
 
+import { backfillScanCardIds } from '@/features/records/data/scanCardIdBackfill';
 import migrations from '../../drizzle/migrations';
 import {
   CANEGUARD_DATABASE_FILENAME,
@@ -257,23 +258,36 @@ function DatabaseMigrationGate({
     );
   }, [error]);
 
+  // Scans saved before the CG-P id column existed get their id once, before the app uses the
+  // database. Synchronous and idempotent, so a repeated render only finds nothing left to fill.
+  const cardIdsReady = useMemo(() => {
+    if (!migration.success) return false;
+    try {
+      backfillScanCardIds(resources.database);
+    } catch {
+      // Best effort: those scans just cannot be found by id until the next launch.
+    }
+    return true;
+  }, [migration.success, resources.database]);
+  const ready = migration.success && cardIdsReady;
+
   const value = useMemo<DatabaseContextValue>(
     () => ({
-      database: migration.success ? resources.database : null,
+      database: ready ? resources.database : null,
       error,
-      migrating: !migration.success && !error,
-      ready: migration.success,
+      migrating: !ready && !error,
+      ready,
       retry: onRetry,
-      status: error ? 'error' : migration.success ? 'ready' : 'migrating',
+      status: error ? 'error' : ready ? 'ready' : 'migrating',
     }),
-    [error, migration.success, onRetry, resources.database],
+    [error, onRetry, ready, resources.database],
   );
 
   return (
     <DatabaseContext.Provider value={value}>
       {error ? (
         <DatabaseInitializationView error={error} onRetry={onRetry} />
-      ) : migration.success ? (
+      ) : ready ? (
         children
       ) : (
         <DatabaseInitializationView error={null} onRetry={onRetry} />

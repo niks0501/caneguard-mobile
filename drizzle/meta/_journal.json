@@ -372,6 +372,13 @@
       "when": 1796223636971,
       "tag": "0052_scan_saved_for_report",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "6",
+      "when": 1796310850245,
+      "tag": "0053_scan_card_id",
+      "breakpoints": true
     }
   ]
 }

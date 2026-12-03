@@ -54,6 +54,7 @@ import m0049 from './0049_cane_truckload_cross_check.sql';
 import m0050 from './0050_detail_response_outcomes.sql';
 import m0051 from './0051_follow_up_case_rounds.sql';
 import m0052 from './0052_scan_saved_for_report.sql';
+import m0053 from './0053_scan_card_id.sql';
 
   export default {
     journal,
@@ -110,7 +111,8 @@ m0048,
 m0049,
 m0050,
 m0051,
-m0052
+m0052,
+m0053
     }
   }
   

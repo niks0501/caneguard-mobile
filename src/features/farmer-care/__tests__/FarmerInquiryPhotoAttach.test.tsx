@@ -3,7 +3,9 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 import { FARMER_COPY } from '@/constants/copy';
 import { FarmerInquiryPhotoAttach } from '@/features/farmer-care/components/FarmerInquiryPhotoAttach';
 import {
+  deleteUnsentFarmerInquiryPhoto,
   enqueueFarmerInquiryPhoto,
+  retryFarmerInquiryPhoto,
   type FarmerInquiryItem,
   type FarmerInquiryPhotoItem,
 } from '@/features/farmer-care/data/farmerCareRepository';
@@ -24,9 +26,13 @@ jest.mock('@/features/farmer-care/hooks/useFarmerCare', () => ({
 jest.mock('@/features/farmer-care/data/farmerCareRepository', () => ({
   ...jest.requireActual('@/features/farmer-care/data/farmerCareRepository'),
   enqueueFarmerInquiryPhoto: jest.fn(),
+  retryFarmerInquiryPhoto: jest.fn(),
+  deleteUnsentFarmerInquiryPhoto: jest.fn(),
 }));
 
 const enqueue = jest.mocked(enqueueFarmerInquiryPhoto);
+const retry = jest.mocked(retryFarmerInquiryPhoto);
+const dismiss = jest.mocked(deleteUnsentFarmerInquiryPhoto);
 
 const inquiry: FarmerInquiryItem = {
   id: 'req-1', scanRecordId: 'scan-1', scanChainId: 'scan-1', barangay: 'Aga', landmark: null, concern: null,
@@ -45,6 +51,8 @@ describe('FarmerInquiryPhotoAttach', () => {
     mockPhoto = null;
     mockSyncNow.mockReset();
     enqueue.mockReset();
+    retry.mockReset();
+    dismiss.mockReset();
   });
 
   it('offers to add a later Check again photo to an open request, saves it and sends it', async () => {
@@ -88,16 +96,52 @@ describe('FarmerInquiryPhotoAttach', () => {
     [{ syncStatus: 'synced' }, 'sent'],
     [{ syncStatus: 'failed', lastSyncErrorCode: 'PHOTO_LIMIT' }, 'limit'],
     [{ syncStatus: 'failed', lastSyncErrorCode: 'INQUIRY_CLOSED' }, 'closed'],
+    [{ syncStatus: 'failed', lastSyncErrorCode: 'INQUIRY_GONE' }, 'gone'],
     [{ syncStatus: 'failed', lastSyncErrorCode: 'IMAGE_MISSING' }, 'failed'],
   ] as const)('reads %j as "%s", in English and in Tagalog', async (state, key) => {
     mockPhoto = photo(state);
     await render(<FarmerInquiryPhotoAttach inquiry={inquiry} scanId="scan-2" />);
-    expect(screen.getByTestId('farmer-care.photo.status')).toHaveTextContent(FARMER_COPY.en.care.photo[key]);
+    expect(screen.getByTestId('farmer-care.photo.message')).toHaveTextContent(FARMER_COPY.en.care.photo[key]);
     expect(screen.queryByTestId('farmer-care.photo.add')).toBeNull();
     await screen.unmount();
 
     mockLanguage = 'tl';
     await render(<FarmerInquiryPhotoAttach inquiry={inquiry} scanId="scan-2" />);
-    expect(screen.getByTestId('farmer-care.photo.status')).toHaveTextContent(FARMER_COPY.tl.care.photo[key]);
+    expect(screen.getByTestId('farmer-care.photo.message')).toHaveTextContent(FARMER_COPY.tl.care.photo[key]);
+  });
+
+  it.each(['PHOTO_LIMIT', 'INQUIRY_CLOSED', 'INQUIRY_GONE'])(
+    'offers only Remove photo for the final refusal %s',
+    async (code) => {
+      mockPhoto = photo({ syncStatus: 'failed', lastSyncErrorCode: code });
+      await render(<FarmerInquiryPhotoAttach inquiry={inquiry} scanId="scan-2" />);
+
+      expect(screen.queryByTestId('farmer-care.photo.retry')).toBeNull();
+      await fireEvent.press(screen.getByTestId('farmer-care.photo.dismiss'));
+      expect(dismiss).toHaveBeenCalledWith({ mock: 'db' }, 'owner-1', 'p1');
+    },
+  );
+
+  it('offers Try again and Remove for another failure, and Try again sends it again', async () => {
+    mockPhoto = photo({ syncStatus: 'failed', lastSyncErrorCode: 'IMAGE_MISSING' });
+    retry.mockReturnValue(true);
+    await render(<FarmerInquiryPhotoAttach inquiry={inquiry} scanId="scan-2" />);
+
+    expect(screen.getByTestId('farmer-care.photo.retry')).toHaveTextContent(FARMER_COPY.en.care.photo.retry);
+    expect(screen.getByTestId('farmer-care.photo.dismiss')).toHaveTextContent(FARMER_COPY.en.care.photo.dismiss);
+    await fireEvent.press(screen.getByTestId('farmer-care.photo.retry'));
+
+    expect(retry).toHaveBeenCalledWith({ mock: 'db' }, 'owner-1', 'p1', expect.any(String));
+    expect(mockSyncNow).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows no buttons while the photo is waiting or already sent', async () => {
+    for (const syncStatus of ['pending', 'synced'] as const) {
+      mockPhoto = photo({ syncStatus });
+      await render(<FarmerInquiryPhotoAttach inquiry={inquiry} scanId="scan-2" />);
+      expect(screen.queryByTestId('farmer-care.photo.retry')).toBeNull();
+      expect(screen.queryByTestId('farmer-care.photo.dismiss')).toBeNull();
+      await screen.unmount();
+    }
   });
 });

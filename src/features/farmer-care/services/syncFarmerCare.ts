@@ -22,6 +22,7 @@ import {
   findFarmerInquiryPhotoSendCandidates,
   findFarmerInquirySendCandidates,
   listFarmerInquiries,
+  INQUIRY_GONE_CODE,
   markFarmerInquiryPhotoFailed,
   markFarmerInquiryPhotoSent,
   markFarmerInquiryPhotoSyncing,
@@ -397,6 +398,13 @@ async function sendOnePhoto(
     const refusal = error instanceof ApiHttpError && error.status === 409 ? readPhotoRefusal(error.body) : null;
     if (refusal) {
       markFarmerInquiryPhotoFailed(database, ownerIdentity, photo.id, refusal, at);
+      out.refused += 1;
+      return;
+    }
+    // The office accepted this request earlier (we hold its id), so the photo route exists; a 404
+    // now means the request itself is gone. It will never take the photo, so stop retrying.
+    if (error instanceof ApiHttpError && error.status === 404) {
+      markFarmerInquiryPhotoFailed(database, ownerIdentity, photo.id, INQUIRY_GONE_CODE, at);
       out.refused += 1;
       return;
     }

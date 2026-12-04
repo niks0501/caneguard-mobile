@@ -1438,7 +1438,8 @@ export type FarmerCopyBlock = {
     /** A later Check again photo added to a request the office already holds. */
     photo: {
       action: string; hint: string; pending: string; sent: string;
-      limit: string; closed: string; failed: string; addFailed: string;
+      limit: string; closed: string; gone: string; failed: string; addFailed: string;
+      retry: string; dismiss: string;
     };
     advisories: {
       heading: string;
@@ -2200,7 +2201,10 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         sent: 'Photo sent to the office.',
         limit: 'The office already has enough photos for this request, so this one was not added.',
         closed: 'The office has finished with this request, so this photo was not added.',
+        gone: 'The office no longer has this request, so this photo was not added.',
         failed: 'This photo could not be added.',
+        retry: 'Try again',
+        dismiss: 'Remove photo',
         addFailed: 'Could not save the photo. Try again.',
       },
       advisories: {
@@ -2961,7 +2965,10 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         sent: 'Naipadala na ang larawan sa opisina.',
         limit: 'Sapat na ang larawan ng opisina para sa hiling na ito, kaya hindi naidagdag ang isang ito.',
         closed: 'Tapos na ang opisina sa hiling na ito, kaya hindi naidagdag ang larawang ito.',
+        gone: 'Wala na sa opisina ang hiling na ito, kaya hindi naidagdag ang larawang ito.',
         failed: 'Hindi naidagdag ang larawang ito.',
+        retry: 'Subukan muli',
+        dismiss: 'Alisin ang larawan',
         addFailed: 'Hindi na-save ang larawan. Subukan muli.',
       },
       advisories: {

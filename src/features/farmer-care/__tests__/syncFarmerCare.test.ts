@@ -403,6 +403,19 @@ describe('syncFarmerCare follow-up photos', () => {
     expect(photo()).toMatchObject({ syncStatus: 'synced' });
   });
 
+  it('ends a photo as "request gone" when the office no longer has the request, and stops retrying', async () => {
+    queue();
+    api.submitPhoto.mockRejectedValue(new ApiHttpError(404, 'Not found'));
+    const result = await run();
+
+    expect(result).toMatchObject({ photosSent: 0, photosRefused: 1 });
+    expect(photo()).toMatchObject({ syncStatus: 'failed', lastSyncErrorCode: 'INQUIRY_GONE' });
+
+    clock += 900_000;
+    await run();
+    expect(api.submitPhoto).toHaveBeenCalledTimes(1);
+  });
+
   it('fails a photo whose saved file is gone without calling the office', async () => {
     queue();
     // The request goes out; only the follow-up photo's own file is missing.

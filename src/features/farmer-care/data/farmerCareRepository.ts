@@ -374,6 +374,10 @@ export interface FarmerInquiryPhotoItem {
 export const PHOTO_LIMIT_CODE = 'PHOTO_LIMIT';
 /** The office closed the request, so it takes no more photos. Never retried. */
 export const INQUIRY_CLOSED_CODE = 'INQUIRY_CLOSED';
+/** The office no longer has the request the photo was meant for (a 404 on a request it once accepted). */
+export const INQUIRY_GONE_CODE = 'INQUIRY_GONE';
+/** Refusals no retry can change: the farmer can only read them and dismiss the photo. */
+export const PERMANENT_PHOTO_REFUSALS: readonly string[] = [PHOTO_LIMIT_CODE, INQUIRY_CLOSED_CODE, INQUIRY_GONE_CODE];
 
 function toPhotoItem(row: FarmerInquiryPhotoRow): FarmerInquiryPhotoItem {
   return {
@@ -596,6 +600,29 @@ export function markFarmerInquiryPhotoFailed(
     .where(and(eq(farmerInquiryPhotos.id, id), eq(farmerInquiryPhotos.ownerIdentity, owner)))
     .run();
   emitSyncRecordsChanged();
+}
+
+/** A failed photo goes back in the queue for one more try. Only a failed one moves. */
+export function retryFarmerInquiryPhoto(
+  database: CaneGuardDatabase,
+  ownerIdentity: string,
+  id: string,
+  at: string,
+): boolean {
+  const owner = requireOwnerIdentity(ownerIdentity);
+  const result = database
+    .update(farmerInquiryPhotos)
+    .set({ syncStatus: 'pending', lastSyncErrorCode: null, updatedAt: at })
+    .where(
+      and(
+        eq(farmerInquiryPhotos.id, id),
+        eq(farmerInquiryPhotos.ownerIdentity, owner),
+        eq(farmerInquiryPhotos.syncStatus, 'failed'),
+      ),
+    )
+    .run();
+  emitSyncRecordsChanged();
+  return result.changes === 1;
 }
 
 /** Removes a photo that never reached the office. A sent one stays as the farmer's record. */

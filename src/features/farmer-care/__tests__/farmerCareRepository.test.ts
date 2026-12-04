@@ -14,6 +14,8 @@ import {
   markFarmerInquiryPhotoFailed,
   markFarmerInquiryPhotoSent,
   markFarmerInquiryPhotoSyncing,
+  deleteUnsentFarmerInquiryPhoto,
+  retryFarmerInquiryPhoto,
   findFarmerInquiryForChain,
   findFarmerInquirySendCandidates,
   listFarmerAdvisories,
@@ -249,6 +251,22 @@ describe('farmerCareRepository', () => {
       expect(listFarmerInquiryPhotos(database, FARMER_A)[0]).toMatchObject({ syncStatus: 'failed', lastSyncErrorCode: 'PHOTO_LIMIT' });
       markFarmerInquiryPhotoSent(database, FARMER_A, PHOTO_1, '2026-11-28T04:02:00.000Z');
       expect(listFarmerInquiryPhotos(database, FARMER_A)[0]).toMatchObject({ syncStatus: 'synced', lastSyncErrorCode: null });
+    });
+
+    it('puts only a failed photo back in the queue, and lets a failed one be removed', () => {
+      enqueue(REQ_1, FIRST);
+      enqueueFarmerInquiryPhoto(database, photoInput(PHOTO_1, AGAIN));
+      const at = '2026-11-28T04:05:00.000Z';
+      // A queued photo is not "failed": nothing to retry.
+      expect(retryFarmerInquiryPhoto(database, FARMER_A, PHOTO_1, at)).toBe(false);
+
+      markFarmerInquiryPhotoFailed(database, FARMER_A, PHOTO_1, 'IMAGE_MISSING', at);
+      expect(retryFarmerInquiryPhoto(database, FARMER_A, PHOTO_1, at)).toBe(true);
+      expect(listFarmerInquiryPhotos(database, FARMER_A)[0]).toMatchObject({ syncStatus: 'pending', lastSyncErrorCode: null });
+
+      markFarmerInquiryPhotoFailed(database, FARMER_A, PHOTO_1, 'INQUIRY_GONE', at);
+      expect(deleteUnsentFarmerInquiryPhoto(database, FARMER_A, PHOTO_1)).toBe(true);
+      expect(listFarmerInquiryPhotos(database, FARMER_A)).toEqual([]);
     });
 
     it('removes a request\'s photos with it, and with the whole local care record', () => {

@@ -7,9 +7,13 @@ import { Radius, Spacing, Typography } from '@/constants/theme';
 import { useCaneGuardDatabase } from '@/database/DatabaseProvider';
 import {
   INQUIRY_CLOSED_CODE,
+  INQUIRY_GONE_CODE,
+  PERMANENT_PHOTO_REFUSALS,
   PHOTO_LIMIT_CODE,
+  deleteUnsentFarmerInquiryPhoto,
   enqueueFarmerInquiryPhoto,
   isInquiryOpen,
+  retryFarmerInquiryPhoto,
   type FarmerInquiryItem,
 } from '@/features/farmer-care/data/farmerCareRepository';
 import { useFarmerCare, useInquiryPhoto } from '@/features/farmer-care/hooks/useFarmerCare';
@@ -80,6 +84,21 @@ export function FarmerInquiryPhotoAttach({
     );
   }
 
+  const retry = () => {
+    try {
+      if (retryFarmerInquiryPhoto(database, ownerIdentity, photo.id, new Date().toISOString())) void syncNow();
+    } catch {
+      // Nothing changed on the phone; the failed message and its buttons stay.
+    }
+  };
+  const dismiss = () => {
+    try {
+      deleteUnsentFarmerInquiryPhoto(database, ownerIdentity, photo.id);
+    } catch {
+      // Nothing changed on the phone; the failed message and its buttons stay.
+    }
+  };
+
   const message =
     photo.syncStatus === 'synced'
       ? copy.sent
@@ -88,7 +107,9 @@ export function FarmerInquiryPhotoAttach({
           ? copy.limit
           : photo.lastSyncErrorCode === INQUIRY_CLOSED_CODE
             ? copy.closed
-            : copy.failed
+            : photo.lastSyncErrorCode === INQUIRY_GONE_CODE
+              ? copy.gone
+              : copy.failed
         : copy.pending;
 
   return (
@@ -96,13 +117,28 @@ export function FarmerInquiryPhotoAttach({
       accessibilityLiveRegion="polite"
       style={[styles.status, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}
       testID="farmer-care.photo.status">
-      <Text style={[styles.hint, { color: theme.text }]}>{message}</Text>
+      <Text style={[styles.hint, { color: theme.text }]} testID="farmer-care.photo.message">
+        {message}
+      </Text>
+      {photo.syncStatus === 'failed' ? (
+        <View style={styles.actions}>
+          {PERMANENT_PHOTO_REFUSALS.includes(photo.lastSyncErrorCode ?? '') ? null : (
+            <AppButton testID="farmer-care.photo.retry" onPress={retry} leadingIcon="refresh-cw" variant="secondary">
+              {copy.retry}
+            </AppButton>
+          )}
+          <AppButton testID="farmer-care.photo.dismiss" onPress={dismiss} leadingIcon="trash-2" variant="secondary">
+            {copy.dismiss}
+          </AppButton>
+        </View>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   block: { gap: Spacing.sm },
+  actions: { gap: Spacing.sm, marginTop: Spacing.sm },
   hint: { ...Typography.caption },
   status: { borderWidth: 1, borderRadius: Radius.lg, padding: Spacing.md },
 });

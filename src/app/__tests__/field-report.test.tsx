@@ -3,7 +3,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { BackHandler, Linking, Platform } from 'react-native';
 
 import FieldReportScreen from '@/app/field-report';
-import { FIELD_SURVEY_COPY } from '@/constants/copy';
+import { FARMER_LINK_COPY, FIELD_SURVEY_COPY } from '@/constants/copy';
 import { buildWholePlotAffectedArea, subdividePlot } from '@/features/surveys/domain/plotSubdivision';
 import type { SurveyWaypoint } from '@/features/surveys/domain/fieldSurvey';
 import { clearReplacedReportSurveys, recordReplacedReportSurvey } from '@/features/surveys/services/reportSurveyHandoff';
@@ -610,6 +610,32 @@ describe('FieldReportScreen', () => {
 
     expect(mockSave).toHaveBeenCalledWith(
       expectFormValues({ farmerOrFarmOwnerName: '' }),
+    );
+  });
+
+  it('keeps the typed farmer name when Owner not known is switched on and off again', async () => {
+    await render(<FieldReportScreen />);
+    await goToStep(1);
+    await act(async () => {
+      fireEvent.changeText(
+        screen.getByTestId('field-report.farmer-name-input'),
+        'Maria Santos',
+      );
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('field-report.owner-unknown'));
+    });
+    expect(screen.getByTestId('field-report.farmer-name-input')).toHaveProp(
+      'value',
+      'Maria Santos',
+    );
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('field-report.owner-unknown'));
+    });
+    expect(screen.getByTestId('field-report.farmer-name-input')).toHaveProp('editable', true);
+    expect(screen.getByTestId('field-report.farmer-name-input')).toHaveProp(
+      'value',
+      'Maria Santos',
     );
   });
 
@@ -2310,11 +2336,15 @@ describe('FieldReportScreen', () => {
     expect(mockRefresh).toHaveBeenCalled();
   });
 
-  it('has no manual Save Draft button; one status line says entries are kept on the phone', async () => {
+  it('shows a visible Save draft button that keeps the draft; one status line says entries are kept on the phone', async () => {
     await render(<FieldReportScreen />);
     await act(async () => undefined);
 
-    expect(screen.queryByTestId('field-report.save-draft')).not.toBeOnTheScreen();
+    expect(screen.getByTestId('field-report.save-draft')).toBeOnTheScreen();
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('field-report.save-draft'));
+    });
+    expect(mockSave).toHaveBeenCalledTimes(1);
     expect(screen.getAllByText(/Drafts are not sent/)).toHaveLength(1);
     expect(screen.queryByTestId('field-report.authoring-status')).not.toBeOnTheScreen();
   });
@@ -3907,6 +3937,37 @@ describe('FieldReportScreen', () => {
       expect(mockSave).toHaveBeenCalledWith(
         expectFormValues({ barangay: 'Wawa', farmerOrFarmOwnerName: 'Maria Santos', ...LINKED }),
       );
+    });
+
+    it('removes the linked farmer and says so when the barangay is changed', async () => {
+      mockDraftState = {
+        ...mockDraftState,
+        data: draft({ barangay: 'Wawa', farmerOrFarmOwnerName: 'Maria Santos', ...LINKED }),
+      };
+      await render(
+        <ToastProvider>
+          <FieldReportScreen />
+        </ToastProvider>,
+      );
+      await goToStep(1);
+      expect(screen.getByTestId('field-report.farmer-link.chip')).toBeOnTheScreen();
+
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('field-report.barangay-input'));
+      });
+      await act(async () => {
+        fireEvent.changeText(screen.getByTestId('field-report.barangay-input-search'), 'Lumb');
+      });
+      await act(async () => {
+        fireEvent.press(screen.getByLabelText('Lumbangan'));
+      });
+
+      expect(screen.queryByTestId('field-report.farmer-link.chip')).not.toBeOnTheScreen();
+      expect(screen.getByTestId('app-toast')).toHaveTextContent(
+        FARMER_LINK_COPY.clearedOnBarangayChange(ANA.name),
+      );
+      // The typed name is the inspector's own words and stays.
+      expect(screen.getByTestId('field-report.farmer-name-input')).toHaveProp('value', 'Maria Santos');
     });
 
     it('sends no farmer fields when none was chosen', async () => {

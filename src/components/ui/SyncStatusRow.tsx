@@ -69,6 +69,8 @@ export function SyncStatusRow({ onPress, testID }: SyncStatusRowProps) {
     pendingCompletionsCount: completionsCount,
     pendingCount: sync.pendingCount,
     pendingReportsCount: reportsCount,
+    pendingAerialsCount: sync.pendingAerialsCount,
+    pendingAnswersCount: sync.pendingAnswersCount,
     pendingSurveysCount: surveysCount,
     sessionVerification,
   });

@@ -7,6 +7,7 @@ import { AppButton } from '@/components/ui/AppButton';
 import { BrandedScreenHeader } from '@/components/ui/BrandedScreenHeader';
 import { PUSH_COPY, type PushCategoryId } from '@/constants/copy';
 import { ComponentTokens, Spacing, Typography } from '@/constants/theme';
+import { useAuth } from '@/features/auth/hooks/useAuth';
 import { PUSH_CATEGORY_IDS } from '@/features/push/api/mobilePushApi';
 import { formatQuietTime, shiftQuietTime } from '@/features/push/domain/quietTime';
 import { useNotificationPreferences } from '@/features/push/hooks/useNotificationPreferences';
@@ -18,7 +19,14 @@ import { useOptionalLanguage } from '@/providers/LanguagePreferenceProvider';
 /** Settings → Notifications: which categories push, and quiet hours. In-app updates are always on. */
 export default function NotificationSettingsScreen() {
   const theme = useTheme();
-  const copy = PUSH_COPY[useOptionalLanguage()].settings;
+  const pushCopy = PUSH_COPY[useOptionalLanguage()];
+  const copy = pushCopy.settings;
+  const { user } = useAuth();
+  // A farmer sees only the categories that reach them, in farmer words.
+  const isFarmer = user?.role === 'farmer';
+  const visibleCategories = isFarmer
+    ? PUSH_CATEGORY_IDS.filter((id) => pushCopy.farmer.categories[id])
+    : PUSH_CATEGORY_IDS;
   const { change, preferences, reload, status } = useNotificationPreferences();
   const { permission, refreshPermission } = usePush();
 
@@ -84,14 +92,15 @@ export default function NotificationSettingsScreen() {
           <>
             <Text style={[styles.section, { color: theme.textSecondary }]}>{copy.categoriesSection}</Text>
             <View style={card}>
-              {PUSH_CATEGORY_IDS.map((id: PushCategoryId) => {
-                const title = copy.categories[id].title;
+              {visibleCategories.map((id: PushCategoryId) => {
+                const words = (isFarmer ? pushCopy.farmer.categories[id] : undefined) ?? copy.categories[id];
+                const title = words.title;
                 const pushOn = preferences.categories[id].push;
                 return (
                   <View key={id} style={[styles.categoryBlock, divider]} testID={`notification-settings.category.${id}`}>
                     <Text style={[styles.rowTitle, { color: theme.text }]}>{title}</Text>
                     <Text style={[styles.caption, { color: theme.textSecondary }]}>
-                      {copy.categories[id].description}
+                      {words.description}
                     </Text>
                     <View style={styles.switchRow}>
                       <Text style={[styles.switchLabel, { color: theme.textSecondary }]}>{copy.inAppAlwaysOn}</Text>

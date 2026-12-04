@@ -384,6 +384,26 @@ describe('RecordDetailsScreen', () => {
     expect(screen.getByLabelText('Bumalik')).toBeOnTheScreen();
   });
 
+  it.each([
+    ['en', 'Check again keeps a new photo of this plant for you to compare. Ask the office to look sends this scan to the office.'],
+    ['tl', 'Ang Suriin muli ay para ikumpara ang bagong larawan ng halamang ito. Ang Humingi ng tulong sa opisina ay nagpapadala ng scan na ito sa opisina.'],
+  ] as const)('tells a farmer in one line how Check again differs from asking the office (%s)', async (language, line) => {
+    mockLanguage = language;
+    jest.mocked(useAuth).mockReturnValue({
+      user: { uuid: SUBMITTER_ID, role: 'farmer' },
+    } as never);
+
+    await render(<RecordDetailsScreen />);
+
+    expect(screen.getByTestId('records.check-vs-ask')).toHaveTextContent(line);
+  });
+
+  it('does not show the Check again helper line to an inspector', async () => {
+    await render(<RecordDetailsScreen />);
+
+    expect(screen.queryByTestId('records.check-vs-ask')).not.toBeOnTheScreen();
+  });
+
   it('shows a farmer no send state and no inspector-only rows', async () => {
     jest.mocked(useAuth).mockReturnValue({
       user: { uuid: SUBMITTER_ID, role: 'farmer' },

@@ -101,7 +101,11 @@ const AttentionRow = memo(function AttentionRow({
   const theme = useTheme();
   const actionable = isActionableAttentionItem(item);
   const isDraft = item.kind === 'draft';
-  const supporting = isDraft ? item.place : item.place ? item.referenceCode : item.meta;
+  // An office detail request leads with what is asked ("Office needs 2 details") and the requested
+  // fields, not just the place, so the row says what to do before it is opened.
+  const isDetailRequest = item.kind === 'detail_request';
+  const placeLed = Boolean(item.place) && !isDetailRequest;
+  const supporting = isDraft ? item.place : placeLed ? item.referenceCode : item.meta;
   // The one meta line carries the tone: ordinary work whispers, an overdue visit
   // or an unsent report is a note.
   const metaColor = theme[SYNC_TONE_COLOR[item.tone ?? 'whisper']];
@@ -121,13 +125,13 @@ const AttentionRow = memo(function AttentionRow({
       ]}>
       <View style={styles.copy}>
         <Text numberOfLines={2} style={[styles.lead, { color: theme.text }]}>
-          {isDraft ? item.title : item.place ?? item.title}
+          {isDraft || isDetailRequest ? item.title : item.place ?? item.title}
         </Text>
-        <Text numberOfLines={2} style={[styles.detail, { color: item.place || isDraft ? metaColor : theme.textSecondary }]}>
-          {isDraft ? item.meta : item.place ? item.meta : item.message}
+        <Text numberOfLines={2} style={[styles.detail, { color: placeLed || isDraft ? metaColor : theme.textSecondary }]}>
+          {isDraft ? item.meta : placeLed ? item.meta : item.message}
         </Text>
         {supporting ? (
-          <Text numberOfLines={2} style={[styles.supporting, { color: item.place || isDraft ? theme.textSecondary : metaColor }]}>
+          <Text numberOfLines={2} style={[styles.supporting, { color: placeLed || isDraft ? theme.textSecondary : metaColor }]}>
             {supporting}
           </Text>
         ) : null}

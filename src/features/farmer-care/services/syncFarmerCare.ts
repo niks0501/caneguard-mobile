@@ -9,7 +9,9 @@ import {
   fetchFarmerInquiry,
   readInquiryLimit,
   readOpenInquiryUuid,
+  readPhotoRefusal,
   submitFarmerInquiry,
+  submitFarmerInquiryPhoto,
   type FarmerAdvisoriesResult,
   type FarmerInquirySubmission,
   type RemoteFarmerInquiry,
@@ -17,14 +19,21 @@ import {
 import {
   FARMER_INQUIRY_STALE_SYNCING_MS,
   applyFarmerInquiryRemoteState,
+  findFarmerInquiryPhotoSendCandidates,
   findFarmerInquirySendCandidates,
   listFarmerInquiries,
+  INQUIRY_GONE_CODE,
+  markFarmerInquiryPhotoFailed,
+  markFarmerInquiryPhotoSent,
+  markFarmerInquiryPhotoSyncing,
+  markFarmerInquiryPhotoWaiting,
   markFarmerInquiryFailed,
   markFarmerInquirySent,
   markFarmerInquirySyncing,
   markFarmerInquiryWaiting,
   replaceFarmerAdvisories,
   type FarmerInquiryItem,
+  type FarmerInquiryPhotoItem,
 } from '@/features/farmer-care/data/farmerCareRepository';
 import { ApiHttpError } from '@/features/shared/api/apiClient';
 import { INQUIRY_LIMIT_CODE } from '@/features/farmer-care/domain/farmerCareTypes';
@@ -37,6 +46,11 @@ import { SyncError, toSyncError } from '@/features/sync/errors/syncErrors';
 
 export interface FarmerCareApi {
   submit(submission: FarmerInquirySubmission, token: string): Promise<RemoteFarmerInquiry>;
+  submitPhoto(
+    remoteInquiryId: string,
+    image: { uri: string; mimeType: string },
+    token: string,
+  ): Promise<RemoteFarmerInquiry>;
   fetchInquiries(token: string): Promise<RemoteFarmerInquiry[]>;
   fetchInquiry(uuid: string, token: string): Promise<RemoteFarmerInquiry>;
   fetchAdvisories(token: string): Promise<FarmerAdvisoriesResult>;
@@ -44,6 +58,7 @@ export interface FarmerCareApi {
 
 const defaultApi: FarmerCareApi = {
   submit: submitFarmerInquiry,
+  submitPhoto: submitFarmerInquiryPhoto,
   fetchInquiries: fetchFarmerInquiries,
   fetchInquiry: fetchFarmerInquiry,
   fetchAdvisories: fetchFarmerAdvisories,
@@ -69,6 +84,10 @@ export interface SyncFarmerCareResult {
   sent: number;
   waiting: number;
   failed: number;
+  /** Follow-up photos the office accepted in this run. */
+  photosSent?: number;
+  /** Follow-up photos the office refused for good (limit reached or request closed). */
+  photosRefused?: number;
   /** The farmer's requests the office has now answered, newly seen in this run. */
   newlyAnswered: number;
   held: boolean;
@@ -110,6 +129,8 @@ export async function syncFarmerCare(options: SyncFarmerCareOptions): Promise<Sy
     sent: 0,
     waiting: 0,
     failed: 0,
+    photosSent: 0,
+    photosRefused: 0,
     newlyAnswered: 0,
     held: false,
     inquiryLimited: false,
@@ -198,6 +219,20 @@ export async function syncFarmerCare(options: SyncFarmerCareOptions): Promise<Sy
   }
 
   if (!inquiryStopped && !globalStopped) {
+    const photos = await sendFollowUpPhotos(database, ownerIdentity, token, api, now, {
+      imageExists,
+      prepareImage: options.prepareImage ?? prepareSubmissionImage,
+      persistImage: options.persistImage ?? persistSubmissionImageMetadata,
+    });
+    result.photosSent = photos.sent;
+    result.photosRefused = photos.refused;
+    result.waiting += photos.waiting;
+    result.failed += photos.failed;
+    if (photos.stopped) inquiryStopped = true;
+    if (photos.globalStop) globalStopped = true;
+  }
+
+  if (!inquiryStopped && !globalStopped) {
     result.newlyAnswered = await refreshRemoteState(database, ownerIdentity, token, api, now);
   }
   if (options.refreshAdvisories && !globalStopped && !advisoryHeld) {
@@ -228,16 +263,22 @@ function jitter(ms: number): number {
   return Math.round(ms + Math.random() * ms * 0.5);
 }
 
-async function buildSubmission(
+interface ScanPhotoDeps {
+  imageExists: (uri: string) => boolean;
+  prepareImage: typeof prepareSubmissionImage;
+  persistImage: typeof persistSubmissionImageMetadata;
+}
+
+/**
+ * The saved scan's photo in the form the office accepts: a >5 MB or HEIC photo is resized or
+ * re-encoded here instead of reaching the office and being refused for good with a 422.
+ */
+async function prepareScanPhoto(
   database: CaneGuardDatabase,
   ownerIdentity: string,
-  item: FarmerInquiryItem,
-  deps: {
-    imageExists: (uri: string) => boolean;
-    prepareImage: typeof prepareSubmissionImage;
-    persistImage: typeof persistSubmissionImageMetadata;
-  },
-): Promise<FarmerInquirySubmission> {
+  scanRecordId: string,
+  deps: ScanPhotoDeps,
+): Promise<{ uri: string; mimeType: string }> {
   const { imageExists } = deps;
   const scan = database
     .select({
@@ -251,7 +292,7 @@ async function buildSubmission(
       sourceWidth: scanRecords.sourceWidth,
     })
     .from(scanRecords)
-    .where(and(eq(scanRecords.id, item.scanRecordId), eq(scanRecords.ownerIdentity, ownerIdentity)))
+    .where(and(eq(scanRecords.id, scanRecordId), eq(scanRecords.ownerIdentity, ownerIdentity)))
     .get();
   if (!scan) {
     throw new SyncError('IMAGE_MISSING', 'The saved scan for this request is no longer on this phone.');
@@ -260,11 +301,9 @@ async function buildSubmission(
   if (!imageExists(uri)) {
     throw new SyncError('IMAGE_MISSING', 'The saved photo for this request is missing from this phone.');
   }
-  // Same preparation inspector reports get: a >5 MB or HEIC photo is resized/re-encoded here
-  // instead of reaching the office and being refused for good with a 422.
   const input: SubmissionImagePreparationInput = {
     ownerIdentity,
-    recordId: item.scanRecordId,
+    recordId: scanRecordId,
     sourceHeight: scan.sourceHeight,
     sourceMimeType: scan.imageMimeType ?? null,
     sourceSizeBytes: scan.imageSizeBytes ?? null,
@@ -274,15 +313,24 @@ async function buildSubmission(
     submissionImageSizeBytes: scan.submissionImageSizeBytes,
     submissionImageUri: scan.submissionImageUri,
   };
-  let prepared;
   try {
-    prepared = await deps.prepareImage(input);
+    const prepared = await deps.prepareImage(input);
     if (prepared.requiresPersistence) {
-      await deps.persistImage(database, item.scanRecordId, ownerIdentity, scan.managedImageUri, prepared.artifact);
+      await deps.persistImage(database, scanRecordId, ownerIdentity, scan.managedImageUri, prepared.artifact);
     }
+    return { uri: prepared.artifact.uri, mimeType: prepared.artifact.mimeType };
   } catch {
     throw new SyncError('INVALID_LOCAL_RECORD', 'The saved photo for this request could not be prepared for sending.');
   }
+}
+
+async function buildSubmission(
+  database: CaneGuardDatabase,
+  ownerIdentity: string,
+  item: FarmerInquiryItem,
+  deps: ScanPhotoDeps,
+): Promise<FarmerInquirySubmission> {
+  const image = await prepareScanPhoto(database, ownerIdentity, item.scanRecordId, deps);
   return {
     clientUuid: item.id,
     barangay: item.barangay,
@@ -291,8 +339,89 @@ async function buildSubmission(
     scanChainId: item.scanChainId,
     aiLabel: item.aiLabel,
     aiConfidencePercent: item.aiConfidencePercent,
-    image: { uri: prepared.artifact.uri, mimeType: prepared.artifact.mimeType },
+    image,
   };
+}
+
+/**
+ * Sends the follow-up photos the farmer added to requests the office already holds. A photo the
+ * office will never take (it has its two already, or the request is closed) ends as a plain
+ * "not added" the farmer can read; a throttle or lost signal leaves it queued, calmly.
+ */
+async function sendFollowUpPhotos(
+  database: CaneGuardDatabase,
+  ownerIdentity: string,
+  token: string,
+  api: FarmerCareApi,
+  now: () => number,
+  deps: ScanPhotoDeps,
+): Promise<{ sent: number; refused: number; waiting: number; failed: number; stopped: boolean; globalStop: boolean }> {
+  const out = { sent: 0, refused: 0, waiting: 0, failed: 0, stopped: false, globalStop: false };
+  const candidates = findFarmerInquiryPhotoSendCandidates(database, ownerIdentity, { nowMs: now() });
+  for (const { photo, remoteInquiryId } of candidates) {
+    if (out.stopped || out.globalStop) break;
+    const attemptedAt = new Date(now()).toISOString();
+    const staleBefore = new Date(now() - FARMER_INQUIRY_STALE_SYNCING_MS).toISOString();
+    if (!markFarmerInquiryPhotoSyncing(database, ownerIdentity, photo.id, attemptedAt, staleBefore)) continue;
+    await sendOnePhoto(database, ownerIdentity, token, api, now, deps, photo, remoteInquiryId, out);
+  }
+  return out;
+}
+
+async function sendOnePhoto(
+  database: CaneGuardDatabase,
+  ownerIdentity: string,
+  token: string,
+  api: FarmerCareApi,
+  now: () => number,
+  deps: ScanPhotoDeps,
+  photo: FarmerInquiryPhotoItem,
+  remoteInquiryId: string,
+  out: { sent: number; refused: number; waiting: number; failed: number; stopped: boolean; globalStop: boolean },
+): Promise<void> {
+  const attemptedAt = new Date(now()).toISOString();
+  let image: { uri: string; mimeType: string };
+  try {
+    image = await prepareScanPhoto(database, ownerIdentity, photo.scanRecordId, deps);
+  } catch (error: unknown) {
+    const code = error instanceof SyncError ? error.code : 'INVALID_LOCAL_RECORD';
+    markFarmerInquiryPhotoFailed(database, ownerIdentity, photo.id, code, attemptedAt);
+    out.failed += 1;
+    return;
+  }
+  try {
+    await api.submitPhoto(remoteInquiryId, image, token);
+    markFarmerInquiryPhotoSent(database, ownerIdentity, photo.id, new Date(now()).toISOString());
+    out.sent += 1;
+  } catch (error: unknown) {
+    const at = new Date(now()).toISOString();
+    const refusal = error instanceof ApiHttpError && error.status === 409 ? readPhotoRefusal(error.body) : null;
+    if (refusal) {
+      markFarmerInquiryPhotoFailed(database, ownerIdentity, photo.id, refusal, at);
+      out.refused += 1;
+      return;
+    }
+    // The office accepted this request earlier (we hold its id), so the photo route exists; a 404
+    // now means the request itself is gone. It will never take the photo, so stop retrying.
+    if (error instanceof ApiHttpError && error.status === 404) {
+      markFarmerInquiryPhotoFailed(database, ownerIdentity, photo.id, INQUIRY_GONE_CODE, at);
+      out.refused += 1;
+      return;
+    }
+    const syncError = toSyncError(error, { endpoint: 'report' });
+    if (isLater(syncError)) {
+      markFarmerInquiryPhotoWaiting(database, ownerIdentity, photo.id, syncError.code, at);
+      out.waiting += 1;
+      if (syncError.retryAfterMs) {
+        inquiryHoldsUntilMs.set(ownerIdentity, now() + jitter(syncError.retryAfterMs));
+      }
+      out.stopped = true;
+      if (isGlobalStop(syncError)) out.globalStop = true;
+    } else {
+      markFarmerInquiryPhotoFailed(database, ownerIdentity, photo.id, syncError.code, at);
+      out.failed += 1;
+    }
+  }
 }
 
 async function refreshRemoteState(

@@ -1,4 +1,5 @@
 import { Feather } from '@expo/vector-icons';
+import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
@@ -10,7 +11,10 @@ import {
   getBatchSendOutcome,
   getConnectionLabel,
   getConnectionTone,
+  formatPendingSummary,
+  formatRetryCountdown,
   isServerUnavailable,
+  retryHoldSecondsLeft,
   SYNC_TONE_COLOR,
 } from '@/features/sync/utils/syncStatusCopy';
 import { useTheme } from '@/hooks/use-theme';
@@ -20,6 +24,32 @@ export function SyncStatusPanel({ showAction = true }: { showAction?: boolean } 
   const theme = useTheme();
   const { showToast } = useToast();
   const sync = useSync();
+  // While the office asks the phone to wait, count down live instead of showing a vague retry note.
+  const holdUntilMs = sync.retryHoldUntilMs ?? null;
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!holdUntilMs || holdUntilMs <= Date.now()) return undefined;
+    const tick = () => {
+      const now = Date.now();
+      setNowMs(now);
+      if (now >= holdUntilMs) clearInterval(timer);
+    };
+    const first = setTimeout(tick, 0);
+    const timer = setInterval(tick, 1000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
+  }, [holdUntilMs]);
+  const holdSeconds = sync.pendingCount > 0 ? retryHoldSecondsLeft(holdUntilMs, nowMs) : null;
+  const savedWork = formatPendingSummary(
+    sync.pendingCount,
+    sync.pendingReportsCount,
+    sync.pendingCompletionsCount,
+    sync.pendingSurveysCount,
+    sync.pendingAerialsCount,
+    sync.pendingAnswersCount,
+  );
 
   const runSend = async (send: () => Promise<SyncBatchResult | null>) => {
     try {
@@ -74,12 +104,19 @@ export function SyncStatusPanel({ showAction = true }: { showAction?: boolean } 
         <Feather name={icon} size={20} color={iconColor} />
         <View style={styles.copy}>
           <Text style={[styles.title, { color: theme.primaryDark }]}>
-            Report status
+            Saved work
           </Text>
           <Text style={[styles.summary, { color: theme.textSecondary }]}>
-            {connectionLabel} · {sync.pendingCount} waiting to send
+            {connectionLabel} · {savedWork}
             {sync.isSyncing ? ' · Sending' : ''}
           </Text>
+          {holdSeconds !== null && !sync.isSyncing ? (
+            <Text
+              testID="sync.retry-countdown"
+              style={[styles.summary, { color: theme.textSecondary }]}>
+              {`Retrying in ${formatRetryCountdown(holdSeconds)}. Your saved work stays on this phone.`}
+            </Text>
+          ) : null}
         </View>
       </View>
       {sync.lastSuccessfulSyncAt ? (
@@ -102,7 +139,7 @@ export function SyncStatusPanel({ showAction = true }: { showAction?: boolean } 
           }
           leadingIcon="refresh-cw"
           accessibilityLabel={
-            sync.isSyncing ? 'Sending saved reports' : 'Send reports now'
+            sync.isSyncing ? 'Sending saved work' : 'Send saved work now'
           }>
           {sync.isSyncing ? 'Sending...' : 'Send Now'}
         </AppButton>
@@ -112,7 +149,7 @@ export function SyncStatusPanel({ showAction = true }: { showAction?: boolean } 
         onPress={() => void handleSendAllAgain()}
         disabled={sync.isSyncing || sync.isOnline !== true}
         leadingIcon="send"
-        accessibilityLabel="Send all saved reports again">
+        accessibilityLabel="Send all saved work again">
         Send all again
       </AppButton>
     </View>

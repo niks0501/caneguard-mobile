@@ -17,6 +17,7 @@ import {
   type FarmerCopyBlock,
 } from '@/constants/copy';
 import { farmerAuthErrorMessage } from '@/features/auth/authErrorCopy';
+import { FarmerGraceSignInButton } from '@/features/auth/components/FarmerGraceSignInButton';
 import { useLanguagePreference } from '@/providers/LanguagePreferenceProvider';
 
 export function AccountSecurityScreen() {
@@ -122,7 +123,7 @@ export function AccountSecurityScreen() {
           { backgroundColor: theme.surfaceMuted, borderColor: theme.border },
         ]}>
         <Text style={[styles.identityName, { color: theme.primaryDark }]}>
-          {session?.user.name ?? screenCopy.fallbackName}
+          {session?.user.name ?? (isFarmer ? screenCopy.fallbackName : 'Field Inspector')}
         </Text>
         <Text style={[styles.identityEmail, { color: theme.textSecondary }]}>
           {session?.user.email ?? screenCopy.fallbackEmail}
@@ -155,6 +156,7 @@ export function AccountSecurityScreen() {
               ? screenCopy.offlineAccessGrace
               : screenCopy.offlineAccessOn}
           </Text>
+          {farmerOfflineGrace ? <FarmerGraceSignInButton copy={languageCopy.offlineStatus} testID="account-security.grace-sign-in" /> : null}
         </View>
       </View>
 
@@ -248,6 +250,7 @@ export function AccountSecurityScreen() {
         openTestID="account-security.open-change-password"
         openLabel={screenCopy.openChangePassword}
         onOpen={() => router.push('/account-password')}
+        disabledNote={farmerOfflineGrace ? languageCopy.offlineStatus.needsSignIn : undefined}
       />
 
       <SecurityRow
@@ -258,6 +261,7 @@ export function AccountSecurityScreen() {
         openTestID="account-security.open-change-email"
         openLabel={screenCopy.openChangeEmail}
         onOpen={() => router.push('/account-email')}
+        disabledNote={farmerOfflineGrace ? languageCopy.offlineStatus.needsSignIn : undefined}
       />
 
       <SecurityRow
@@ -266,6 +270,7 @@ export function AccountSecurityScreen() {
         openTestID="account-security.open-enroll-device"
         openLabel={screenCopy.openDeviceEnrollment}
         onOpen={() => router.push('/account-device-enrollment')}
+        disabledNote={farmerOfflineGrace ? languageCopy.offlineStatus.needsSignIn : undefined}
       />
     </ScreenContainer>
   );
@@ -273,37 +278,45 @@ export function AccountSecurityScreen() {
 
 function SecurityRow({
   description,
+  disabledNote,
   onOpen,
   openLabel,
   openTestID,
   title,
 }: {
   description: string;
+  /** Set while the row cannot work (an offline-grace farmer has no server token): the row is inert and says why. */
+  disabledNote?: string;
   onOpen: () => void;
   openLabel: string;
   openTestID: string;
   title: string;
 }) {
   const theme = useTheme();
+  const disabled = disabledNote !== undefined;
   return (
     <Pressable
       testID={openTestID}
       accessibilityRole="button"
       accessibilityLabel={openLabel}
+      accessibilityHint={disabledNote}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
       onPress={onOpen}
       style={({ pressed }) => [
         styles.row,
         styles.pressableRow,
         { backgroundColor: theme.surfaceElevated, borderColor: theme.border },
-        pressed && styles.pressed,
+        disabled && styles.disabled,
+        pressed && !disabled && styles.pressed,
       ]}>
       <View style={styles.rowCopy}>
         <Text style={[styles.rowTitle, { color: theme.primaryDark }]}>{title}</Text>
         <Text style={[styles.rowDescription, { color: theme.textSecondary }]}>
-          {description}
+          {disabledNote ?? description}
         </Text>
       </View>
-      <Feather name="chevron-right" size={20} color={theme.textSecondary} />
+      {disabled ? null : <Feather name="chevron-right" size={20} color={theme.textSecondary} />}
     </Pressable>
   );
 }
@@ -416,5 +429,6 @@ const styles = StyleSheet.create({
   rowDescription: {
     ...Typography.bodySmall,
   },
+  disabled: { opacity: 0.6 },
   pressed: { opacity: 0.74 },
 });

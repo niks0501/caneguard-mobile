@@ -19,6 +19,8 @@ let mockInspectorWorkWaiting = false;
 let mockLanguage: 'en' | 'tl' = 'en';
 let mockSyncError: string | null = null;
 let mockIsSyncing = false;
+let mockFarmerGrace = false;
+const mockLogout = jest.fn(async () => ({ localClearFailed: false, remoteRevocationFailed: false }));
 const mockMarkRead = jest.fn(async () => undefined);
 let mockUnreadCount = 0;
 const mockOpenOfficeUpdates = jest.fn();
@@ -44,6 +46,8 @@ jest.mock('@/features/activity/hooks/useHomeAttention', () => ({
 }));
 jest.mock('@/features/auth/hooks/useAuth', () => ({
   useAuth: () => ({
+    farmerOfflineGrace: mockFarmerGrace,
+    logout: mockLogout,
     sessionVerification: mockSessionVerification,
     user: {
       email: 'ari@example.test',
@@ -101,6 +105,7 @@ describe('HomeScreen by role (P1-5)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockRole = 'farmer';
+    mockFarmerGrace = false;
     mockCapabilities = [];
     mockLanguage = 'en';
     mockPendingCount = 3;
@@ -118,6 +123,22 @@ describe('HomeScreen by role (P1-5)', () => {
         title: 'Field visit for CG-1',
       },
     ];
+  });
+
+  it('gives a farmer in offline grace a direct Sign in, in Tagalog too', async () => {
+    mockFarmerGrace = true;
+    mockLanguage = 'tl';
+    await render(<HomeScreen />);
+
+    expect(screen.getByTestId('home.farmer-offline-grace')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByTestId('home.farmer-grace-sign-in'));
+    expect(mockLogout).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Mag-sign in')).toBeOnTheScreen();
+  });
+
+  it('shows no Sign in button when the farmer is not in offline grace', async () => {
+    await render(<HomeScreen />);
+    expect(screen.queryByTestId('home.farmer-grace-sign-in')).toBeNull();
   });
 
   // Proves: farmer Home hides Measure a plot and the visits/office glance.

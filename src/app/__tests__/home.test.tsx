@@ -137,6 +137,11 @@ describe('HomeScreen', () => {
     expect(screen.getByTestId('home.primary-action')).toHaveTextContent('Magsimula ng pag-scan');
     expect(screen.getByTestId('home.disease-reference')).toHaveTextContent('Gabay sa bukid');
     expect(screen.getByTestId('home.signs')).toHaveTextContent(/Kilalanin ang mga palatandaan/);
+    // Names and signs come from the Tagalog guide, RSSI included, not the English labels.
+    expect(screen.getByTestId('home.sign.rust')).toHaveTextContent(/^Kalawang/);
+    expect(screen.getByTestId('home.sign.healthy')).toHaveTextContent(/^Malusog/);
+    expect(screen.getByTestId('home.sign.rssi')).toHaveTextContent(/^RSSIInsektong may pulang guhit/);
+    expect(screen.getByTestId('home.sign.mosaic')).not.toHaveTextContent(/Reference photo/);
     expect(screen.getByTestId('home.greeting')).toHaveTextContent(/^Magandang/);
   });
 
@@ -412,7 +417,7 @@ describe('HomeScreen', () => {
     expect(mockRouterPush).toHaveBeenLastCalledWith('/scan');
   });
 
-  it('shows all four signs with a reference-photo cue and opens each entry', async () => {
+  it('shows all five signs, RSSI included, with a reference-photo cue and opens each entry', async () => {
     await render(<HomeScreen />);
 
     for (const [id, name] of [
@@ -420,6 +425,7 @@ describe('HomeScreen', () => {
       ['mosaic', 'Mosaic'],
       ['rust', 'Rust'],
       ['smut', 'Smut'],
+      ['rssi', 'RSSI'],
     ] as const) {
       const card = screen.getByTestId(`home.sign.${id}`);
       const cardScreen = within(card);
@@ -441,7 +447,8 @@ describe('HomeScreen', () => {
     await render(<HomeScreen />);
 
     expect(screen.getByText('Know the signs')).toBeOnTheScreen();
-    expect(screen.getAllByText('Reference photo')).toHaveLength(4);
+    expect(screen.getAllByText('Reference photo')).toHaveLength(5);
+    expect(screen.getByText('Red-striped insects')).toBeOnTheScreen();
     expect(screen.getByText('Even green leaves')).toBeOnTheScreen();
     expect(screen.getByText('Pale green mottling')).toBeOnTheScreen();
     expect(screen.getByText('Orange pustules beneath')).toBeOnTheScreen();
@@ -640,6 +647,21 @@ describe('HomeScreen', () => {
 
     expect(screen.getByTestId('home.office-updates-pill')).toBeOnTheScreen();
     expect(screen.getByText('3 office updates')).toBeOnTheScreen();
+  });
+
+  it('shows the pill again for one new update after the dismissed updates were read', async () => {
+    mockUnreadCount = 3;
+    const view = await render(<HomeScreen />);
+    await fireEvent.press(screen.getByTestId('home.office-updates-pill.dismiss'));
+    expect(screen.queryByTestId('home.office-updates-pill')).not.toBeOnTheScreen();
+
+    // Everything was read elsewhere, then a single new update arrives: 1 is below the old dismissed 3.
+    mockUnreadCount = 0;
+    await view.rerender(<HomeScreen />);
+    mockUnreadCount = 1;
+    await view.rerender(<HomeScreen />);
+
+    expect(screen.getByTestId('home.office-updates-pill')).toBeOnTheScreen();
   });
 });
 

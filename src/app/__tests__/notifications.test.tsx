@@ -11,6 +11,8 @@ import {
 import type { NotificationDestination } from '@/features/notifications/services/resolveNotificationDestination';
 
 let mockLanguage: 'en' | 'tl' = 'en';
+// The push card reads the signed-in role to word itself for a farmer; these tests render no AuthProvider.
+jest.mock('@/features/auth/hooks/useAuth', () => ({ useAuth: () => ({ user: { role: 'inspector' } }) }));
 let mockCloneCopy = false;
 jest.mock('@/providers/LanguagePreferenceProvider', () => ({
   useFarmerCopy: () => {

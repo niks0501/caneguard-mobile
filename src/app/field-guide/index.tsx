@@ -9,32 +9,20 @@ import { Pill } from '@/components/ui/Pill';
 import { ReferenceMedia } from '@/components/ui/ReferenceMedia';
 import { SectionHeading } from '@/components/ui/SectionHeading';
 import { ComponentTokens, Layout, Radius, Spacing, Typography } from '@/constants/theme';
-import {
-  FIELD_GUIDE_EDUCATION_DISCLAIMER,
-  FIELD_GUIDE_APP_CAN_CHECK,
-  FIELD_GUIDE_APP_CANNOT_CHECK,
-  FIELD_GUIDE_INTRO,
-  FIELD_GUIDE_TITLE,
-} from '@/constants/copy';
+import { FIELD_GUIDE_UI, type FieldGuideUiCopy } from '@/constants/copy';
 import { fieldGuideEntriesForCategory } from '@/features/field-guide/constants/fieldGuideEntries';
 import { FIELD_GUIDE_PILL_VARIANTS } from '@/features/field-guide/constants/fieldGuidePillVariants';
 import {
   FIELD_GUIDE_CATEGORY_ORDER,
-  type FieldGuideCategory,
   type FieldGuideEntry,
 } from '@/features/field-guide/domain/fieldGuideTypes';
 import { useTheme } from '@/hooks/use-theme';
+import { useOptionalLanguage } from '@/providers/LanguagePreferenceProvider';
 
-const CATEGORY_HEADINGS: Record<FieldGuideCategory, string> = {
-  healthy: 'Baseline',
-  disease: 'Diseases',
-  pest: 'Pests',
-};
-
-function appCheckLine(entry: FieldGuideEntry): string {
+function appCheckLine(entry: FieldGuideEntry, ui: FieldGuideUiCopy): string {
   return entry.detectableByApp && entry.modelLabel !== null
-    ? FIELD_GUIDE_APP_CAN_CHECK
-    : FIELD_GUIDE_APP_CANNOT_CHECK;
+    ? ui.appCanCheck
+    : ui.appCannotCheck;
 }
 
 /**
@@ -61,6 +49,8 @@ function entryPhoto(entry: FieldGuideEntry): number | undefined {
  */
 export default function FieldGuideIndexScreen() {
   const theme = useTheme();
+  const language = useOptionalLanguage();
+  const ui = FIELD_GUIDE_UI[language];
 
   return (
     <SafeAreaView
@@ -68,7 +58,7 @@ export default function FieldGuideIndexScreen() {
       style={[styles.safe, { backgroundColor: theme.background }]}
       testID="field-guide.screen">
       <View style={styles.root}>
-        <BrandedScreenHeader title={FIELD_GUIDE_TITLE} variant="plain" />
+        <BrandedScreenHeader title={ui.title} variant="plain" />
 
         <ScrollView
           contentContainerStyle={styles.scrollContent}
@@ -78,23 +68,23 @@ export default function FieldGuideIndexScreen() {
               <View style={styles.introHeading}>
                 <Feather name="book-open" size={20} color={theme.primary} />
                 <Text style={[styles.eyebrow, { color: theme.textSecondary }]}>
-                  OBSERVATIONAL GUIDE
+                  {ui.eyebrow}
                 </Text>
               </View>
-              <Text style={[styles.introText, { color: theme.text }]}>{FIELD_GUIDE_INTRO}</Text>
+              <Text style={[styles.introText, { color: theme.text }]}>{ui.intro}</Text>
               <View
                 style={[
                   styles.disclaimerBox,
                   { backgroundColor: theme.surfaceMuted, borderColor: theme.border },
                 ]}>
                 <Text style={[styles.disclaimerText, { color: theme.textSecondary }]}>
-                  {FIELD_GUIDE_EDUCATION_DISCLAIMER}
+                  {ui.disclaimer}
                 </Text>
               </View>
             </Card>
 
             {FIELD_GUIDE_CATEGORY_ORDER.map((category) => {
-              const entries = fieldGuideEntriesForCategory(category);
+              const entries = fieldGuideEntriesForCategory(category, language);
               if (entries.length === 0) {
                 return null;
               }
@@ -103,13 +93,13 @@ export default function FieldGuideIndexScreen() {
                 <View key={category} style={styles.section}>
                   <SectionHeading
                     testID={`field-guide.section.${category}`}
-                    title={CATEGORY_HEADINGS[category]}
+                    title={ui.categoryHeadings[category]}
                   />
                   <View style={styles.list}>
                     {entries.map((entry) => (
                       <Card
                         key={entry.id}
-                        accessibilityLabel={`Open the ${entry.displayName} field guide entry`}
+                        accessibilityLabel={ui.openEntryLabel(entry.displayName)}
                         onPress={() => router.push(`/field-guide/${entry.id}`)}
                         style={styles.card}
                         testID={`field-guide.entry.${entry.id}`}>
@@ -119,7 +109,7 @@ export default function FieldGuideIndexScreen() {
                             variant={FIELD_GUIDE_PILL_VARIANTS[entry.id]}
                           />
                           <Text style={[styles.cardCheck, { color: theme.textSecondary }]}>
-                            {appCheckLine(entry)}
+                            {appCheckLine(entry, ui)}
                           </Text>
                         </View>
 

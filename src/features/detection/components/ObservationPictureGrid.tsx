@@ -27,11 +27,19 @@ type Props = {
   options: readonly GridOption[];
   selected: ChecklistObservationId | null;
   onSelect: (id: ChecklistObservationId) => void;
+  /** Short names under the pictures in the reader's language; English when omitted. */
+  names?: Readonly<Record<GridOption['id'], string>>;
   /** Shows the tiles but ignores taps, e.g. while the photo is still being checked. */
   disabled?: boolean;
 };
 
-export function ObservationPictureGrid({ options, selected, onSelect, disabled = false }: Props) {
+export function ObservationPictureGrid({
+  options,
+  selected,
+  onSelect,
+  names = SCAN_PICTURE_NAMES,
+  disabled = false,
+}: Props) {
   const theme = useTheme();
 
   return (
@@ -69,7 +77,7 @@ export function ObservationPictureGrid({ options, selected, onSelect, disabled =
               ) : null}
             </View>
             <Text style={[styles.name, { color: theme.text }]}>
-              {SCAN_PICTURE_NAMES[option.id]}
+              {names[option.id]}
             </Text>
             {option.id === 'rssi' ? (
               <Text style={[styles.description, { color: theme.textSecondary }]}>

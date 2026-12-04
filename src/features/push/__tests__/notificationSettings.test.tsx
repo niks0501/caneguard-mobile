@@ -15,8 +15,12 @@ const mockShowToast = jest.fn();
 let mockPermission: { canAskAgain: boolean; status: string } | null;
 let mockOnline: boolean | null;
 
+let mockUserRole: string | undefined;
 jest.mock('@/features/auth/hooks/useAuth', () => ({
-  useAuth: () => ({ session: { token: 't', user: { uuid: 'owner-1' } } }),
+  useAuth: () => ({
+    session: { token: 't', user: { uuid: 'owner-1' } },
+    user: mockUserRole ? { role: mockUserRole } : undefined,
+  }),
 }));
 jest.mock('@/components/ui/Toast', () => ({ useToast: () => ({ showToast: mockShowToast }) }));
 jest.mock('@/features/net/reconnectCoordinator', () => ({
@@ -61,6 +65,7 @@ async function open() {
 const pushSwitch = (id: string) => screen.getByTestId(`notification-settings.push.${id}`);
 
 beforeEach(() => {
+  mockUserRole = undefined;
   mockStore.clear();
   mockPermission = { canAskAgain: true, status: 'granted' };
   mockOnline = true;
@@ -76,6 +81,30 @@ describe('notification settings screen', () => {
     const inApp = screen.getByLabelText('Action needed in the app: always on');
     expect(inApp.props.accessibilityState).toMatchObject({ checked: true, disabled: true });
     expect(pushSwitch('update').props.accessibilityRole).toBe('switch');
+  });
+
+  it('shows a farmer only advice and replies, in farmer words, with no field-visit wording', async () => {
+    mockUserRole = 'farmer';
+    await open();
+    expect(screen.getByTestId('notification-settings.category.advisory')).toBeTruthy();
+    expect(screen.getByTestId('notification-settings.category.update')).toBeTruthy();
+    expect(screen.queryByTestId('notification-settings.category.action_needed')).toBeNull();
+    expect(screen.queryByTestId('notification-settings.category.reminder')).toBeNull();
+    expect(screen.getByText('Advice')).toBeTruthy();
+    expect(screen.getByText("The office's replies and changes to your requests")).toBeTruthy();
+    expect(screen.queryByText(/field visit|follow-up|assignment/i)).toBeNull();
+    // Hidden categories are not touched; the visible switch still saves.
+    mockPatch.mockResolvedValue(PREFS);
+    await fireEvent(pushSwitch('update'), 'valueChange', true);
+    expect(mockPatch).toHaveBeenCalledWith('t', { categories: { update: { push: true } } });
+  });
+
+  it('keeps all four categories for an inspector', async () => {
+    mockUserRole = 'inspector';
+    await open();
+    for (const id of ['action_needed', 'advisory', 'update', 'reminder']) {
+      expect(screen.getByTestId(`notification-settings.category.${id}`)).toBeTruthy();
+    }
   });
 
   it('applies a change optimistically and keeps the server answer', async () => {

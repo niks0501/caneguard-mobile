@@ -1,5 +1,12 @@
 import { apiRequest } from '@/features/shared/api/apiClient';
-import { buildFarmerInquiryForm, fetchFarmerInquiry, readInquiryLimit } from '@/features/farmer-care/api/farmerCareApi';
+import {
+  buildFarmerInquiryForm,
+  buildFarmerInquiryPhotoForm,
+  fetchFarmerInquiry,
+  readInquiryLimit,
+  readPhotoRefusal,
+  submitFarmerInquiryPhoto,
+} from '@/features/farmer-care/api/farmerCareApi';
 
 jest.mock('@/features/shared/api/apiClient', () => ({
   ...jest.requireActual('@/features/shared/api/apiClient'),
@@ -59,3 +66,33 @@ describe('farmer inquiry submission', () => {
     expect(readInquiryLimit(null)).toBeNull();
   });
 });
+
+describe('farmer inquiry follow-up photo', () => {
+  beforeEach(() => request.mockReset());
+
+  it('puts the photo in the "photo" field', () => {
+    const form = buildFarmerInquiryPhotoForm({ uri: 'file:///x.jpg', mimeType: 'image/jpeg' }, () => new Blob(['x']));
+    expect(form.get('photo')).toBeTruthy();
+    expect(form.get('photos[]')).toBeNull();
+  });
+
+  it('posts to the request\'s photos endpoint with the token and returns the request', async () => {
+    request.mockResolvedValueOnce(inquiryWith([]));
+    const form = new FormData();
+    const result = await submitFarmerInquiryPhoto('inq-1', { uri: 'file:///x.jpg', mimeType: 'image/jpeg' }, 'tok', form);
+
+    expect(request).toHaveBeenCalledWith(
+      '/api/v1/mobile/farmer/inquiries/inq-1/photos',
+      expect.objectContaining({ method: 'POST', token: 'tok', body: form }),
+    );
+    expect(result.remoteId).toBe('inq-1');
+  });
+
+  it('reads only the two permanent refusals from a 409 body', () => {
+    expect(readPhotoRefusal({ code: 'PHOTO_LIMIT' })).toBe('PHOTO_LIMIT');
+    expect(readPhotoRefusal({ code: 'INQUIRY_CLOSED' })).toBe('INQUIRY_CLOSED');
+    expect(readPhotoRefusal({ code: 'INQUIRY_ALREADY_OPEN' })).toBeNull();
+    expect(readPhotoRefusal(null)).toBeNull();
+  });
+});
+

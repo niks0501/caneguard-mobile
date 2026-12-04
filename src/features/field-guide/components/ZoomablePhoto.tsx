@@ -4,9 +4,10 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 
 import { Spacing, Typography } from '@/constants/theme';
-import { FIELD_GUIDE_PHOTO_VIEWER_RESET } from '@/constants/copy';
+import { FIELD_GUIDE_UI } from '@/constants/copy';
 import { photoPanBounds } from '@/features/field-guide/domain/photoPanBounds';
 import { useTheme } from '@/hooks/use-theme';
+import { useOptionalLanguage } from '@/providers/LanguagePreferenceProvider';
 
 const MIN_SCALE = 1;
 const MAX_SCALE = 4;
@@ -33,6 +34,7 @@ export type ZoomablePhotoProps = {
  */
 export function ZoomablePhoto({ caption, source, testID }: ZoomablePhotoProps) {
   const theme = useTheme();
+  const ui = FIELD_GUIDE_UI[useOptionalLanguage()];
   const scale = useSharedValue(1);
   const savedScale = useSharedValue(1);
   const translateX = useSharedValue(0);
@@ -152,7 +154,7 @@ export function ZoomablePhoto({ caption, source, testID }: ZoomablePhotoProps) {
         </View>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={FIELD_GUIDE_PHOTO_VIEWER_RESET}
+          accessibilityLabel={ui.photoReset}
           hitSlop={8}
           onPress={reset}
           style={({ pressed }) => [
@@ -162,7 +164,7 @@ export function ZoomablePhoto({ caption, source, testID }: ZoomablePhotoProps) {
           ]}
           testID={testID ? `${testID}.reset` : undefined}>
           <Text style={[styles.resetLabel, { color: theme.text }]}>
-            {FIELD_GUIDE_PHOTO_VIEWER_RESET}
+            {ui.photoReset}
           </Text>
         </Pressable>
       </View>

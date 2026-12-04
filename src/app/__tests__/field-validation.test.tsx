@@ -183,6 +183,11 @@ describe('FieldValidationScreen', () => {
     await fireEvent.changeText(screen.getByTestId('field-validation.action-input'), 'Provided field guidance.');
     await fireEvent.press(screen.getByTestId('field-validation.complete'));
     expect(screen.queryByTestId('field-validation.error')).toBeNull();
+    // Round 1 has no earlier visit, so the confirmation never mentions a follow-up outcome.
+    const dialog = screen.getByTestId('field-validation.confirm-complete-dialog');
+    expect(dialog).toHaveTextContent(/Fresh photo: not attached/);
+    expect(dialog).not.toHaveTextContent(/Follow-up outcome/);
+    expect(dialog).not.toHaveTextContent(/No outcome chosen/);
     await fireEvent.press(screen.getByTestId('field-validation.confirm-complete'));
     expect(complete).toHaveBeenCalledWith(expect.objectContaining({ followUpOutcome: null }));
   });

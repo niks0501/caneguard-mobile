@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 
 import { SyncStatusPanel } from '@/components/ui/SyncStatusPanel';
 import { SyncStatusRow } from '@/components/ui/SyncStatusRow';
@@ -12,6 +12,12 @@ type MockSyncState = {
   isSyncing: boolean;
   lastSuccessfulSyncAt: string | null;
   pendingCount: number;
+  pendingReportsCount?: number;
+  pendingCompletionsCount?: number;
+  pendingSurveysCount?: number;
+  pendingAerialsCount?: number;
+  pendingAnswersCount?: number;
+  retryHoldUntilMs?: number | null;
   retryReport: jest.Mock;
   syncNow: jest.Mock;
 };
@@ -61,7 +67,7 @@ describe('sync status UI', () => {
       screen.getByText('1 report waiting to send · Cannot reach the office'),
     ).toBeOnTheScreen();
     expect(
-      screen.getByText('Network available · Cannot reach the office · 1 waiting to send'),
+      screen.getByText('Network available · Cannot reach the office · 1 report waiting to send'),
     ).toBeOnTheScreen();
   });
 
@@ -75,8 +81,55 @@ describe('sync status UI', () => {
     await render(<SyncStatusPanel />);
 
     expect(
-      screen.getByText('Network available · Office status not checked · 0 waiting to send'),
+      screen.getByText('Network available · Office status not checked · Nothing waiting to send'),
     ).toBeOnTheScreen();
+  });
+
+  it('itemizes saved work by kind instead of calling everything a report', async () => {
+    mockSyncState = {
+      ...mockSyncState,
+      apiReachability: 'available',
+      pendingCount: 7,
+      pendingReportsCount: 1,
+      pendingCompletionsCount: 2,
+      pendingSurveysCount: 1,
+      pendingAerialsCount: 1,
+      pendingAnswersCount: 2,
+    };
+
+    await render(<SyncStatusPanel />);
+
+    expect(
+      screen.getByText(
+        'Network and office available · 1 plot map, 1 report, 2 visits, 1 aerial photo, 2 answers waiting to send',
+      ),
+    ).toBeOnTheScreen();
+  });
+
+  it('counts down live while the office asks the phone to wait', async () => {
+    jest.useFakeTimers();
+    try {
+      mockSyncState = {
+        ...mockSyncState,
+        apiReachability: 'available',
+        retryHoldUntilMs: Date.now() + 42_000,
+      };
+
+      await render(<SyncStatusPanel />);
+      expect(screen.getByTestId('sync.retry-countdown')).toHaveTextContent(/Retrying in 42s/);
+
+      await act(async () => {
+        jest.advanceTimersByTime(10_000);
+      });
+      expect(screen.getByTestId('sync.retry-countdown')).toHaveTextContent(/Retrying in 32s/);
+
+      await act(async () => {
+        jest.advanceTimersByTime(40_000);
+      });
+      expect(screen.queryByTestId('sync.retry-countdown')).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('displays confirmation toast on successful manual sync', async () => {
@@ -92,7 +145,7 @@ describe('sync status UI', () => {
       </ToastProvider>,
     );
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Send reports now' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Send saved work now' }));
     expect(screen.getByTestId('app-toast')).toBeOnTheScreen();
     expect(screen.getByTestId('app-toast')).toHaveTextContent('Sent to office');
   });

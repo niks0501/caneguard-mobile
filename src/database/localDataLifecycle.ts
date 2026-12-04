@@ -7,6 +7,7 @@ import {
   aerialAnalysisOutbox,
   farmerAdvisories,
   farmerInquiries,
+  farmerInquiryPhotos,
   fieldReportDetailRequests,
   fieldReportDetailResponses,
   fieldReports,
@@ -70,6 +71,8 @@ export interface LocalDataRemovalPreview {
   aerialUploads?: number;
   assignments: number;
   boundaries: number;
+  /** Answers to office detail requests kept on this phone. */
+  detailAnswers?: number;
   draftCheckpoints: number;
   draftReports: number;
   farmerAdvisories?: number;
@@ -83,6 +86,7 @@ export interface LocalDataRemovalPreview {
   unsentAerialUploads?: number;
   unsentFarmerRequests?: number;
   unsentBoundaries: number;
+  unsentDetailAnswers?: number;
   unsentScans: number;
   unsentVisits: number;
   uploadInFlight: boolean;
@@ -173,6 +177,7 @@ function readRemovalPreview(
     aerialUploads: aerialUploads.length,
     assignments: assignments.length,
     boundaries: boundaries.length,
+    detailAnswers: detailAnswers.length,
     draftCheckpoints: checkpoints.length,
     draftReports,
     farmerAdvisories: farmerGuidance.length,
@@ -204,6 +209,7 @@ function readRemovalPreview(
       checkpoints.length,
     unsentAerialUploads,
     unsentBoundaries,
+    unsentDetailAnswers,
     unsentFarmerRequests,
     unsentScans,
     unsentVisits,
@@ -309,6 +315,10 @@ export async function clearLocalDataForOwner(
         deletedRows += transaction
           .delete(aerialAnalysisOutbox)
           .where(eq(aerialAnalysisOutbox.ownerIdentity, owner))
+          .run().changes;
+        deletedRows += transaction
+          .delete(farmerInquiryPhotos)
+          .where(eq(farmerInquiryPhotos.ownerIdentity, owner))
           .run().changes;
         deletedRows += transaction
           .delete(farmerInquiries)

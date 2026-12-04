@@ -7,7 +7,7 @@ import { SheetScreen } from '@/components/ui/SheetScreen';
 import { TextField } from '@/components/ui/TextField';
 import { Spacing, Typography } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { FIELD_NOTES_MAX_LENGTH } from '@/features/reports/domain/fieldReportValidation';
+import { FIELD_NOTES_MAX_LENGTH, SUGARCANE_DETAIL_MAX_LENGTH } from '@/features/reports/domain/fieldReportValidation';
 
 function firstParam(value: string | string[] | undefined): string {
   if (Array.isArray(value)) {
@@ -91,6 +91,7 @@ export function FieldReportDetailsSheet() {
           helpHintText="The planted variety, for example Phil 2000, if the farmer knows it."
           value={variety}
           onChangeText={setVariety}
+          maxLength={SUGARCANE_DETAIL_MAX_LENGTH}
           placeholder="Optional"
           autoCapitalize="words"
         />
@@ -100,6 +101,7 @@ export function FieldReportDetailsSheet() {
           helpHintText="How old the crop is, for example ~3 months."
           value={cropAge}
           onChangeText={setCropAge}
+          maxLength={SUGARCANE_DETAIL_MAX_LENGTH}
           placeholder="Optional, e.g. ~3 months"
           autoCapitalize="sentences"
         />
@@ -109,6 +111,7 @@ export function FieldReportDetailsSheet() {
           helpHintText="Plant cane or ratoon, if known."
           value={caneClass}
           onChangeText={setCaneClass}
+          maxLength={SUGARCANE_DETAIL_MAX_LENGTH}
           placeholder="Optional"
           autoCapitalize="words"
         />

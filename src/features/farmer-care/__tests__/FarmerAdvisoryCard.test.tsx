@@ -7,13 +7,17 @@ import { formatDate, formatDateTime } from '@/lib/formatters';
 
 let mockLanguage: 'en' | 'tl' = 'tl';
 let mockAdvisories: unknown[] = [];
-let mockHome: { barangay: string | null; loaded: boolean } = { barangay: 'Aga', loaded: true };
+let mockHome: { barangay: string | null; loaded: boolean; unsupported?: boolean } = { barangay: 'Aga', loaded: true };
+let mockPermission: { status: string; canAskAgain: boolean } | null = null;
 let mockLastRefreshedAt: string | null = null;
 let mockRefreshing = false;
 const mockSyncNow = jest.fn();
 
 jest.mock('@/providers/LanguagePreferenceProvider', () => ({
   useLanguagePreference: () => ({ language: mockLanguage }),
+}));
+jest.mock('@/features/push/providers/PushProvider', () => ({
+  usePush: () => ({ permission: mockPermission }),
 }));
 jest.mock('@/features/farmer-care/hooks/useFarmerCare', () => ({
   useFarmerCare: () => ({
@@ -43,6 +47,7 @@ describe('FarmerAdvisoryCard', () => {
     mockHome = { barangay: 'Aga', loaded: true };
     mockLastRefreshedAt = '2026-11-28T03:30:00.000Z';
     mockRefreshing = false;
+    mockPermission = null;
     mockSyncNow.mockReset().mockResolvedValue(null);
     jest.mocked(router.push).mockClear();
   });
@@ -99,5 +104,52 @@ describe('FarmerAdvisoryCard', () => {
     mockHome = { barangay: null, loaded: false };
     await render(<FarmerAdvisoryCard />);
     expect(screen.queryByTestId('farmer-care.advisories.set-barangay')).toBeNull();
+  });
+  it('says guidance is not available yet when the saved barangay is not one the office covers', async () => {
+    mockHome = { barangay: 'Somewhere Else', loaded: true, unsupported: true };
+    await render(<FarmerAdvisoryCard />);
+    expect(screen.getByTestId('farmer-care.advisories.unsupported')).toHaveTextContent(
+      new RegExp(`^${FARMER_COPY.tl.care.advisories.unsupportedBarangay}`),
+    );
+    await fireEvent.press(screen.getByText(FARMER_COPY.tl.care.advisories.unsupportedBarangayAction));
+    expect(router.push).toHaveBeenCalledWith('/settings');
+  });
+
+  it('says so in English too', async () => {
+    mockLanguage = 'en';
+    mockHome = { barangay: 'Somewhere Else', loaded: true, unsupported: true };
+    await render(<FarmerAdvisoryCard />);
+    expect(screen.getByText(FARMER_COPY.en.care.advisories.unsupportedBarangay)).toBeTruthy();
+  });
+
+  it('tells a farmer with no guidance yet that notifications are off, and opens notification settings', async () => {
+    mockPermission = { status: 'denied', canAskAgain: false };
+    await render(<FarmerAdvisoryCard />);
+    expect(screen.getByTestId('farmer-care.advisories.push-off')).toHaveTextContent(
+      new RegExp(`^${FARMER_COPY.tl.care.advisories.pushOffEmpty}`),
+    );
+    await fireEvent.press(screen.getByText(FARMER_COPY.tl.care.advisories.pushOffAction));
+    expect(router.push).toHaveBeenCalledWith('/notification-settings');
+  });
+
+  it('adds a quiet notifications hint under existing guidance only when notifications are off', async () => {
+    mockAdvisories = [advisory];
+    mockPermission = { status: 'undetermined', canAskAgain: true };
+    await render(<FarmerAdvisoryCard />);
+    expect(screen.getByTestId('farmer-care.advisories.push-off-hint')).toHaveTextContent(
+      FARMER_COPY.tl.care.advisories.pushOffWithGuidance,
+    );
+  });
+
+  it('stays quiet when notifications are on or the permission is not known yet', async () => {
+    mockAdvisories = [advisory];
+    mockPermission = { status: 'granted', canAskAgain: true };
+    await render(<FarmerAdvisoryCard />);
+    expect(screen.queryByTestId('farmer-care.advisories.push-off-hint')).toBeNull();
+    await screen.unmount();
+    mockPermission = null;
+    mockAdvisories = [];
+    await render(<FarmerAdvisoryCard />);
+    expect(screen.queryByTestId('farmer-care.advisories.push-off')).toBeNull();
   });
 });

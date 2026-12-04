@@ -13,7 +13,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { DisclosureSection } from '@/components/ui/DisclosureSection';
 import { Pill } from '@/components/ui/Pill';
 import { TextField } from '@/components/ui/TextField';
-import { DECISION_SUPPORT_DISCLAIMER } from '@/constants/copy';
+import { DECISION_SUPPORT_DISCLAIMER, SCAN_CHECK_COPY } from '@/constants/copy';
 import {
   ComponentTokens,
   Layout,
@@ -652,6 +652,11 @@ export default function AnalysisResultScreen() {
                     <Text style={[styles.qualityIndependence, { color: theme.text }]}>
                       {isFarmer ? rc.qualityIndependence : 'These warnings did not change the result.'}
                     </Text>
+                    {state.qualityOverride ? (
+                      <Text testID="scan.quality-override-notice" style={[styles.qualityIndependence, { color: theme.text }]}>
+                        {isFarmer ? farmerCopy.imagePreview.usedAnywayNotice : SCAN_CHECK_COPY.usedAnywayNotice}
+                      </Text>
+                    ) : null}
                     {qualityWarnings.map((warning) => (
                       <View key={warning} style={styles.qualityWarning}>
                         <View

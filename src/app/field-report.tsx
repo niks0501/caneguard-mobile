@@ -165,7 +165,7 @@ const REPORTER_CONCERN_OPTIONS: {
   { choice: 'none', label: 'None' },
   {
     choice: 'rssi',
-    hint: 'Field concern only · not shown by the scan',
+    hint: 'Your own field concern · the scan can also flag RSSI',
     label: 'RSSI',
   },
   { choice: 'other', label: 'Other' },
@@ -733,6 +733,20 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
   const provinceOptions = referenceData.data.regions.map((r) => r.province);
   const municipalityOptions =
     referenceData.data.regions.find((r) => r.province === province)?.municipalities ?? [];
+
+  // The farmer search is scoped to one barangay, so a linked farmer from another barangay no longer
+  // fits: clear the link and say so, instead of silently sending a mismatched farmer.
+  const changeBarangay = (nextBarangay: string) => {
+    setBarangay(nextBarangay);
+    if (
+      farmerUser &&
+      farmerUser.barangay.trim() !== '' &&
+      farmerUser.barangay.trim().toLowerCase() !== nextBarangay.trim().toLowerCase()
+    ) {
+      setFarmerUser(null);
+      showToast(FARMER_LINK_COPY.clearedOnBarangayChange(farmerUser.name), 'info');
+    }
+  };
 
   const changeProvince = (nextProvince: string) => {
     setProvince(nextProvince);
@@ -1660,7 +1674,7 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
                                 onPress={() => {
                                   setProvince(visiblePlaceSuggestion.province);
                                   setMunicipality(visiblePlaceSuggestion.municipality);
-                                  setBarangay(visiblePlaceSuggestion.barangay);
+                                  changeBarangay(visiblePlaceSuggestion.barangay);
                                   setDismissedPlaceKey(coordinateKey);
                                 }}>
                                 {FIELD_REPORT_COPY.addressSuggestionUse}
@@ -1695,7 +1709,7 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
                           <BarangayPicker
                             barangays={referenceData.data.barangays}
                             value={barangay}
-                            onChange={setBarangay}
+                            onChange={changeBarangay}
                           />
                           {referenceData.errorMessage ? (
                             <Text
@@ -1730,10 +1744,8 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
                             variant={ownerUnknown ? 'primary' : 'secondary'}
                             selected={ownerUnknown}
                             leadingIcon={ownerUnknown ? 'check-square' : 'square'}
-                            onPress={() => {
-                              setOwnerUnknown(!ownerUnknown);
-                              setFarmerName('');
-                            }}>
+                            // The typed name is kept while "Owner not known" is on, so turning it off restores it.
+                            onPress={() => setOwnerUnknown(!ownerUnknown)}>
                             Owner not known
                           </AppButton>
                           <FarmerLinkPicker
@@ -2042,6 +2054,16 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
                 }
                 secondary={
                   <>
+                    <AppButton
+                      testID="field-report.save-draft"
+                      onPress={() => void handleKeepDraft()}
+                      disabled={report.saving || report.capturingLocation || report.finalizing}
+                      variant="secondary"
+                      leadingIcon="save"
+                      style={dockSecondaryButtonStyle}
+                      accessibilityLabel="Save this Field Report as a draft and return home">
+                      Save draft
+                    </AppButton>
                     {currentStep > 1 ? (
                       <AppButton
                         testID="field-report.wizard-prev"

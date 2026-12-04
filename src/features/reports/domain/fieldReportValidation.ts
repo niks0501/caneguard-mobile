@@ -27,7 +27,8 @@ const UTC_ISO_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const MAX_NAME_LENGTH = 160;
 const MAX_BARANGAY_LENGTH = 120;
 const MAX_REGION_TEXT_LENGTH = 120;
-const MAX_SUGARCANE_DETAIL_LENGTH = 100;
+export const SUGARCANE_DETAIL_MAX_LENGTH = 100;
+const MAX_SUGARCANE_DETAIL_LENGTH = SUGARCANE_DETAIL_MAX_LENGTH;
 /** Matches the contract's 5,000-character field notes maximum. */
 export const FIELD_NOTES_MAX_LENGTH = 5_000;
 const MAX_FIELD_NOTES_LENGTH = FIELD_NOTES_MAX_LENGTH;

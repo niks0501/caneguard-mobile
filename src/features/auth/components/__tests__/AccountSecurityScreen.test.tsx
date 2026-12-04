@@ -129,6 +129,39 @@ describe('AccountSecurityScreen', () => {
     expect(screen.queryByText('Account & security')).toBeNull();
   });
 
+  it('offers a direct Sign in and inerts token-needing rows in farmer offline grace', async () => {
+    const logout = jest.fn(async () => ({ localClearFailed: false, remoteRevocationFailed: false }));
+    mockUseAuth.mockReturnValue(authState({
+      farmerOfflineGrace: true,
+      logout,
+      user: { ...SESSION.user, role: 'farmer' },
+    }));
+    await render(
+      <ToastProvider>
+        <AccountSecurityScreen />
+      </ToastProvider>,
+    );
+
+    // The three rows that need a server token cannot be opened and say what to do.
+    await fireEvent.press(screen.getByTestId('account-security.open-change-password'));
+    await fireEvent.press(screen.getByTestId('account-security.open-change-email'));
+    await fireEvent.press(screen.getByTestId('account-security.open-enroll-device'));
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(screen.getAllByText(FARMER_COPY.en.offlineStatus.needsSignIn)).toHaveLength(3);
+
+    await fireEvent.press(screen.getByTestId('account-security.grace-sign-in'));
+    await waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
+  });
+
+  it('keeps those rows open and shows no Sign in once the account is signed in', async () => {
+    mockUseAuth.mockReturnValue(authState({ user: { ...SESSION.user, role: 'farmer' } }));
+    await render(<AccountSecurityScreen />);
+
+    expect(screen.queryByTestId('account-security.grace-sign-in')).toBeNull();
+    await fireEvent.press(screen.getByTestId('account-security.open-change-password'));
+    expect(mockPush).toHaveBeenCalledWith('/account-password');
+  });
+
   it('describes a session without a scheduled expiry', async () => {
     await render(<AccountSecurityScreen />);
 

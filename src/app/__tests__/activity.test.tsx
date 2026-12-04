@@ -267,7 +267,7 @@ describe('ActivityScreen', () => {
     expect(screen.queryByLabelText('Refresh notifications')).not.toBeOnTheScreen();
     expect(screen.queryByLabelText('Refresh office review updates')).not.toBeOnTheScreen();
     expect(screen.queryByLabelText('Refresh field assignments')).not.toBeOnTheScreen();
-    expect(screen.queryByLabelText('Send reports now')).not.toBeOnTheScreen();
+    expect(screen.queryByLabelText('Send saved work now')).not.toBeOnTheScreen();
 
     await fireEvent.press(screen.getByTestId('activity.refresh-all'));
 

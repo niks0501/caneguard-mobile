@@ -5,8 +5,17 @@ import {
   applyFarmerInquiryRemoteState,
   deleteCachedFarmerAdvisoriesForOwner,
   deleteFarmerCareForOwner,
+  countUnsentFarmerInquiries,
   deleteUnsentFarmerInquiry,
   enqueueFarmerInquiry,
+  enqueueFarmerInquiryPhoto,
+  findFarmerInquiryPhotoSendCandidates,
+  listFarmerInquiryPhotos,
+  markFarmerInquiryPhotoFailed,
+  markFarmerInquiryPhotoSent,
+  markFarmerInquiryPhotoSyncing,
+  deleteUnsentFarmerInquiryPhoto,
+  retryFarmerInquiryPhoto,
   findFarmerInquiryForChain,
   findFarmerInquirySendCandidates,
   listFarmerAdvisories,
@@ -182,5 +191,94 @@ describe('farmerCareRepository', () => {
     expect(listFarmerInquiries(database, FARMER_A)).toHaveLength(0);
     expect(listFarmerInquiries(database, FARMER_B)).toHaveLength(1);
     expect(listFarmerAdvisories(database, FARMER_B)).toHaveLength(1);
+  });
+
+  describe('follow-up photos', () => {
+    const PHOTO_1 = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const PHOTO_2 = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const photoInput = (id: string, scanRecordId: string, inquiryId = REQ_1) => ({
+      id, ownerIdentity: FARMER_A, inquiryId, scanRecordId, createdAt: '2026-11-28T03:00:00.000Z',
+    });
+
+    it('queues a later scan of the same plant once, and refuses the request\'s own photo or another plant', () => {
+      enqueue(REQ_1, FIRST);
+      expect(enqueueFarmerInquiryPhoto(database, photoInput(PHOTO_1, AGAIN))).toMatchObject({ created: true });
+      // Same scan again: the first row comes back, nothing is duplicated.
+      expect(enqueueFarmerInquiryPhoto(database, photoInput(PHOTO_2, AGAIN))).toMatchObject({
+        created: false,
+        item: { id: PHOTO_1 },
+      });
+      expect(listFarmerInquiryPhotos(database, FARMER_A)).toHaveLength(1);
+      // The first scan's photo travelled with the request itself.
+      expect(() => enqueueFarmerInquiryPhoto(database, photoInput(PHOTO_2, FIRST))).toThrow();
+      insertScan(database, { id: 'other-plant', owner: FARMER_A });
+      expect(() => enqueueFarmerInquiryPhoto(database, photoInput(PHOTO_2, 'other-plant'))).toThrow();
+    });
+
+    it('does not queue a photo for a request the office has answered', () => {
+      enqueue(REQ_1, FIRST);
+      markFarmerInquirySyncing(database, FARMER_A, REQ_1, '2026-11-28T02:01:00.000Z', '2026-11-28T01:00:00.000Z');
+      markFarmerInquirySent(database, FARMER_A, REQ_1, { remoteId: 'remote-1', status: 'replied', replies: [] }, '2026-11-28T02:02:00.000Z');
+      expect(() => enqueueFarmerInquiryPhoto(database, photoInput(PHOTO_1, AGAIN))).toThrow();
+    });
+
+    it('offers a photo for sending only once the office holds its request', () => {
+      enqueue(REQ_1, FIRST);
+      enqueueFarmerInquiryPhoto(database, photoInput(PHOTO_1, AGAIN));
+      const now = Date.parse('2026-11-28T04:00:00.000Z');
+      expect(findFarmerInquiryPhotoSendCandidates(database, FARMER_A, { nowMs: now })).toEqual([]);
+
+      markFarmerInquirySyncing(database, FARMER_A, REQ_1, '2026-11-28T02:01:00.000Z', '2026-11-28T01:00:00.000Z');
+      markFarmerInquirySent(database, FARMER_A, REQ_1, { remoteId: 'remote-1', status: 'new', replies: [] }, '2026-11-28T02:02:00.000Z');
+      expect(findFarmerInquiryPhotoSendCandidates(database, FARMER_A, { nowMs: now })).toMatchObject([
+        { photo: { id: PHOTO_1 }, remoteInquiryId: 'remote-1' },
+      ]);
+    });
+
+    it('counts a waiting photo as unsent, and stops counting once it is sent or refused', () => {
+      enqueue(REQ_1, FIRST);
+      markFarmerInquirySyncing(database, FARMER_A, REQ_1, '2026-11-28T02:01:00.000Z', '2026-11-28T01:00:00.000Z');
+      markFarmerInquirySent(database, FARMER_A, REQ_1, { remoteId: 'remote-1', status: 'new', replies: [] }, '2026-11-28T02:02:00.000Z');
+      expect(countUnsentFarmerInquiries(database, FARMER_A)).toBe(0);
+
+      enqueueFarmerInquiryPhoto(database, photoInput(PHOTO_1, AGAIN));
+      expect(countUnsentFarmerInquiries(database, FARMER_A)).toBe(1);
+      expect(markFarmerInquiryPhotoSyncing(database, FARMER_A, PHOTO_1, '2026-11-28T04:00:00.000Z', '2026-11-28T03:00:00.000Z')).toBe(true);
+      // Claimed: a second claim fails while it is fresh.
+      expect(markFarmerInquiryPhotoSyncing(database, FARMER_A, PHOTO_1, '2026-11-28T04:00:01.000Z', '2026-11-28T03:00:00.000Z')).toBe(false);
+      markFarmerInquiryPhotoFailed(database, FARMER_A, PHOTO_1, 'PHOTO_LIMIT', '2026-11-28T04:01:00.000Z');
+      expect(countUnsentFarmerInquiries(database, FARMER_A)).toBe(0);
+      expect(listFarmerInquiryPhotos(database, FARMER_A)[0]).toMatchObject({ syncStatus: 'failed', lastSyncErrorCode: 'PHOTO_LIMIT' });
+      markFarmerInquiryPhotoSent(database, FARMER_A, PHOTO_1, '2026-11-28T04:02:00.000Z');
+      expect(listFarmerInquiryPhotos(database, FARMER_A)[0]).toMatchObject({ syncStatus: 'synced', lastSyncErrorCode: null });
+    });
+
+    it('puts only a failed photo back in the queue, and lets a failed one be removed', () => {
+      enqueue(REQ_1, FIRST);
+      enqueueFarmerInquiryPhoto(database, photoInput(PHOTO_1, AGAIN));
+      const at = '2026-11-28T04:05:00.000Z';
+      // A queued photo is not "failed": nothing to retry.
+      expect(retryFarmerInquiryPhoto(database, FARMER_A, PHOTO_1, at)).toBe(false);
+
+      markFarmerInquiryPhotoFailed(database, FARMER_A, PHOTO_1, 'IMAGE_MISSING', at);
+      expect(retryFarmerInquiryPhoto(database, FARMER_A, PHOTO_1, at)).toBe(true);
+      expect(listFarmerInquiryPhotos(database, FARMER_A)[0]).toMatchObject({ syncStatus: 'pending', lastSyncErrorCode: null });
+
+      markFarmerInquiryPhotoFailed(database, FARMER_A, PHOTO_1, 'INQUIRY_GONE', at);
+      expect(deleteUnsentFarmerInquiryPhoto(database, FARMER_A, PHOTO_1)).toBe(true);
+      expect(listFarmerInquiryPhotos(database, FARMER_A)).toEqual([]);
+    });
+
+    it('removes a request\'s photos with it, and with the whole local care record', () => {
+      enqueue(REQ_1, FIRST);
+      enqueueFarmerInquiryPhoto(database, photoInput(PHOTO_1, AGAIN));
+      expect(deleteUnsentFarmerInquiry(database, FARMER_A, REQ_1)).toBe(true);
+      expect(listFarmerInquiryPhotos(database, FARMER_A)).toEqual([]);
+
+      enqueue(REQ_2, FIRST);
+      enqueueFarmerInquiryPhoto(database, photoInput(PHOTO_2, AGAIN, REQ_2));
+      deleteFarmerCareForOwner(database, FARMER_A);
+      expect(listFarmerInquiryPhotos(database, FARMER_A)).toEqual([]);
+    });
   });
 });

@@ -4,6 +4,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useCaneGuardDatabase } from '@/database/DatabaseProvider';
 import { AppButton } from '@/components/ui/AppButton';
 import { Spacing, Typography } from '@/constants/theme';
+import { FarmerInquiryPhotoAttach } from '@/features/farmer-care/components/FarmerInquiryPhotoAttach';
 import { FarmerInquiryTracker } from '@/features/farmer-care/components/FarmerInquiryTracker';
 import { deleteUnsentFarmerInquiry } from '@/features/farmer-care/data/farmerCareRepository';
 import { useFarmerCare, useInquiryForScan } from '@/features/farmer-care/hooks/useFarmerCare';
@@ -26,11 +27,14 @@ export function FarmerAskOffice({ scanId }: { scanId: string }) {
   const openSheet = () => router.push({ pathname: '/ask-office', params: { scanId } });
   if (inquiry) {
     return (
-      <FarmerInquiryTracker
-        inquiry={inquiry}
-        onAskAgain={openSheet}
-        onRemoveUnsent={() => deleteUnsentFarmerInquiry(database, ownerIdentity, inquiry.id)}
-      />
+      <View style={styles.action}>
+        <FarmerInquiryTracker
+          inquiry={inquiry}
+          onAskAgain={openSheet}
+          onRemoveUnsent={() => deleteUnsentFarmerInquiry(database, ownerIdentity, inquiry.id)}
+        />
+        <FarmerInquiryPhotoAttach inquiry={inquiry} scanId={scanId} />
+      </View>
     );
   }
   return (

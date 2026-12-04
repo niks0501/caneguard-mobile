@@ -391,16 +391,9 @@ export const fieldGuideEntryContent: Record<FieldGuideLaunchEntryId, FieldGuideE
             'This guide does not name a chemical treatment for smut. Ask your agriculture officer before any chemical decision.',
           ],
         },
-        {
-          id: 'source-note',
-          heading: 'About this entry’s source',
-          paragraphs: [
-            'The primary source for this entry is the SRA booklet, pages 21 to 22. The booklet has been requested from the researcher and has not been supplied to this build, so the citation is shown as not supplied yet rather than as a finished reference.',
-          ],
-        },
       ],
     },
-    sourceIds: ['sra-booklet-smut', 'lsu-idm'],
+    sourceIds: ['lsu-idm'],
     contentVersion: '1.1.0',
     updatedAt: null,
   },
@@ -441,7 +434,7 @@ export const fieldGuideEntryContent: Record<FieldGuideLaunchEntryId, FieldGuideE
       'RSSI was first detected in Pampanga in 2022 and confirmed in parts of Negros in early 2025. It is treated as an area problem, not a single-farm problem: treating one field while the neighbours are infested invites reinvasion, so the Philippine response uses coordinated surveillance and reporting. Natural enemies, including parasitoid wasps and beneficial fungi, already help suppress it, which is one reason repeated broad-spectrum spraying is discouraged. The scientific name is Pulvinaria tenuivalvata.',
     guide: {
       intro:
-        'The Red-Striped Soft Scale Insect is a sap-sucking pest, not a disease the app can detect. This page explains what to look for, why it is handled as an area problem, and what this guide deliberately leaves out until the SRA brochures arrive.',
+        'The Red-Striped Soft Scale Insect (RSSI) is a sap-sucking pest, not a leaf disease. The app can show it as a possible condition from a photo, but that is not proof of an infestation. This page explains what to look for, why it is handled as an area problem, and what to do.',
       sections: [
         {
           id: 'what-rssi-is',
@@ -468,14 +461,6 @@ export const fieldGuideEntryContent: Record<FieldGuideLaunchEntryId, FieldGuideE
             'RSSI spreads between fields, and moving infested planting material is a known way it travels. Treating one farm while neighbours are infested invites reinvasion.',
             'That is why the Philippine response uses coordinated surveillance and reporting. Report a suspected infestation to the Sugar Regulatory Administration, the Department of Agriculture, PHILSURIN or your local agriculture officer straight away.',
             'Do not move cane plants or planting material out of an affected block, and clean tools, boots and clothing after working there.',
-          ],
-        },
-        {
-          id: 'life-stages',
-          heading: 'Life stages: what this guide still needs',
-          paragraphs: [
-            'This page does not yet describe the RSSI life stages, their timing or the best moment to act. That information belongs in the 2025 and 2026 SRA brochures, which have been requested but not supplied to this build.',
-            'When the brochures arrive, the stage descriptions, timing and monitoring advice will be added here with their exact page references. Until then, the honest position is that this part of the guide is incomplete.',
           ],
         },
         {
@@ -509,8 +494,6 @@ export const fieldGuideEntryContent: Record<FieldGuideLaunchEntryId, FieldGuideE
     sourceIds: [
       'sra-rssi-profile',
       'sra-rssi-awareness',
-      'sra-brochure-rssi-2025',
-      'sra-brochure-rssi-2026',
       'fpa-registered-products',
     ],
     contentVersion: '1.1.0',

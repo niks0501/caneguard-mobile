@@ -9,6 +9,7 @@ import {
   findFarmerInquiryForChain,
   listFarmerAdvisories,
   listFarmerInquiries,
+  listFarmerInquiryPhotos,
   resolveScanChainId,
 } from '@/features/farmer-care/data/farmerCareRepository';
 import {
@@ -192,6 +193,25 @@ export function useInquiryForScan(scanId: string | null) {
       return inquiries.find((item) => item.scanChainId === chainId) ?? findFarmerInquiryForChain(database, ownerIdentity, chainId);
     }, null);
   }, [database, inquiries, isFarmer, ownerIdentity, scanId]);
+}
+
+/** The follow-up photo this scan has queued or sent for the request, if the farmer added it. */
+export function useInquiryPhoto(inquiryId: string | null, scanId: string | null) {
+  const database = useCaneGuardDatabase();
+  const { isFarmer, ownerIdentity } = useFarmerCare();
+  const revision = useSyncRecordsRevision();
+  return useMemo(() => {
+    if (!isFarmer || !ownerIdentity || !inquiryId || !scanId) return null;
+    return safely(
+      () =>
+        listFarmerInquiryPhotos(database, ownerIdentity).find(
+          (photo) => photo.inquiryId === inquiryId && photo.scanRecordId === scanId,
+        ) ?? null,
+      null,
+    );
+    // `revision` is the invalidation signal: any repository write bumps it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [database, inquiryId, isFarmer, ownerIdentity, revision, scanId]);
 }
 
 /** The farmer's home barangay: remembered on the phone and told to the office when there is signal. */

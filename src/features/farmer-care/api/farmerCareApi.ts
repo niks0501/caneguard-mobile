@@ -60,6 +60,43 @@ export async function submitFarmerInquiry(
   return parsed;
 }
 
+/** Why the office will never take a follow-up photo: it has its two already, or it closed the request. */
+export type FarmerPhotoRefusal = 'PHOTO_LIMIT' | 'INQUIRY_CLOSED';
+
+/** A 409 body that names one of the two permanent refusals; anything else is not one. */
+export function readPhotoRefusal(body: unknown): FarmerPhotoRefusal | null {
+  if (!body || typeof body !== 'object') return null;
+  const code = (body as Record<string, unknown>).code;
+  return code === 'PHOTO_LIMIT' || code === 'INQUIRY_CLOSED' ? code : null;
+}
+
+export function buildFarmerInquiryPhotoForm(
+  image: { uri: string; mimeType: string },
+  createImageFile: (uri: string) => Blob = (uri) => new File(uri) as unknown as Blob,
+): FormData {
+  const form = new FormData();
+  form.append('photo', createImageFile(image.uri));
+  return form;
+}
+
+/** Adds one follow-up photo to a request the office already holds. Returns the request as the office now has it. */
+export async function submitFarmerInquiryPhoto(
+  remoteInquiryId: string,
+  image: { uri: string; mimeType: string },
+  token: string,
+  form: FormData = buildFarmerInquiryPhotoForm(image),
+): Promise<RemoteFarmerInquiry> {
+  const response = await apiRequest<unknown>(
+    `/api/v1/mobile/farmer/inquiries/${encodeURIComponent(remoteInquiryId)}/photos`,
+    { method: 'POST', body: form, token, timeoutMs: 90_000 },
+  );
+  const parsed = parseInquiry(readData(response));
+  if (!parsed) {
+    throw new ApiTransportError('The photo response did not include the request.');
+  }
+  return parsed;
+}
+
 export async function fetchFarmerInquiries(token: string): Promise<RemoteFarmerInquiry[]> {
   const response = await apiRequest<unknown>('/api/v1/mobile/farmer/inquiries', { token });
   const data = readData(response);

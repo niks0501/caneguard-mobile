@@ -41,6 +41,14 @@ describe('FieldReportDetailsSheet', () => {
     expect(screen.getByTestId('field-report.notes-input')).toHaveProp('maxLength', 5_000);
   });
 
+  it('stops variety, crop age and cane class at the 100-character office limit', async () => {
+    await render(<FieldReportDetailsRoute />);
+
+    for (const id of ['variety', 'crop-age', 'cane-class']) {
+      expect(screen.getByTestId(`field-report.${id}-input`)).toHaveProp('maxLength', 100);
+    }
+  });
+
   it('returns edited values to the review step on save', async () => {
     await render(<FieldReportDetailsRoute />);
 

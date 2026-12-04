@@ -7,7 +7,6 @@ import {
   FIELD_GUIDE_EDUCATION_DISCLAIMER,
   FIELD_GUIDE_GUIDE_SOURCES_TITLE,
   FIELD_GUIDE_NOT_FOUND_TITLE,
-  FIELD_GUIDE_SOURCE_AWAITING_SUPPLY,
 } from '@/constants/copy';
 import { findFieldGuideEntry } from '@/features/field-guide/constants/fieldGuideEntries';
 import { findFieldGuideSource } from '@/features/field-guide/constants/fieldGuideSources';
@@ -68,10 +67,8 @@ describe('FieldGuideGuideScreen', () => {
     await fireEvent.press(screen.getByLabelText('Show Sources and photo credits'));
 
     expect(screen.getByText(FIELD_GUIDE_GUIDE_SOURCES_TITLE)).toBeOnTheScreen();
-    // The 2025 and 2026 brochures are cited but marked as not supplied.
-    expect(
-      screen.getAllByText(FIELD_GUIDE_SOURCE_AWAITING_SUPPLY).length,
-    ).toBeGreaterThanOrEqual(2);
+    // Nothing is cited that the app does not have, so no "not supplied" row appears.
+    expect(screen.queryByText(/not supplied|requested/i)).not.toBeOnTheScreen();
     expect(screen.getAllByText(FIELD_GUIDE_CREDIT_MISSING)).toHaveLength(2);
   });
 
@@ -92,14 +89,21 @@ describe('FieldGuideGuideScreen', () => {
     }
   });
 
-  it('marks a not-yet-supplied document instead of linking a dead page', async () => {
+  it('cites only documents the app has, with no researcher or supply notes', async () => {
     showEntry('smut');
     await render(<FieldGuideGuideScreen />);
 
-    await fireEvent.press(screen.getByLabelText('Show Sources and photo credits'));
+    expect(screen.queryByText(/About this entry/)).not.toBeOnTheScreen();
+    expect(screen.queryByText(/researcher|brochure|booklet/i)).not.toBeOnTheScreen();
+  });
 
-    expect(screen.getAllByText(FIELD_GUIDE_SOURCE_AWAITING_SUPPLY).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/pages 21-22/).length).toBeGreaterThan(0);
+  it('keeps the RSSI intro and the "what the app reports" chapter consistent', async () => {
+    showEntry('rssi');
+    await render(<FieldGuideGuideScreen />);
+
+    expect(screen.queryByText(/not a disease the app can detect/i)).not.toBeOnTheScreen();
+    expect(screen.queryByText(/what this guide still needs/i)).not.toBeOnTheScreen();
+    expect(screen.getByText(/can show it as a possible condition/i)).toBeOnTheScreen();
   });
 
   it('renders an honest not-found state for an unknown id', async () => {

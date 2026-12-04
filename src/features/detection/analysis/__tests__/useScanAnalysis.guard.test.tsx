@@ -438,6 +438,26 @@ describe('guarded scan: rejection and faults produce no result', () => {
     expect(mockV2.run).not.toHaveBeenCalled();
   });
 
+  // Proves: "Use photo anyway" on the quality gate lets a flagged photo continue to the guard and V2
+  // and the warning stays on the session for the saved record.
+  it('continues a quality-flagged photo after "Use photo anyway" and keeps its warning', async () => {
+    await mount();
+    await select('file:///dark.jpg');
+    await waitFor(() => expect(latest.analysis.checkState).toBe('photo-rejected'));
+    expect(latest.analysis.photoFailedCheck).toBe(true);
+    const warnings = latest.state.qualityAssessment?.warnings ?? [];
+    expect(warnings.length).toBeGreaterThan(0);
+
+    await act(async () => latest.dispatch({ type: 'OVERRIDE_QUALITY' }));
+    await waitFor(() => expect(latest.state.status).toBe('completed'));
+    expect(mockGuard.run).toHaveBeenCalledTimes(1);
+    expect(mockV2.run).toHaveBeenCalledTimes(1);
+    expect(latest.state.qualityOverride).toBe(true);
+    expect(latest.state.qualityAssessment?.warnings).toEqual(warnings);
+    expect(latest.analysis.photoFailedCheck).toBe(false);
+    expect(latest.analysis.checkState).toBe('result-doubtful');
+  });
+
   it('shows actionable guidance when a photo exceeds the Guard size limit', async () => {
     jest.mocked(preprocessGuardImage).mockRejectedValueOnce(
       new GuardError('GUARD_INPUT_TOO_LARGE', 'The image exceeds decoder limits.'),

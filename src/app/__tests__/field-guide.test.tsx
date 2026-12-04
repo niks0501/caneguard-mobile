@@ -19,7 +19,6 @@ import {
   FIELD_GUIDE_SECTION_SIGNS,
   FIELD_GUIDE_SECTION_SOURCES_AND_CREDITS,
   FIELD_GUIDE_SECTION_WHERE_TO_LOOK,
-  FIELD_GUIDE_SOURCE_AWAITING_SUPPLY,
   fieldGuidePhotoOpenLabel,
 } from '@/constants/copy';
 import { findFieldGuideEntry } from '@/features/field-guide/constants/fieldGuideEntries';
@@ -294,8 +293,8 @@ describe('FieldGuideEntryScreen', () => {
 
     await fireEvent.press(screen.getByLabelText('Show Sources and photo credits'));
 
-    // The booklet is cited but marked as not supplied, never as a dead link.
-    expect(screen.getByText(FIELD_GUIDE_SOURCE_AWAITING_SUPPLY)).toBeOnTheScreen();
+    // Only documents the app has are cited; nothing reads "not supplied yet".
+    expect(screen.queryByText(/not supplied/i)).not.toBeOnTheScreen();
     // No photo has evidence-backed credit data yet, so only the missing line renders.
     expect(screen.getAllByText(FIELD_GUIDE_CREDIT_MISSING)).toHaveLength(2);
     expect(screen.queryByText(/Photo by/)).not.toBeOnTheScreen();

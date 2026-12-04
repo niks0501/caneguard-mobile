@@ -1030,6 +1030,54 @@ export const farmerInquiries = sqliteTable(
   ],
 );
 
+/**
+ * A follow-up Check Again photo the farmer chose to add to a request the office
+ * already holds. Queued here while offline and sent once the request has an
+ * office id; the image is read from the referenced scan at send time, so no
+ * second copy is kept on the device. A refusal the office will never change
+ * (photo limit reached, request closed) ends as `failed` with its code.
+ */
+export const farmerInquiryPhotos = sqliteTable(
+  'farmer_inquiry_photos',
+  {
+    /** Also the idempotency key the phone keeps for this attachment. */
+    id: text('id').primaryKey(),
+    ownerIdentity: text('owner_identity').notNull(),
+    inquiryId: text('inquiry_id')
+      .notNull()
+      .references(() => farmerInquiries.id, { onDelete: 'cascade' }),
+    scanRecordId: text('scan_record_id')
+      .notNull()
+      .references(() => scanRecords.id, { onDelete: 'cascade' }),
+    syncStatus: text('sync_status')
+      .$type<SyncStatus>()
+      .notNull()
+      .default('pending'),
+    syncAttemptCount: integer('sync_attempt_count').notNull().default(0),
+    lastSyncErrorCode: text('last_sync_error_code'),
+    lastSyncAttemptAt: text('last_sync_attempt_at'),
+    lastSyncedAt: text('last_synced_at'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('farmer_inquiry_photos_inquiry_scan_idx').on(table.inquiryId, table.scanRecordId),
+    index('farmer_inquiry_photos_owner_status_idx').on(
+      table.ownerIdentity,
+      table.syncStatus,
+      table.createdAt,
+    ),
+    check(
+      'farmer_inquiry_photos_sync_status_check',
+      sql`${table.syncStatus} in ('local_only', 'pending', 'syncing', 'synced', 'failed')`,
+    ),
+    check(
+      'farmer_inquiry_photos_sync_attempt_count_check',
+      sql`${table.syncAttemptCount} >= 0`,
+    ),
+  ],
+);
+
 /** Office guidance downloaded for a farmer's home barangay, readable offline. */
 export const farmerAdvisories = sqliteTable(
   'farmer_advisories',
@@ -1143,6 +1191,7 @@ export type FieldReportDetailRequestRow = typeof fieldReportDetailRequests.$infe
 export type FieldReportDetailResponseRow = typeof fieldReportDetailResponses.$inferSelect;
 
 export type FarmerInquiryRow = typeof farmerInquiries.$inferSelect;
+export type FarmerInquiryPhotoRow = typeof farmerInquiryPhotos.$inferSelect;
 export type FarmerAdvisoryRow = typeof farmerAdvisories.$inferSelect;
 
 export type AerialAnalysisOutboxRow = typeof aerialAnalysisOutbox.$inferSelect;

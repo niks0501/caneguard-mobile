@@ -6,6 +6,8 @@ import { AppButton } from '@/components/ui/AppButton';
 import { FARMER_COPY } from '@/constants/copy';
 import { Radius, Spacing, Typography } from '@/constants/theme';
 import { useFarmerCare, useHomeBarangay } from '@/features/farmer-care/hooks/useFarmerCare';
+import { usePush } from '@/features/push/providers/PushProvider';
+import { permissionAllowsPush } from '@/features/push/services/pushPermission';
 import { useTheme } from '@/hooks/use-theme';
 import { formatDate, formatDateTime } from '@/lib/formatters';
 import { useLanguagePreference } from '@/providers/LanguagePreferenceProvider';
@@ -21,11 +23,38 @@ export function FarmerAdvisoryCard() {
   const copy = FARMER_COPY[language].care.advisories;
   const { advisories, isFarmer, lastAdvisoryRefreshedAt, refreshingAdvisories, syncNow } = useFarmerCare();
   const home = useHomeBarangay();
+  const { permission } = usePush();
+  // Known and not allowed: new guidance would arrive silently, so say so once, quietly.
+  const pushOff = permission !== null && !permissionAllowsPush(permission.status);
   const [openId, setOpenId] = useState<string | null>(null);
   if (!isFarmer || !home.loaded) return null;
 
   if (advisories.length === 0) {
-    return home.barangay ? null : (
+    if (home.unsupported) {
+      return (
+        <View
+          testID="farmer-care.advisories.unsupported"
+          style={[styles.card, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}>
+          <Text style={[styles.body, { color: theme.textSecondary }]}>{copy.unsupportedBarangay}</Text>
+          <AppButton variant="secondary" onPress={() => router.push('/settings')}>
+            {copy.unsupportedBarangayAction}
+          </AppButton>
+        </View>
+      );
+    }
+    if (home.barangay) {
+      return pushOff ? (
+        <View
+          testID="farmer-care.advisories.push-off"
+          style={[styles.card, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}>
+          <Text style={[styles.body, { color: theme.textSecondary }]}>{copy.pushOffEmpty}</Text>
+          <AppButton variant="secondary" onPress={() => router.push('/notification-settings' as never)}>
+            {copy.pushOffAction}
+          </AppButton>
+        </View>
+      ) : null;
+    }
+    return (
       <View
         testID="farmer-care.advisories.set-barangay"
         style={[styles.card, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}>
@@ -108,6 +137,15 @@ export function FarmerAdvisoryCard() {
           </View>
         );
       })}
+      {pushOff ? (
+        <Pressable
+          testID="farmer-care.advisories.push-off-hint"
+          accessibilityRole="button"
+          accessibilityLabel={copy.pushOffAction}
+          onPress={() => router.push('/notification-settings' as never)}>
+          <Text style={[styles.meta, { color: theme.textSecondary }]}>{copy.pushOffWithGuidance}</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }

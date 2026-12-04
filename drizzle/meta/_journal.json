@@ -379,6 +379,13 @@
       "when": 1796310850245,
       "tag": "0053_scan_card_id",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "6",
+      "when": 1796319810499,
+      "tag": "0054_farmer_inquiry_photos",
+      "breakpoints": true
     }
   ]
 }

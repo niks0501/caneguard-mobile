@@ -1,6 +1,8 @@
 import { SyncError } from '@/features/sync/errors/syncErrors';
 import {
   formatPendingSummary,
+  formatRetryCountdown,
+  retryHoldSecondsLeft,
   getBatchSendOutcome,
   getConnectionLabel,
   getHomeSyncNote,
@@ -13,11 +15,17 @@ import {
 
 describe('syncStatusCopy', () => {
   it('summarizes pending reports and visits with one vocabulary', () => {
-    expect(formatPendingSummary(0)).toBe('0 reports waiting to send');
+    expect(formatPendingSummary(0)).toBe('Nothing waiting to send');
     expect(formatPendingSummary(1)).toBe('1 report waiting to send');
     expect(formatPendingSummary(2)).toBe('2 reports waiting to send');
     expect(formatPendingSummary(3, 2, 1)).toBe('2 reports, 1 visit waiting to send');
-    expect(formatPendingSummary(3, 2, 1, 1)).toBe('1 field map, 2 reports, 1 visit waiting to send');
+    expect(formatPendingSummary(7, 1, 2, 1, 1, 2)).toBe('1 plot map, 1 report, 2 visits, 1 aerial photo, 2 answers waiting to send');
+    expect(formatRetryCountdown(42)).toBe('42s');
+    expect(formatRetryCountdown(125)).toBe('2m 05s');
+    expect(retryHoldSecondsLeft(10_500, 10_000)).toBe(1);
+    expect(retryHoldSecondsLeft(10_000, 10_000)).toBeNull();
+    expect(retryHoldSecondsLeft(null, 10_000)).toBeNull();
+    expect(formatPendingSummary(3, 2, 1, 1)).toBe('1 plot map, 2 reports, 1 visit waiting to send');
     expect(formatPendingSummary(1, 0, 1)).toBe('1 visit waiting to send');
     // Proposal: proves M-F9 — an unattributed count must not be named "reports".
     expect(formatPendingSummary(2, 0, 0, 0)).toBe('2 saved items waiting to send');
@@ -51,16 +59,16 @@ describe('syncStatusCopy', () => {
       isOnline: true as const,
       pendingCount: 0,
     };
-    expect(getSyncRowSummary({ ...base, isSyncing: true })).toBe('Sending saved reports…');
+    expect(getSyncRowSummary({ ...base, isSyncing: true })).toBe('Sending saved work…');
     expect(getSyncRowSummary({ ...base, isOnline: null })).toBe('Checking connection');
     expect(getSyncRowSummary({ ...base, isOnline: false })).toBe(
-      'Offline · saved reports stay on this device',
+      'Offline · saved work stays on this device',
     );
     expect(getSyncRowSummary({ ...base, pendingCount: 2 })).toBe('2 reports waiting to send');
     expect(
       getSyncRowSummary({ ...base, apiReachability: 'unavailable', pendingCount: 2 }),
     ).toBe('2 reports waiting to send · Cannot reach the office');
-    expect(getSyncRowSummary(base)).toBe('Office connected · All saved reports are sent');
+    expect(getSyncRowSummary(base)).toBe('Office connected · All saved work is sent');
   });
 
   it('chooses one short badge label for the Home status', () => {
@@ -173,7 +181,7 @@ describe('getHomeSyncNote', () => {
   it('keeps unsent counts visible in every state that has any', () => {
     expect(getHomeSyncNote({ ...base, pendingCount: 1 })).toBe('1 report waiting to send.');
     expect(getHomeSyncNote({ ...base, pendingCount: 2, pendingReportsCount: 1, pendingSurveysCount: 1 })).toBe(
-      '1 field map, 1 report waiting to send.',
+      '1 plot map, 1 report waiting to send.',
     );
     expect(getHomeSyncNote({ ...base, isOnline: false })).toBe('Working offline.');
     expect(getHomeSyncNote({ ...base, isOnline: false, pendingCount: 2 })).toBe(
@@ -196,8 +204,8 @@ describe('getHomeSyncNote', () => {
         pendingReportsCount: 1,
         pendingSurveysCount: 1,
       }),
-    ).toBe('Sending 1 field map, 1 report…');
-    expect(getHomeSyncNote({ ...base, isSyncing: true })).toBe('Sending saved reports…');
+    ).toBe('Sending 1 plot map, 1 report…');
+    expect(getHomeSyncNote({ ...base, isSyncing: true })).toBe('Sending saved work…');
   });
 
   it('keeps connection states ahead of sending in progress', () => {

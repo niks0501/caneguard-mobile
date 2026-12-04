@@ -70,16 +70,24 @@ describe('farmer inquiry submission', () => {
 describe('farmer inquiry follow-up photo', () => {
   beforeEach(() => request.mockReset());
 
-  it('puts the photo in the "photo" field', () => {
-    const form = buildFarmerInquiryPhotoForm({ uri: 'file:///x.jpg', mimeType: 'image/jpeg' }, () => new Blob(['x']));
+  it('puts the photo in the "photo" field with its idempotency key as client_uuid', () => {
+    const form = buildFarmerInquiryPhotoForm({ uri: 'file:///x.jpg', mimeType: 'image/jpeg' }, 'photo-key-1', () => new Blob(['x']));
     expect(form.get('photo')).toBeTruthy();
+    expect(form.get('client_uuid')).toBe('photo-key-1');
     expect(form.get('photos[]')).toBeNull();
+  });
+
+  it('counts the photos the office lists for the request, and null when it lists none', async () => {
+    request.mockResolvedValueOnce({ data: { uuid: 'inq-1', status: 'new', replies: [], photos: [{ position: 1 }, { position: 2 }] } });
+    expect((await submitFarmerInquiryPhoto('inq-1', { uri: 'f', mimeType: 'image/jpeg' }, 'k', 'tok', new FormData())).photoCount).toBe(2);
+    request.mockResolvedValueOnce({ data: { uuid: 'inq-1', status: 'new', replies: [] } });
+    expect((await submitFarmerInquiryPhoto('inq-1', { uri: 'f', mimeType: 'image/jpeg' }, 'k', 'tok', new FormData())).photoCount).toBeNull();
   });
 
   it('posts to the request\'s photos endpoint with the token and returns the request', async () => {
     request.mockResolvedValueOnce(inquiryWith([]));
     const form = new FormData();
-    const result = await submitFarmerInquiryPhoto('inq-1', { uri: 'file:///x.jpg', mimeType: 'image/jpeg' }, 'tok', form);
+    const result = await submitFarmerInquiryPhoto('inq-1', { uri: 'file:///x.jpg', mimeType: 'image/jpeg' }, 'photo-key-1', 'tok', form);
 
     expect(request).toHaveBeenCalledWith(
       '/api/v1/mobile/farmer/inquiries/inq-1/photos',

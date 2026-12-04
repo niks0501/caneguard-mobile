@@ -31,6 +31,7 @@ import {
   markFarmerInquirySent,
   markFarmerInquirySyncing,
   markFarmerInquiryWaiting,
+  rememberFarmerInquiryPhotoRefusal,
   replaceFarmerAdvisories,
   type FarmerInquiryItem,
   type FarmerInquiryPhotoItem,
@@ -49,6 +50,7 @@ export interface FarmerCareApi {
   submitPhoto(
     remoteInquiryId: string,
     image: { uri: string; mimeType: string },
+    clientUuid: string,
     token: string,
   ): Promise<RemoteFarmerInquiry>;
   fetchInquiries(token: string): Promise<RemoteFarmerInquiry[]>;
@@ -390,7 +392,8 @@ async function sendOnePhoto(
     return;
   }
   try {
-    await api.submitPhoto(remoteInquiryId, image, token);
+    // The photo's own id is its stable idempotency key; a 200 replay is a success like a 201.
+    await api.submitPhoto(remoteInquiryId, image, photo.id, token);
     markFarmerInquiryPhotoSent(database, ownerIdentity, photo.id, new Date(now()).toISOString());
     out.sent += 1;
   } catch (error: unknown) {
@@ -398,6 +401,7 @@ async function sendOnePhoto(
     const refusal = error instanceof ApiHttpError && error.status === 409 ? readPhotoRefusal(error.body) : null;
     if (refusal) {
       markFarmerInquiryPhotoFailed(database, ownerIdentity, photo.id, refusal, at);
+      rememberFarmerInquiryPhotoRefusal(database, ownerIdentity, photo.inquiryId, refusal);
       out.refused += 1;
       return;
     }
@@ -405,6 +409,7 @@ async function sendOnePhoto(
     // now means the request itself is gone. It will never take the photo, so stop retrying.
     if (error instanceof ApiHttpError && error.status === 404) {
       markFarmerInquiryPhotoFailed(database, ownerIdentity, photo.id, INQUIRY_GONE_CODE, at);
+      rememberFarmerInquiryPhotoRefusal(database, ownerIdentity, photo.inquiryId, INQUIRY_GONE_CODE);
       out.refused += 1;
       return;
     }
@@ -473,7 +478,7 @@ async function refreshRemoteState(
         database,
         ownerIdentity,
         match.remoteId,
-        { status: match.status, replies: match.replies },
+        { status: match.status, replies: match.replies, photoCount: match.photoCount },
         at,
       );
     }

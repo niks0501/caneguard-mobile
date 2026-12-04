@@ -163,6 +163,7 @@ const MIGRATIONS = [
   '0047_farmer_link_receipt.sql',
   '0049_cane_truckload_cross_check.sql',
   '0048_farmer_link_legacy_marker.sql',
+  '0055_farmer_inquiry_photo_refusal.sql',
 ] as const;
 
 function readMigration(filename: string): string {
@@ -873,6 +874,27 @@ describe('local data lifecycle', () => {
     expect(getLocalDataRemovalPreview(database, OWNER_ID)).toMatchObject({ farmerRequests: 1, farmerAdvisories: 0 });
 
     await clearLocalDataForOwner(database, OWNER_ID);
+    expect(getLocalDataRemovalPreview(database, OWNER_ID).totalRecords).toBe(0);
+    native.close();
+  });
+  it('counts and removes a remembered photo refusal with the request, never as a record of its own', async () => {
+    const { database, native } = openTestDatabase();
+    native
+      .prepare(
+        `INSERT INTO farmer_inquiries (
+          id, owner_identity, scan_record_id, scan_chain_id, barangay, sync_status, remote_status,
+          photo_refusal_code, sync_attempt_count, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run('f3333333-3333-4333-8333-333333333333', OWNER_ID, 'scan-3', 'scan-3', 'Aga', 'synced', 'reviewing', 'PHOTO_LIMIT', 0, OLD, OLD);
+
+    expect(getLocalDataRemovalPreview(database, OWNER_ID)).toMatchObject({ farmerRequests: 1, totalRecords: 1, totalUnsent: 0 });
+    // Routine cache cleanup keeps the request, so the refusal stays with it.
+    await clearCachedOfficeDataForOwner(database, OWNER_ID);
+    expect(native.prepare('SELECT photo_refusal_code AS c FROM farmer_inquiries').get()).toEqual({ c: 'PHOTO_LIMIT' });
+
+    await clearLocalDataForOwner(database, OWNER_ID);
+    expect(native.prepare('SELECT count(*) AS n FROM farmer_inquiries').get()).toEqual({ n: 0 });
     expect(getLocalDataRemovalPreview(database, OWNER_ID).totalRecords).toBe(0);
     native.close();
   });

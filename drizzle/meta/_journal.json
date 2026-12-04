@@ -386,6 +386,13 @@
       "when": 1796319810499,
       "tag": "0054_farmer_inquiry_photos",
       "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "6",
+      "when": 1796386801684,
+      "tag": "0055_farmer_inquiry_photo_refusal",
+      "breakpoints": true
     }
   ]
 }

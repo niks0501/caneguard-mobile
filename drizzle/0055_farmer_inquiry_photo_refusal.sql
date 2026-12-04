@@ -1,0 +1,1 @@
+ALTER TABLE `farmer_inquiries` ADD `photo_refusal_code` text;

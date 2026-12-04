@@ -23,6 +23,7 @@ import {
   markFarmerInquirySent,
   markFarmerInquirySyncing,
   markFarmerInquiryWaiting,
+  rememberFarmerInquiryPhotoRefusal,
   replaceFarmerAdvisories,
   resolveScanChainId,
 } from '@/features/farmer-care/data/farmerCareRepository';
@@ -279,6 +280,69 @@ describe('farmerCareRepository', () => {
       enqueueFarmerInquiryPhoto(database, photoInput(PHOTO_2, AGAIN, REQ_2));
       deleteFarmerCareForOwner(database, FARMER_A);
       expect(listFarmerInquiryPhotos(database, FARMER_A)).toEqual([]);
+    });
+
+    describe('final refusal memory', () => {
+      const sendToOffice = () => {
+        enqueue(REQ_1, FIRST);
+        markFarmerInquirySyncing(database, FARMER_A, REQ_1, '2026-11-28T02:01:00.000Z', '2026-11-28T01:00:00.000Z');
+        markFarmerInquirySent(database, FARMER_A, REQ_1, { remoteId: 'remote-1', status: 'new', replies: [] }, '2026-11-28T02:02:00.000Z');
+      };
+      const refusal = () => listFarmerInquiries(database, FARMER_A)[0].photoRefusalCode;
+      const remote = (photoCount: number | null | undefined) =>
+        applyFarmerInquiryRemoteState(database, FARMER_A, 'remote-1', { status: 'reviewing', replies: [], photoCount }, '2026-11-28T04:00:00.000Z');
+
+      it('outlives the removed photo and stops another from being queued', () => {
+        sendToOffice();
+        enqueueFarmerInquiryPhoto(database, photoInput(PHOTO_1, AGAIN));
+        markFarmerInquiryPhotoFailed(database, FARMER_A, PHOTO_1, 'PHOTO_LIMIT', '2026-11-28T03:05:00.000Z');
+        rememberFarmerInquiryPhotoRefusal(database, FARMER_A, REQ_1, 'PHOTO_LIMIT');
+        expect(deleteUnsentFarmerInquiryPhoto(database, FARMER_A, PHOTO_1)).toBe(true);
+
+        // A fresh read (as after a restart) still has it; the request itself still looks open.
+        expect(listFarmerInquiryPhotos(database, FARMER_A)).toEqual([]);
+        expect(refusal()).toBe('PHOTO_LIMIT');
+        expect(listFarmerInquiries(database, FARMER_A)[0]).toMatchObject({ syncStatus: 'synced', remoteStatus: 'new' });
+        expect(() => enqueueFarmerInquiryPhoto(database, photoInput(PHOTO_2, AGAIN))).toThrow();
+      });
+
+      it('ignores a code that is not a final photo refusal', () => {
+        sendToOffice();
+        rememberFarmerInquiryPhotoRefusal(database, FARMER_A, REQ_1, 'NETWORK_UNAVAILABLE');
+        expect(refusal()).toBeNull();
+      });
+
+      it('clears a photo-limit refusal only when the office shows fewer than two photos', () => {
+        sendToOffice();
+        rememberFarmerInquiryPhotoRefusal(database, FARMER_A, REQ_1, 'PHOTO_LIMIT');
+        remote(2);
+        expect(refusal()).toBe('PHOTO_LIMIT');
+        remote(null);
+        expect(refusal()).toBe('PHOTO_LIMIT');
+        remote(undefined);
+        expect(refusal()).toBe('PHOTO_LIMIT');
+        remote(1);
+        expect(refusal()).toBeNull();
+      });
+
+      it.each(['INQUIRY_CLOSED', 'INQUIRY_GONE'])('never clears %s from a server sync', (code) => {
+        sendToOffice();
+        rememberFarmerInquiryPhotoRefusal(database, FARMER_A, REQ_1, code);
+        remote(0);
+        expect(refusal()).toBe(code);
+      });
+
+      it('is gone with the request, and with the owner\'s whole care record', () => {
+        sendToOffice();
+        rememberFarmerInquiryPhotoRefusal(database, FARMER_A, REQ_1, 'INQUIRY_CLOSED');
+        insertScan(database, { id: 'plant-2', owner: FARMER_A });
+        enqueue(REQ_2, 'plant-2');
+        rememberFarmerInquiryPhotoRefusal(database, FARMER_A, REQ_2, 'PHOTO_LIMIT');
+        expect(deleteUnsentFarmerInquiry(database, FARMER_A, REQ_2)).toBe(true);
+        expect(listFarmerInquiries(database, FARMER_A).map((item) => item.id)).toEqual([REQ_1]);
+        expect(deleteFarmerCareForOwner(database, FARMER_A)).toBe(1);
+        expect(listFarmerInquiries(database, FARMER_A)).toEqual([]);
+      });
     });
   });
 });

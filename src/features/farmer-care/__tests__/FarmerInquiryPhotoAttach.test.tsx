@@ -37,7 +37,7 @@ const dismiss = jest.mocked(deleteUnsentFarmerInquiryPhoto);
 const inquiry: FarmerInquiryItem = {
   id: 'req-1', scanRecordId: 'scan-1', scanChainId: 'scan-1', barangay: 'Aga', landmark: null, concern: null,
   aiLabel: 'smut', aiConfidencePercent: 91, syncStatus: 'synced', remoteId: 'remote-1', remoteStatus: 'reviewing',
-  replies: [], lastSyncErrorCode: null, createdAt: '2026-11-28T02:00:00.000Z',
+  replies: [], lastSyncErrorCode: null, photoRefusalCode: null, createdAt: '2026-11-28T02:00:00.000Z',
 };
 
 const photo = (patch: Partial<FarmerInquiryPhotoItem>): FarmerInquiryPhotoItem => ({
@@ -143,5 +143,28 @@ describe('FarmerInquiryPhotoAttach', () => {
       expect(screen.queryByTestId('farmer-care.photo.dismiss')).toBeNull();
       await screen.unmount();
     }
+  });
+
+  it.each([
+    ['PHOTO_LIMIT', 'noMoreLimit'],
+    ['INQUIRY_CLOSED', 'noMoreClosed'],
+    ['INQUIRY_GONE', 'noMoreGone'],
+  ] as const)('hides the add action and says why while a %s refusal stands, in English and Tagalog', async (code, key) => {
+    const refused = { ...inquiry, photoRefusalCode: code };
+    const { rerender } = await render(<FarmerInquiryPhotoAttach inquiry={refused} scanId="scan-2" />);
+    expect(screen.queryByTestId('farmer-care.photo.add')).toBeNull();
+    expect(screen.getByTestId('farmer-care.photo.refusal')).toHaveTextContent(FARMER_COPY.en.care.photo[key]);
+
+    mockLanguage = 'tl';
+    await rerender(<FarmerInquiryPhotoAttach inquiry={refused} scanId="scan-2" />);
+    expect(screen.getByTestId('farmer-care.photo.refusal')).toHaveTextContent(FARMER_COPY.tl.care.photo[key]);
+  });
+
+  it('keeps explaining a refusal even after the request reads as replied', async () => {
+    await render(
+      <FarmerInquiryPhotoAttach inquiry={{ ...inquiry, remoteStatus: 'replied', photoRefusalCode: 'INQUIRY_CLOSED' }} scanId="scan-2" />,
+    );
+    expect(screen.getByTestId('farmer-care.photo.refusal')).toBeTruthy();
+    expect(screen.queryByTestId('farmer-care.photo.add')).toBeNull();
   });
 });

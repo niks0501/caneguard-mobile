@@ -73,9 +73,12 @@ describe('captureGpsLocation', () => {
       timestamp: NOW.getTime(),
     }));
 
-    await expect(
-      captureGpsLocation(client({ getCurrentPosition }), () => NOW),
-    ).resolves.toMatchObject({ accuracy: 4.5, outcome: 'resolved' });
+    jest.useFakeTimers();
+    const pending = captureGpsLocation(client({ getCurrentPosition }), () => NOW);
+    // Two paced samples (20 m, 9 m) precede the 4.5 m reading that ends the capture.
+    await jest.advanceTimersByTimeAsync(2 * GPS_SAMPLE_INTERVAL_MS);
+
+    await expect(pending).resolves.toMatchObject({ accuracy: 4.5, outcome: 'resolved' });
     expect(getCurrentPosition).toHaveBeenCalledTimes(3);
   });
 
@@ -88,9 +91,12 @@ describe('captureGpsLocation', () => {
       timestamp: NOW.getTime(),
     }));
 
-    await expect(
-      captureGpsLocation(client({ getCurrentPosition }), () => NOW),
-    ).resolves.toMatchObject({ accuracy: 4, outcome: 'resolved' });
+    jest.useFakeTimers();
+    const pending = captureGpsLocation(client({ getCurrentPosition }), () => NOW);
+    // Five paced 30 m samples precede the 4 m reading that ends the capture.
+    await jest.advanceTimersByTimeAsync(5 * GPS_SAMPLE_INTERVAL_MS);
+
+    await expect(pending).resolves.toMatchObject({ accuracy: 4, outcome: 'resolved' });
     expect(getCurrentPosition).toHaveBeenCalledTimes(6);
   });
 

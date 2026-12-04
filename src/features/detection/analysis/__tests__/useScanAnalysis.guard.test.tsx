@@ -246,6 +246,8 @@ const guardController = (run: jest.Mock): Controller => ({
 });
 
 beforeEach(() => {
+  // Negative assertions wait out a window on the fake clock instead of sleeping.
+  jest.useFakeTimers();
   mockManipulate.mockImplementation(async (uri, actions) => {
     const resize = ((actions ?? [])[0] as { resize: { width: number; height: number } }).resize;
     return {
@@ -270,7 +272,14 @@ beforeEach(() => {
   mockGuard = guardController(jest.fn().mockResolvedValue(guardOutput(0.95)));
 });
 
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+  jest.clearAllTimers();
+  jest.useRealTimers();
+  jest.restoreAllMocks();
+});
+
+/** Lets `ms` of fake time pass inside act, so pending timers and the work they trigger run. */
+const elapse = (ms: number) => act(async () => jest.advanceTimersByTimeAsync(ms));
 
 const settled = () =>
   waitFor(() => expect(['completed', 'error']).toContain(latest.state.status));
@@ -418,9 +427,7 @@ describe('guarded scan: rejection and faults produce no result', () => {
     await mount();
     await select('file:///leaf.jpg');
     await waitFor(() => expect(latest.analysis.checkState).toBe('model-failed'));
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 200));
-    });
+    await elapse(200);
 
     expect(mockGuard.run).not.toHaveBeenCalled();
     expect(mockV2.run).not.toHaveBeenCalled();
@@ -501,9 +508,7 @@ describe('guarded scan: rejection and faults produce no result', () => {
     await mount();
     await select('file:///table.jpg');
     await waitFor(() => expect(latest.state.guardFailure).toBe('rejected'));
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 200));
-    });
+    await elapse(200);
     expect(run).toHaveBeenCalledTimes(1);
     expect(mockV2.run).not.toHaveBeenCalled();
 
@@ -591,8 +596,8 @@ describe('guarded scan: stale and duplicate protection', () => {
     activeOwner = 'owner-b'; // signed out / switched account
     await act(async () => {
       pending.resolve(guardOutput(0.99));
-      await new Promise((r) => setTimeout(r, 250));
     });
+    await elapse(250);
 
     expect(mockV2.run).not.toHaveBeenCalled();
     expect(latest.state.result).toBeNull();
@@ -635,16 +640,14 @@ describe('guarded scan: stale and duplicate protection', () => {
     await waitFor(() => expect(mockV2.run).toHaveBeenCalledTimes(1));
 
     await select('file:///new.jpg');
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    });
+    await elapse(250);
     expect(mockGuard.run).toHaveBeenCalledTimes(1);
 
     await act(async () => latest.dispatch({ type: 'RESET_SCAN' }));
     await act(async () => {
       pendingV2.resolve(v2Output());
     });
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await elapse(250);
     expect(mockGuard.run).toHaveBeenCalledTimes(1);
     expect(mockV2.run).toHaveBeenCalledTimes(1);
   });
@@ -660,9 +663,7 @@ describe('guarded scan: stale and duplicate protection', () => {
     await select('file:///old.jpg');
     await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
     await select('file:///new.jpg');
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 250));
-    });
+    await elapse(250);
     expect(run).toHaveBeenCalledTimes(1); // the new photo waits for the pending call
     await act(async () => {
       first.resolve(guardOutput(0.99));
@@ -724,7 +725,7 @@ describe('guarded scan: production session lifecycle', () => {
 
     await view.rerender(<RealProviderHarness owner={OWNER_B} />);
     await act(async () => pending.resolve(guardOutput(0.99)));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await elapse(50);
 
     expect(mockV2.run).not.toHaveBeenCalled();
     expect(latest.state.result).toBeNull();
@@ -749,7 +750,7 @@ describe('guarded scan: production session lifecycle', () => {
     await view.rerender(<RealProviderHarness owner={OWNER_A} showProbe={false} />);
     await act(async () => listeners.forEach((listener) => listener('background')));
     await act(async () => pending.resolve(guardOutput(0.99)));
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await elapse(100);
     expect(mockV2.run).not.toHaveBeenCalled();
     expect(mockGuard.run).toHaveBeenCalledTimes(1);
 
@@ -785,7 +786,7 @@ describe('guarded scan: production session lifecycle', () => {
     await view.rerender(<RealProviderHarness owner={OWNER_A} showProbe={false} />);
     await act(async () => listeners.forEach((listener) => listener('background')));
     await act(async () => pendingV2.resolve(v2Output()));
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await elapse(100);
     expect(mockV2.run).toHaveBeenCalledTimes(1);
 
     await act(async () => listeners.forEach((listener) => listener('active')));

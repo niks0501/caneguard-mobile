@@ -17,9 +17,28 @@ function client(overrides: Partial<ForegroundLocationClient> = {}): ForegroundLo
   };
 }
 
+/**
+ * Runs a capture on fake timers: the sampler paces readings with setTimeout and the
+ * window ends on a timeout, so the clock is advanced past the window instead of waiting.
+ */
+async function captureWithin(windowMs: number, location: ForegroundLocationClient) {
+  const pending = captureSurveyWaypoint(location, undefined, windowMs);
+  await jest.advanceTimersByTimeAsync(windowMs);
+  return pending;
+}
+
 describe('captureSurveyWaypoint', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  });
+
   it('keeps valid GPS coordinates when the device reports unknown accuracy', async () => {
-    await expect(captureSurveyWaypoint(client(), undefined, 50)).resolves.toEqual({
+    await expect(captureWithin(50, client())).resolves.toEqual({
       status: 'captured',
       waypoint: {
         accuracyMeters: null,
@@ -34,7 +53,7 @@ describe('captureSurveyWaypoint', () => {
   it('prefers a measured reading over an unmeasured fallback in the same window', async () => {
     const readings: (number | null)[] = [null, null, 7];
     const getCurrentPosition = jest.fn(async () => ({ accuracy: readings.shift() ?? 7, latitude: 14.123, longitude: 120.456, timestamp: Date.parse('2026-10-05T09:00:00.000Z') }));
-    const result = await captureSurveyWaypoint(client({ getCurrentPosition }), undefined, 1500);
+    const result = await captureWithin(1500, client({ getCurrentPosition }));
     expect(result).toMatchObject({ status: 'captured', waypoint: { accuracyMeters: 7 } });
   });
 
@@ -42,7 +61,7 @@ describe('captureSurveyWaypoint', () => {
     const getCurrentPosition = jest.fn()
       .mockResolvedValueOnce({ accuracy: null, latitude: 14.123, longitude: 120.456, timestamp: Date.parse('2026-10-05T09:00:00.000Z') })
       .mockRejectedValueOnce(new Error('native failure'));
-    const result = await captureSurveyWaypoint(client({ getCurrentPosition }), undefined, 1500);
+    const result = await captureWithin(1500, client({ getCurrentPosition }));
     expect(result).toEqual({
       status: 'captured',
       waypoint: {
@@ -58,7 +77,7 @@ describe('captureSurveyWaypoint', () => {
   it('keeps the reading with the lowest accuracy value across the window', async () => {
     const readings = [12, 7, 9];
     const getCurrentPosition = jest.fn(async () => ({ accuracy: readings.shift() ?? 9, latitude: 14 + (readings.length) / 1000, longitude: 120, timestamp: Date.now() }));
-    const result = await captureSurveyWaypoint(client({ getCurrentPosition }), undefined, 1500);
+    const result = await captureWithin(1500, client({ getCurrentPosition }));
     expect(result).toMatchObject({ status: 'captured', waypoint: { accuracyMeters: 7 } });
   });
 
@@ -70,7 +89,7 @@ describe('captureSurveyWaypoint', () => {
 
   it('preserves weak accuracy rather than discarding the measurement', async () => {
     const weak = client({ getCurrentPosition: jest.fn(async () => ({ accuracy: 25, latitude: 14, longitude: 120, timestamp: Date.now() })) });
-    const result = await captureSurveyWaypoint(weak, undefined, 300);
+    const result = await captureWithin(300, weak);
     expect(result).toMatchObject({ status: 'captured', waypoint: { accuracyMeters: 25, source: 'gps' } });
   });
 
@@ -83,7 +102,7 @@ describe('captureSurveyWaypoint', () => {
   });
 
   it('rejects invalid coordinates and invalid accuracy', async () => {
-    await expect(captureSurveyWaypoint(client({ getCurrentPosition: jest.fn(async () => ({ accuracy: 3, latitude: 91, longitude: 120, timestamp: Date.now() })) }), undefined, 50)).resolves.toEqual({ status: 'unavailable' });
-    await expect(captureSurveyWaypoint(client({ getCurrentPosition: jest.fn(async () => ({ accuracy: -1, latitude: 14, longitude: 120, timestamp: Date.now() })) }), undefined, 50)).resolves.toEqual({ status: 'unavailable' });
+    await expect(captureWithin(50, client({ getCurrentPosition: jest.fn(async () => ({ accuracy: 3, latitude: 91, longitude: 120, timestamp: Date.now() })) }))).resolves.toEqual({ status: 'unavailable' });
+    await expect(captureWithin(50, client({ getCurrentPosition: jest.fn(async () => ({ accuracy: -1, latitude: 14, longitude: 120, timestamp: Date.now() })) }))).resolves.toEqual({ status: 'unavailable' });
   });
 });

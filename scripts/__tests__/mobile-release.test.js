@@ -1,4 +1,4 @@
-/* global afterEach, beforeEach, describe, expect, it, jest */
+/* global afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest */
 
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
@@ -61,23 +61,45 @@ describe('mobile-release', () => {
       ...overrides,
     });
 
+  // Building the bare origin and the clone costs a handful of git processes, so it
+  // happens once. Every test gets its own mutable copy of both repositories.
+  let template;
+  let templateBaseSha;
+
+  beforeAll(() => {
+    template = fs.mkdtempSync(path.join(os.tmpdir(), 'mobile-release-template-'));
+    const templateOrigin = path.join(template, 'origin.git');
+    const templateClone = path.join(template, 'clone');
+    const templateGit = (...args) =>
+      sh(templateClone, 'git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args);
+    sh(template, 'git', 'init', '-q', '--bare', '-b', 'main', templateOrigin);
+    sh(template, 'git', 'clone', '-q', templateOrigin, templateClone);
+    fs.mkdirSync(path.join(templateClone, 'scripts'));
+    for (const name of ['bump-version.js', 'version-guard.js']) {
+      fs.copyFileSync(path.join(__dirname, '..', name), path.join(templateClone, 'scripts', name));
+    }
+    fs.writeFileSync(path.join(templateClone, 'app.json'), `${JSON.stringify({ expo: { name: 'CaneGuard', version: '2.6.0' } }, null, 2)}\n`);
+    fs.writeFileSync(path.join(templateClone, 'package.json'), `${JSON.stringify({ name: 'caneguard-mobile', version: '2.6.0' }, null, 2)}\n`);
+    templateGit('checkout', '-q', '-b', 'main');
+    templateGit('add', '.');
+    templateGit('commit', '-q', '-m', 'base');
+    templateGit('push', '-q', 'origin', 'main');
+    templateBaseSha = templateGit('rev-parse', 'HEAD');
+  });
+
+  afterAll(() => {
+    fs.rmSync(template, { recursive: true, force: true });
+  });
+
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mobile-release-'));
     origin = path.join(dir, 'origin.git');
     clone = path.join(dir, 'clone');
-    sh(dir, 'git', 'init', '-q', '--bare', '-b', 'main', origin);
-    sh(dir, 'git', 'clone', '-q', origin, clone);
-    fs.mkdirSync(path.join(clone, 'scripts'));
-    for (const name of ['bump-version.js', 'version-guard.js']) {
-      fs.copyFileSync(path.join(__dirname, '..', name), path.join(clone, 'scripts', name));
-    }
-    fs.writeFileSync(path.join(clone, 'app.json'), `${JSON.stringify({ expo: { name: 'CaneGuard', version: '2.6.0' } }, null, 2)}\n`);
-    fs.writeFileSync(path.join(clone, 'package.json'), `${JSON.stringify({ name: 'caneguard-mobile', version: '2.6.0' }, null, 2)}\n`);
-    git('checkout', '-q', '-b', 'main');
-    git('add', '.');
-    git('commit', '-q', '-m', 'base');
-    git('push', '-q', 'origin', 'main');
-    baseSha = git('rev-parse', 'HEAD');
+    fs.cpSync(path.join(template, 'origin.git'), origin, { recursive: true });
+    fs.cpSync(path.join(template, 'clone'), clone, { recursive: true });
+    // The copied clone still points at the template's origin; repoint it at this test's own.
+    sh(clone, 'git', 'remote', 'set-url', 'origin', origin);
+    baseSha = templateBaseSha;
 
     const bin = path.join(dir, 'bin');
     fs.mkdirSync(bin);

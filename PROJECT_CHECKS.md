@@ -4,19 +4,19 @@
 
 - lint: `npm run lint`
 - typecheck/static analysis: `npm run typecheck`
-- focused test: `npm test -- --runInBand <test-file>`
+- focused, fail-fast test (inner loop while editing): `npm test -- --bail=1 <test-file>`
 - agent-facing fast gate: `npm run verify:fast`
 
-`verify:fast` composes lint, TypeScript, and the existing Jest/jest-expo suite. Coverage is not a gate or a quality signal; `npm run test:coverage` is an on-demand report. The gate itself starts no Metro, emulator, Agent Device, or E2E flow; the tiered validation around it starts them whenever the tier calls for it.
+`verify:fast` composes lint, TypeScript, and the existing Jest/jest-expo suite (`jest --maxWorkers=50%`, parallel). It is the outer gate: run it once after edits settle, not on every edit. `npm run lint` uses Expo's ESLint cache (`.expo/cache/eslint/`), `npm run typecheck` is incremental (build info in `node_modules/.tmp/`), and its `pretypecheck` step skips Expo Router type generation when the route inventory and generator versions are unchanged (`node scripts/generate-expo-router-types.js --force` regenerates). These caches are local and untracked; a cold first run is slower. Coverage is not a gate or a quality signal; `npm run test:coverage` is an on-demand report. The gate itself starts no Metro, emulator, Agent Device, or E2E flow; the tiered validation around it starts them whenever the tier calls for it.
 
 ## Adaptive validation tiers
 
 Classify each task by intent and changed paths. Record exactly one tier line in the report and status, such as `Tier: T1-fast`. Changes touching `src/features/detection/**`, `src/database/**`, `drizzle/**`, `src/features/sync/**`, or `src/features/auth/**` are T3.
 
 - **T0 — Docs-Only:** For Markdown and `docs/**` changes only, or comments/docstrings with no executable changes. Run `git diff --check` and review the document's location, links, and ownership. There is no configured Markdown linter; do not run the app test suite or a browser.
-- **T1 — Fast Lane:** For copy, non-critical configuration, styling, or dead code, run `npm run lint && npm run typecheck && npm test -- --runInBand <test-file>`. No browser or server startup.
+- **T1 — Fast Lane:** For copy, non-critical configuration, styling, or dead code, run `npm run lint && npm run typecheck && npm test -- --bail=1 <test-file>`. No browser or server startup.
 - **T2 — Feature:** Run `npm run verify:fast`. Add exactly one targeted browser/live check only when browser-compatible user-visible UI or a live HTTP contract changed; skip it for non-visual and native-only changes.
-- **T3 — High-Stakes:** For detection/inference, database, sync, or authentication changes, run `npm run verify:fast && npm run db:check` and the relevant existing critical-path tests (for example, `npm test -- --runInBand <test-file>`). Obtain an independent adversarial review. Only human-owned or Secondmate-blessed tests are proof; worker-written tests remain supplemental until blessed. Follow the [frozen T3 golden suite matrix](#frozen-t3-golden-suite-matrix).
+- **T3 — High-Stakes:** For detection/inference, database, sync, or authentication changes, run `npm run verify:fast && npm run db:check` and the relevant existing critical-path tests (for example, `npm test -- --bail=1 <test-file>`). Obtain an independent adversarial review. Only human-owned or Secondmate-blessed tests are proof; worker-written tests remain supplemental until blessed. Follow the [frozen T3 golden suite matrix](#frozen-t3-golden-suite-matrix).
 
 ### Frozen T3 golden suite matrix
 
@@ -43,7 +43,7 @@ Device, emulator, ADB, Agent Device, and staging checks run whenever the tier or
 
 Guard V1 is a required, bundled sugarcane-presence gate in front of V2 (see `docs/model-guard-v1/IMPLEMENTATION_NOTES.md`). Its detection/inference files are T3.
 
-- Targeted tests: `npm test -- --runInBand src/features/detection/analysis src/features/detection/model/__tests__ src/features/detection/preprocessing/__tests__/guardPreprocess.test.ts src/app/__tests__/symptom-checklist.guard.test.tsx`. The TFLite runtime is mocked.
+- Targeted tests: `npm test -- --bail=1 src/features/detection/analysis src/features/detection/model/__tests__ src/features/detection/preprocessing/__tests__/guardPreprocess.test.ts src/app/__tests__/symptom-checklist.guard.test.tsx`. The TFLite runtime is mocked.
 - Real binary behavioral oracle: `python3 scripts/verify_guard_v1_assets.py` and `python3 scripts/tests/test_guard_v1_model.py` (needs `pip install numpy pillow ai-edge-litert`; CI invokes it explicitly after the package-independent Jest suite).
 - Then `npm run verify:fast && npm run db:check`. Real Android camera/gallery, offline, EXIF, latency and memory scenarios (listed in the notes) are acceptance criteria for the pipeline test phase: run web first, then the attached phone, using the test instructions in `.no-mistakes.yaml` (including local dev-APK reuse), not a separate manual pass.
 
@@ -53,6 +53,7 @@ Native-boundary behavior such as biometrics, image picker, permissions, secure s
 
 ## Rules
 
+- Two loops: while editing, run only the narrowest scoped, fail-fast command (`npm test -- --bail=1 <file>`); run the full gate (`npm run verify:fast`) once after edits settle.
 - Run targeted tests before `npm run verify:fast`.
 - Run E2E alongside `verify:fast` when the tier justifies it (T2 and above), using the emulator or an attached device.
 - Mirror tests are not behavior evidence: tests that copy or reimplement production source or structure do not prove production behavior.

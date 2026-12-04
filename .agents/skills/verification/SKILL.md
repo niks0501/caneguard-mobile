@@ -25,7 +25,7 @@ A missing or unavailable higher rung is a verification gap only when its decisio
 
 ## Two loops
 
-During active implementation edits, run the narrowest scoped, fail-fast command (`npm test -- --bail=1 <file>`) and reserve the full-suite gate (`npm run verify:fast`) for a single end-of-task verification pass after edits settle.
+During active implementation edits, run the narrowest scoped, fail-fast command (`npm run test:unit -- --bail=1 <file>` for a pure `.test.ts`, otherwise `npm test -- --bail=1 <file>`) and reserve the full-suite gate (`npm run verify:fast`) for a single end-of-task verification pass after edits settle.
 
 ## E2E decision gate
 

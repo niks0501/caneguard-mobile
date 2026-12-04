@@ -160,6 +160,25 @@ jest.mock('@/features/notifications/components/MobileAttentionLifecycle', () => 
   MobileAttentionLifecycle: () => null,
 }));
 
+// The rest of the root layout's imports only compose RootLayout, which this suite
+// never renders. Stubbing them keeps Jest from evaluating the whole app tree
+// (auth, push, sync, model, crash reporting) just to reach AppNavigator.
+jest.mock('@/features/push/providers/PushProvider', () => ({ PushProvider: () => null }));
+jest.mock('@/features/notifications/providers/OfficeUpdatesProvider', () => ({
+  OfficeUpdatesProvider: () => null,
+}));
+jest.mock('@/features/detection/model/useGuardModel', () => ({ GuardModelProvider: () => null }));
+jest.mock('@/features/auth/providers/AuthProvider', () => ({ AuthProvider: () => null }));
+jest.mock('@/providers/LanguagePreferenceProvider', () => ({
+  LanguagePreferenceProvider: () => null,
+}));
+jest.mock('@/features/observability/startCrashReporting', () => ({
+  startCrashReporting: jest.fn(),
+}));
+jest.mock('../../../validation/web-validation/WebValidationSeed', () => ({
+  WebValidationSeed: () => null,
+}));
+
 const mockUseAuth = jest.mocked(useAuth);
 const mockReplace = jest.mocked(router.replace);
 const navigationState = (jest.requireMock('expo-router') as {

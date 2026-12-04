@@ -55,6 +55,8 @@
     "react-native-worklets": "0.13.0"
   },
   "devDependencies": {
+    "@swc/core": "1.16.22",
+    "@swc/jest": "0.2.39",
     "@testing-library/react-native": "^14.0.1",
     "@types/jest": "30.0.0",
     "@types/jpeg-js": "^0.3.0",
@@ -83,6 +85,7 @@
     "pretypecheck": "node ./scripts/generate-expo-router-types.js",
     "typecheck": "tsc --noEmit",
     "test": "jest",
+    "test:unit": "jest --selectProjects unit",
     "test:watch": "jest --watch",
     "verify:fast": "npm run lint && npm run typecheck && npm test -- --maxWorkers=50%",
     "qa:config": "node ./scripts/validate-qa-env.js --config-only",
@@ -99,26 +102,6 @@
     "live:up": "node ./scripts/live-up.js",
     "live:ad": "node ./scripts/live-up.js ad",
     "live:build": "node ./scripts/live-up.js build"
-  },
-  "jest": {
-    "preset": "jest-expo",
-    "transformIgnorePatterns": [
-      "/node_modules/(?!(.pnpm|react-native|@react-native|@react-native-community|expo|@expo|@expo-google-fonts|react-navigation|@react-navigation|@sentry/react-native|native-base|standard-navigation|jsts))/",
-      "/node_modules/react-native-reanimated/plugin/",
-      "/node_modules/@react-native/babel-preset/"
-    ],
-    "clearMocks": true,
-    "testPathIgnorePatterns": [
-      "<rootDir>/caneguard-web/"
-    ],
-    "setupFilesAfterEnv": [
-      "<rootDir>/jest.setup.js"
-    ],
-    "moduleNameMapper": {
-      "\\.css$": "<rootDir>/test/__mocks__/fileMock.js",
-      "\\.tflite$": "<rootDir>/test/__mocks__/fileMock.js"
-    },
-    "resolver": "react-native-reanimated/jest/resolver"
   },
   "expo": {
     "doctor": {

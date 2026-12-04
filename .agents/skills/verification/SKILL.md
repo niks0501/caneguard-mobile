@@ -23,6 +23,10 @@ Fast verification means the relevant static checks and unit/component tests.
 Affected backend/contract checks mean integration/Feature and API/contract checks when those boundaries are changed or central to the claim.
 A missing or unavailable higher rung is a verification gap only when its decision gate makes that rung necessary.
 
+## Two loops
+
+During active implementation edits, run the narrowest scoped, fail-fast command (`npm test -- --bail=1 <file>`) and reserve the full-suite gate (`npm run verify:fast`) for a single end-of-task verification pass after edits settle.
+
 ## E2E decision gate
 
 E2E is exceptional evidence, not an automatic extra-confidence step.

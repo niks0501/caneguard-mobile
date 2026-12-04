@@ -45,7 +45,23 @@ export function FarmerInquiryPhotoAttach({
   if (!ownerIdentity || scanId === inquiry.scanRecordId) return null;
 
   if (!photo) {
-    if (!isInquiryOpen(inquiry)) return null;
+    if (!isInquiryOpen(inquiry) && !inquiry.photoRefusalCode) return null;
+    // A final refusal outlives the removed photo: say why instead of offering a retry that cannot work.
+    if (inquiry.photoRefusalCode) {
+      const why =
+        inquiry.photoRefusalCode === PHOTO_LIMIT_CODE
+          ? copy.noMoreLimit
+          : inquiry.photoRefusalCode === INQUIRY_GONE_CODE
+            ? copy.noMoreGone
+            : copy.noMoreClosed;
+      return (
+        <View style={styles.block} testID="farmer-care.photo">
+          <Text style={[styles.hint, { color: theme.textSecondary }]} testID="farmer-care.photo.refusal">
+            {why}
+          </Text>
+        </View>
+      );
+    }
     const add = async () => {
       setBusy(true);
       setSaveFailed(false);

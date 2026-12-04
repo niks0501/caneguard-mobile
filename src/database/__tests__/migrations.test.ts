@@ -841,6 +841,7 @@ describe('CaneGuard database migrations', () => {
       '0052_scan_saved_for_report',
       '0053_scan_card_id',
       '0054_farmer_inquiry_photos',
+      '0055_farmer_inquiry_photo_refusal',
     ]);
     expect(Object.keys(migrationBundle.migrations)).toEqual([
       'm0000',
@@ -898,6 +899,7 @@ describe('CaneGuard database migrations', () => {
       'm0052',
       'm0053',
       'm0054',
+      'm0055',
     ]);
     expect(consumedMigrations.map(({ sql }) => sql)).toEqual([
       migration0,
@@ -955,6 +957,7 @@ describe('CaneGuard database migrations', () => {
       readMigration('0052_scan_saved_for_report.sql'),
       readMigration('0053_scan_card_id.sql'),
       readMigration('0054_farmer_inquiry_photos.sql'),
+      readMigration('0055_farmer_inquiry_photo_refusal.sql'),
     ]);
   });
 });

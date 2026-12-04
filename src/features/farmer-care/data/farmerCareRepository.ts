@@ -33,6 +33,8 @@ export interface FarmerInquiryItem {
   remoteStatus: string | null;
   replies: FarmerInquiryReply[];
   lastSyncErrorCode: string | null;
+  /** A final refusal to a follow-up photo that still stands for this request, or null. */
+  photoRefusalCode: string | null;
   createdAt: string;
 }
 
@@ -63,6 +65,7 @@ function toItem(row: FarmerInquiryRow): FarmerInquiryItem {
     remoteStatus: row.remoteStatus,
     replies: parseReplies(row.repliesJson),
     lastSyncErrorCode: row.lastSyncErrorCode,
+    photoRefusalCode: row.photoRefusalCode,
     createdAt: row.createdAt,
   };
 }
@@ -320,10 +323,25 @@ export function applyFarmerInquiryRemoteState(
   database: CaneGuardDatabase,
   ownerIdentity: string,
   remoteId: string,
-  remote: { status: string; replies: FarmerInquiryReply[] },
+  remote: { status: string; replies: FarmerInquiryReply[]; photoCount?: number | null },
   at: string,
 ): void {
   const owner = requireOwnerIdentity(ownerIdentity);
+  // Conservative: only a known server count below the limit lifts a PHOTO_LIMIT refusal. Closed and
+  // gone requests stay final, and an unknown count (older server, no list) changes nothing.
+  if (typeof remote.photoCount === 'number' && remote.photoCount < FARMER_INQUIRY_PHOTO_LIMIT) {
+    database
+      .update(farmerInquiries)
+      .set({ photoRefusalCode: null })
+      .where(
+        and(
+          eq(farmerInquiries.remoteId, remoteId),
+          eq(farmerInquiries.ownerIdentity, owner),
+          eq(farmerInquiries.photoRefusalCode, PHOTO_LIMIT_CODE),
+        ),
+      )
+      .run();
+  }
   const result = database
     .update(farmerInquiries)
     .set({
@@ -378,6 +396,28 @@ export const INQUIRY_CLOSED_CODE = 'INQUIRY_CLOSED';
 export const INQUIRY_GONE_CODE = 'INQUIRY_GONE';
 /** Refusals no retry can change: the farmer can only read them and dismiss the photo. */
 export const PERMANENT_PHOTO_REFUSALS: readonly string[] = [PHOTO_LIMIT_CODE, INQUIRY_CLOSED_CODE, INQUIRY_GONE_CODE];
+/** Photos the office keeps per request, the request's own first one included. */
+export const FARMER_INQUIRY_PHOTO_LIMIT = 2;
+
+/**
+ * Remembers on the request that the office refused a follow-up photo for good, so the attach action
+ * stays away after the refused photo is removed and across restarts.
+ */
+export function rememberFarmerInquiryPhotoRefusal(
+  database: CaneGuardDatabase,
+  ownerIdentity: string,
+  inquiryId: string,
+  code: string,
+): void {
+  const owner = requireOwnerIdentity(ownerIdentity);
+  if (!PERMANENT_PHOTO_REFUSALS.includes(code)) return;
+  database
+    .update(farmerInquiries)
+    .set({ photoRefusalCode: code })
+    .where(and(eq(farmerInquiries.id, inquiryId), eq(farmerInquiries.ownerIdentity, owner)))
+    .run();
+  emitSyncRecordsChanged();
+}
 
 function toPhotoItem(row: FarmerInquiryPhotoRow): FarmerInquiryPhotoItem {
   return {
@@ -416,7 +456,7 @@ export function enqueueFarmerInquiryPhoto(
       .from(farmerInquiries)
       .where(and(eq(farmerInquiries.id, input.inquiryId), eq(farmerInquiries.ownerIdentity, owner)))
       .get();
-    if (!inquiry || !isInquiryOpen(toItem(inquiry))) {
+    if (!inquiry || !isInquiryOpen(toItem(inquiry)) || inquiry.photoRefusalCode) {
       throw new Error('This request is not open for another photo.');
     }
     if (input.scanRecordId === inquiry.scanRecordId || resolveScanChainId(tx, owner, input.scanRecordId) !== inquiry.scanChainId) {

@@ -7,6 +7,7 @@ import {
   listFarmerAdvisories,
   listFarmerInquiries,
   listFarmerInquiryPhotos,
+  deleteUnsentFarmerInquiryPhoto,
 } from '@/features/farmer-care/data/farmerCareRepository';
 import {
   resetFarmerCareHolds,
@@ -329,6 +330,7 @@ describe('syncFarmerCare follow-up photos', () => {
       prepareImage: prepare as never, persistImage: jest.fn() as never, ...extra,
     });
   const photo = () => listFarmerInquiryPhotos(database, FARMER_A)[0];
+  const row = () => listFarmerInquiries(database, FARMER_A)[0];
   const queue = () =>
     enqueueFarmerInquiryPhoto(database, {
       id: PHOTO, ownerIdentity: FARMER_A, inquiryId: REQ, scanRecordId: CHECK_AGAIN,
@@ -343,6 +345,7 @@ describe('syncFarmerCare follow-up photos', () => {
     expect(api.submitPhoto).toHaveBeenCalledWith(
       'remote-1',
       { uri: `file:///documents/${CHECK_AGAIN}-submit.jpg`, mimeType: 'image/jpeg' },
+      PHOTO,
       'token',
     );
     expect(photo()).toMatchObject({ syncStatus: 'synced', lastSyncErrorCode: null });
@@ -424,5 +427,69 @@ describe('syncFarmerCare follow-up photos', () => {
     expect(api.submitPhoto).not.toHaveBeenCalled();
     expect(photo()).toMatchObject({ syncStatus: 'failed', lastSyncErrorCode: 'IMAGE_MISSING' });
   });
-});
 
+  it('sends the same client_uuid on every attempt, so a resend can never add a duplicate', async () => {
+    queue();
+    api.submitPhoto.mockRejectedValueOnce(new ApiHttpError(503, 'down'));
+    await run();
+    expect(photo()).toMatchObject({ id: PHOTO, syncStatus: 'pending' });
+
+    clock += 900_000;
+    await run();
+    expect(api.submitPhoto).toHaveBeenCalledTimes(2);
+    expect(api.submitPhoto.mock.calls.map((call) => call[2])).toEqual([PHOTO, PHOTO]);
+  });
+
+  it('marks a photo sent when the office replays an earlier success (200 with the normal body)', async () => {
+    queue();
+    // Same shape as a 201: the request even already shows replied and two photos.
+    api.submitPhoto.mockResolvedValue({ ...remote('replied'), photoCount: 2 });
+    const result = await run();
+    expect(result).toMatchObject({ photosSent: 1, photosRefused: 0 });
+    expect(photo()).toMatchObject({ syncStatus: 'synced', lastSyncErrorCode: null });
+    expect(row().photoRefusalCode).toBeNull();
+  });
+
+  describe('remembering a final refusal', () => {
+    it.each([
+      ['PHOTO_LIMIT', new ApiHttpError(409, 'PHOTO_LIMIT', { body: { code: 'PHOTO_LIMIT' } })],
+      ['INQUIRY_CLOSED', new ApiHttpError(409, 'INQUIRY_CLOSED', { body: { code: 'INQUIRY_CLOSED' } })],
+      ['INQUIRY_GONE', new ApiHttpError(404, 'Not found')],
+    ])('records %s on the request, and it stays after the photo is removed', async (code, error) => {
+      queue();
+      api.submitPhoto.mockRejectedValue(error);
+      await run();
+      expect(row().photoRefusalCode).toBe(code);
+      deleteUnsentFarmerInquiryPhoto(database, FARMER_A, PHOTO);
+      expect(listFarmerInquiryPhotos(database, FARMER_A)).toEqual([]);
+      expect(row().photoRefusalCode).toBe(code);
+    });
+
+    it('lifts a photo-limit refusal once a later sync shows fewer than two photos, and not before', async () => {
+      queue();
+      api.submitPhoto.mockRejectedValue(new ApiHttpError(409, 'PHOTO_LIMIT', { body: { code: 'PHOTO_LIMIT' } }));
+      api.fetchInquiries.mockResolvedValue([{ ...remote('new'), photoCount: 2 }]);
+      await run();
+      expect(row().photoRefusalCode).toBe('PHOTO_LIMIT');
+
+      clock += 900_000;
+      await run();
+      expect(row().photoRefusalCode).toBe('PHOTO_LIMIT');
+
+      api.fetchInquiries.mockResolvedValue([{ ...remote('reviewing'), photoCount: 1 }]);
+      clock += 900_000;
+      await run();
+      expect(row().photoRefusalCode).toBeNull();
+    });
+
+    it('keeps INQUIRY_CLOSED even when a later sync lists no photos', async () => {
+      queue();
+      api.submitPhoto.mockRejectedValue(new ApiHttpError(409, 'INQUIRY_CLOSED', { body: { code: 'INQUIRY_CLOSED' } }));
+      api.fetchInquiries.mockResolvedValue([{ ...remote('reviewing'), photoCount: 0 }]);
+      await run();
+      clock += 900_000;
+      await run();
+      expect(row().photoRefusalCode).toBe('INQUIRY_CLOSED');
+    });
+  });
+});

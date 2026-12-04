@@ -56,6 +56,7 @@ import m0051 from './0051_follow_up_case_rounds.sql';
 import m0052 from './0052_scan_saved_for_report.sql';
 import m0053 from './0053_scan_card_id.sql';
 import m0054 from './0054_farmer_inquiry_photos.sql';
+import m0055 from './0055_farmer_inquiry_photo_refusal.sql';
 
   export default {
     journal,
@@ -114,7 +115,8 @@ m0050,
 m0051,
 m0052,
 m0053,
-m0054
+m0054,
+m0055
     }
   }
   

@@ -1006,6 +1006,12 @@ export const farmerInquiries = sqliteTable(
     repliesJson: text('replies_json'),
     syncAttemptCount: integer('sync_attempt_count').notNull().default(0),
     lastSyncErrorCode: text('last_sync_error_code'),
+    /**
+     * A final refusal to a follow-up photo (PHOTO_LIMIT, INQUIRY_CLOSED, INQUIRY_GONE), kept on the
+     * request so it outlives the removed photo row and an app restart. Cleared only when the office
+     * shows it can take photos again; gone with the request.
+     */
+    photoRefusalCode: text('photo_refusal_code'),
     lastSyncAttemptAt: text('last_sync_attempt_at'),
     lastSyncedAt: text('last_synced_at'),
     createdAt: text('created_at').notNull(),

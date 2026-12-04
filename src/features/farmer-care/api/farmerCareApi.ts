@@ -9,6 +9,8 @@ export interface RemoteFarmerInquiry {
   clientUuid: string | null;
   status: string;
   replies: FarmerInquiryReply[];
+  /** Photos the office holds for this request, or null when the response did not list them. */
+  photoCount?: number | null;
 }
 
 export interface FarmerInquirySubmission {
@@ -72,9 +74,12 @@ export function readPhotoRefusal(body: unknown): FarmerPhotoRefusal | null {
 
 export function buildFarmerInquiryPhotoForm(
   image: { uri: string; mimeType: string },
+  clientUuid: string,
   createImageFile: (uri: string) => Blob = (uri) => new File(uri) as unknown as Blob,
 ): FormData {
   const form = new FormData();
+  // Idempotency key: the office stores one photo per key, so a resend never adds a duplicate.
+  form.append('client_uuid', clientUuid);
   form.append('photo', createImageFile(image.uri));
   return form;
 }
@@ -83,8 +88,9 @@ export function buildFarmerInquiryPhotoForm(
 export async function submitFarmerInquiryPhoto(
   remoteInquiryId: string,
   image: { uri: string; mimeType: string },
+  clientUuid: string,
   token: string,
-  form: FormData = buildFarmerInquiryPhotoForm(image),
+  form: FormData = buildFarmerInquiryPhotoForm(image, clientUuid),
 ): Promise<RemoteFarmerInquiry> {
   const response = await apiRequest<unknown>(
     `/api/v1/mobile/farmer/inquiries/${encodeURIComponent(remoteInquiryId)}/photos`,
@@ -225,5 +231,6 @@ function parseInquiry(raw: unknown): RemoteFarmerInquiry | null {
         ];
       })
     : [];
-  return { remoteId, clientUuid: str(row.client_uuid) || null, status, replies };
+  const photoCount = Array.isArray(row.photos) ? row.photos.length : null;
+  return { remoteId, clientUuid: str(row.client_uuid) || null, status, replies, photoCount };
 }

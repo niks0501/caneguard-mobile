@@ -12,7 +12,7 @@ jest.mock('@/providers/LanguagePreferenceProvider', () => ({
 const base: FarmerInquiryItem = {
   id: 'req-1', scanRecordId: 'scan-1', scanChainId: 'scan-1', barangay: 'Aga', landmark: null, concern: null,
   aiLabel: 'smut', aiConfidencePercent: 91, syncStatus: 'pending', remoteId: null, remoteStatus: null,
-  replies: [], lastSyncErrorCode: null, createdAt: '2026-11-28T02:00:00.000Z',
+  replies: [], lastSyncErrorCode: null, photoRefusalCode: null, createdAt: '2026-11-28T02:00:00.000Z',
 };
 
 describe('FarmerInquiryTracker', () => {

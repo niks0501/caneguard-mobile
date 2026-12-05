@@ -11,6 +11,13 @@ import {
   TILE_RETRY_DELAYS_MS,
   type TileCacheEntry,
 } from './tileCachePolicy';
+import {
+  childrenPlan,
+  MAX_CHILD_DEPTH,
+  MAX_OVERZOOM_DEPTH,
+  overzoomPlan,
+  type TileAddress,
+} from './tileFallback';
 
 export interface TileRequest {
   /** Headers for the network request only; never persisted. */
@@ -26,6 +33,19 @@ export interface TileRequest {
 export type TileResult =
   | { kind: 'cached'; uri: string }
   | { headers: Record<string, string>; kind: 'remote'; uri: string };
+
+/**
+ * A tile with no saved copy of its own, drawn from saved tiles at other zooms.
+ * `overzoom`: show `uri` enlarged `scale` times and crop the square at (`column`, `row`).
+ * `children`: place each part in a `grid` x `grid` layout covering the tile.
+ */
+export type TileFallback =
+  | { column: number; kind: 'overzoom'; row: number; scale: number; uri: string }
+  | {
+      grid: number;
+      kind: 'children';
+      parts: { column: number; row: number; uri: string }[];
+    };
 
 /** File and index access. The only place that touches the filesystem. */
 export interface TileStore {
@@ -147,6 +167,64 @@ export class TileCache {
       job.waiters -= 1;
     });
     return job.promise;
+  }
+
+  /**
+   * Offline stand-in for a tile that is not saved at its own zoom, from saved
+   * tiles of the same source at other zooms. Order: complete set of 4 children
+   * or the nearest saved ancestor (nearer = sharper), then partial children.
+   * Never touches the network; null when nothing usable is saved.
+   */
+  async resolveFallback(
+    request: Pick<TileRequest, 'sourceId' | 'x' | 'y' | 'z'>,
+  ): Promise<TileFallback | null> {
+    await this.ensureReady();
+    const now = this.deps.now();
+    const tile: TileAddress = { x: request.x, y: request.y, z: request.z };
+    const saved = (address: TileAddress) => {
+      const entry = this.validEntry(tileCacheKey({ ...address, sourceId: request.sourceId }));
+      return entry ? { entry, uri: this.store.uri(entry.file) } : null;
+    };
+    const touch = (...entries: TileCacheEntry[]) => {
+      for (const entry of entries) entry.lastUsedAt = now;
+      this.flushIfDue(now);
+    };
+    const children = (depth: number) => {
+      const plan = childrenPlan(tile, depth);
+      const parts = (plan?.placements ?? []).flatMap(({ child, column, row }) => {
+        const found = saved(child);
+        return found ? [{ column, entry: found.entry, row, uri: found.uri }] : [];
+      });
+      return plan && parts.length > 0 ? { grid: plan.grid, parts } : null;
+    };
+    const fromChildren = (found: NonNullable<ReturnType<typeof children>>): TileFallback => {
+      touch(...found.parts.map((part) => part.entry));
+      return {
+        grid: found.grid,
+        kind: 'children',
+        parts: found.parts.map(({ column, row, uri }) => ({ column, row, uri })),
+      };
+    };
+
+    for (let depth = 1; depth <= MAX_OVERZOOM_DEPTH; depth += 1) {
+      const plan = overzoomPlan(tile, depth);
+      const parent = plan ? saved(plan.parent) : null;
+      if (plan && parent) {
+        touch(parent.entry);
+        return { column: plan.column, kind: 'overzoom', row: plan.row, scale: plan.scale, uri: parent.uri };
+      }
+      if (depth === 1) {
+        const nearChildren = children(1);
+        if (nearChildren && nearChildren.parts.length === nearChildren.grid ** 2) {
+          return fromChildren(nearChildren);
+        }
+      }
+    }
+    for (let depth = 1; depth <= MAX_CHILD_DEPTH; depth += 1) {
+      const found = children(depth);
+      if (found) return fromChildren(found);
+    }
+    return null;
   }
 
   /**

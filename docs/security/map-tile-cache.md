@@ -9,6 +9,8 @@ not built.
 - **Built:** compliant on-demand caching of tiles the map actually displays
   (manual-map picker and Measure Plot map). Cached tiles stay visible offline,
   including after expiry; expired tiles refresh in the background when online.
+  A tile not saved at its own zoom is drawn from saved tiles at other zooms
+  (see Cross-zoom fallback), so zooming in or out offline still shows the area.
 - **Not built:** offline map packages (bulk download, pinned areas, Wi-Fi/mobile
   data choice, 2 × 75 MB packages). They need a tile provider that explicitly
   permits offline downloads, and none is configured. The public OpenStreetMap
@@ -29,12 +31,36 @@ not built.
 | Re-check | One network attempt per tile per 60 s |
 | Disk guard | No write if less than 500 MB would stay free (the tile is still shown, uncached) |
 
+## Cross-zoom fallback
+
+Offline (or when a download fails), `TileCache.resolveFallback` looks in the
+index only, never the network, for the same source's tiles at other zooms:
+
+1. A complete set of the 4 saved children one zoom in, or the nearest saved
+   ancestor (1 to 5 zooms out, so z20 can be drawn from a saved z15 tile),
+   whichever is sharper.
+2. Otherwise a partial set of children (1 to 2 zooms in); unsaved parts stay blank.
+
+An ancestor is shown cropped and enlarged (`TileFallbackImage`), children side
+by side; nothing is written to disk. Tiles used this way count as used for the
+30-day eviction. An exact saved tile always wins, and a tile with no saved
+relative stays the neutral background. The tile sources serve requests at any
+zoom the map asks for (the survey map goes up to z20); there is no zoom limit
+in the cache.
+
 ## Safeguards
 
-- Tiles live in the OS cache directory (`map-tiles/`), apart from SQLite and
-  managed images. Cleanup only deletes files matching the cache's own name
-  pattern, so it cannot touch GPS coordinates, polygons, Scan Records or Field
-  Reports.
+- Tiles live in the app document directory (`map-tiles/`), apart from SQLite
+  and managed images, so the OS does not purge saved map areas under storage
+  pressure. Cleanup only deletes files matching the cache's own name pattern,
+  so it cannot touch GPS coordinates, polygons, Scan Records or Field Reports.
+  Tiles saved by earlier versions in the OS cache directory are moved over once
+  at the first cache access after the update. The move is idempotent and never
+  throws: files already present in the new directory win, a file that fails to
+  move stays behind and is retried on the next start, and the old directory is
+  removed only after every cache file has left it. A half-moved cache only
+  means a smaller cache. The document directory can be included in device
+  backups, so the 200 MB cap also bounds that.
 - Replacement is atomic: the new file is written under a new name, the index is
   updated, then the old file is removed. Orphans from a crash are deleted on the
   next start.
@@ -48,8 +74,8 @@ not built.
 - Index entries hold only file name, size, timestamps and an optional ETag.
   Bearer tokens, URLs and query strings never enter metadata or file names, and
   the token is never sent to `tile.openstreetmap.org`.
-- The OS may purge the cache directory under storage pressure; that is a plain
-  cache miss, not data loss.
+- If the directory is removed (for example by clearing app data), that is a
+  plain cache miss, not data loss.
 
 ## Cross-repository prerequisite
 

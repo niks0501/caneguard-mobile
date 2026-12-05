@@ -28,11 +28,19 @@ import {
 
 const LAYER_OFFSET = MAP_TILE_SIZE;
 
+jest.mock('@/features/reports/services/captureGpsLocation', () => ({
+  captureGpsLocation: jest.fn(),
+}));
+jest.mock('@/features/reports/services/expoForegroundLocationClient', () => ({
+  expoForegroundLocationClient: {},
+}));
+
 function mockTileCache() {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   return require('@/features/reports/tiles').tileCache as {
     discard: jest.Mock;
     resolve: jest.Mock;
+    resolveFallback: jest.Mock;
   };
 }
 
@@ -180,7 +188,7 @@ describe('OnlineMapPicker', () => {
     expect(screen.getByTestId('manual-map.viewport')).not.toBeDisabled();
   });
 
-  it('keeps selection unavailable when the device is offline', async () => {
+  it('stays interactive offline with nothing saved: non-blocking badge, pan, zoom and pin work', async () => {
     const onSelectionChange = jest.fn();
     await renderWithGestures(
       <OnlineMapPicker
@@ -191,9 +199,99 @@ describe('OnlineMapPicker', () => {
     );
     await act(async () => undefined);
 
-    expect(screen.getByText(/Connect to the internet/)).toBeOnTheScreen();
+    expect(screen.queryByText(/Connect to the internet/)).toBeNull();
+    expect(screen.getByTestId('manual-map.offline-badge')).toBeOnTheScreen();
+    expect(screen.getByTestId('manual-map.offline-badge').props.pointerEvents).toBe('none');
     expect(screen.queryAllByTestId('manual-map.tile')).toHaveLength(0);
-    expect(onSelectionChange).not.toHaveBeenCalled();
+    expect(screen.getByTestId('manual-map.viewport')).not.toBeDisabled();
+    expect(screen.getByLabelText('Zoom in')).not.toBeDisabled();
+    expect(screen.getByLabelText('Pan north')).not.toBeDisabled();
+
+    await fireEvent(screen.getByTestId('manual-map.viewport'), 'press', {
+      nativeEvent: { locationX: 195, locationY: 180 },
+    });
+    expect(onSelectionChange).toHaveBeenCalledTimes(1);
+    expect(onSelectionChange.mock.calls[0][0]).toEqual({
+      latitude: expect.any(Number),
+      longitude: expect.any(Number),
+    });
+    expect(screen.getByTestId('manual-map.pin')).toBeOnTheScreen();
+  });
+
+  it('draws a saved tile from another zoom where the exact tile is not saved offline', async () => {
+    const cache = mockTileCache() as unknown as { resolveFallback: jest.Mock };
+    cache.resolveFallback.mockImplementation(async () => ({
+      column: 1,
+      kind: 'overzoom',
+      row: 0,
+      scale: 2,
+      uri: 'file:///tiles/parent.tile',
+    }));
+    await renderWithGestures(
+      <OnlineMapPicker
+        initialCenter={DEFAULT_MANUAL_MAP_CENTER}
+        isOnline={false}
+        onSelectionChange={jest.fn()}
+      />,
+    );
+    await act(async () => undefined);
+    expect(screen.getAllByTestId('manual-map.tile-fallback').length).toBeGreaterThan(0);
+    expect(screen.queryByText(/no saved map here/)).toBeNull();
+    cache.resolveFallback.mockImplementation(async () => null);
+  });
+
+  it('centers the map on the device location without moving the pin or leaving the screen', async () => {
+    const gps = jest.requireMock('@/features/reports/services/captureGpsLocation') as {
+      captureGpsLocation: jest.Mock;
+    };
+    gps.captureGpsLocation.mockResolvedValueOnce({
+      accuracy: 4,
+      capturedAt: '2026-01-01T00:00:00.000Z',
+      latitude: 10.5,
+      longitude: 123.25,
+      outcome: 'resolved',
+    });
+    const onSelectionChange = jest.fn();
+    await renderWithGestures(
+      <OnlineMapPicker
+        initialCenter={DEFAULT_MANUAL_MAP_CENTER}
+        isOnline={false}
+        onSelectionChange={onSelectionChange}
+      />,
+    );
+    await act(async () => undefined);
+    await fireEvent.press(screen.getByTestId('manual-map.my-location'));
+    await act(async () => undefined);
+
+    expect(gps.captureGpsLocation).toHaveBeenCalledTimes(1);
+    await fireEvent(screen.getByTestId('manual-map.viewport'), 'press', {
+      nativeEvent: { locationX: 195, locationY: 180 },
+    });
+    const picked = onSelectionChange.mock.calls[0][0] as MapCoordinate;
+    expect(Math.abs(picked.latitude - 10.5)).toBeLessThan(0.05);
+    expect(Math.abs(picked.longitude - 123.25)).toBeLessThan(0.05);
+  });
+
+  it('keeps the map where it is and explains when the location cannot be read', async () => {
+    const gps = jest.requireMock('@/features/reports/services/captureGpsLocation') as {
+      captureGpsLocation: jest.Mock;
+    };
+    gps.captureGpsLocation.mockResolvedValueOnce({
+      canAskAgain: false,
+      capturedAt: '2026-01-01T00:00:00.000Z',
+      outcome: 'permission_denied',
+    });
+    await renderWithGestures(
+      <OnlineMapPicker
+        initialCenter={DEFAULT_MANUAL_MAP_CENTER}
+        isOnline={true}
+        onSelectionChange={jest.fn()}
+      />,
+    );
+    await act(async () => undefined);
+    await fireEvent.press(screen.getByTestId('manual-map.my-location'));
+    await act(async () => undefined);
+    expect(screen.getByText(/Could not get your location/)).toBeOnTheScreen();
   });
 
   it('shows saved tiles offline and still allows pinning when some areas were never saved', async () => {

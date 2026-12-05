@@ -4,11 +4,11 @@ import { expoForegroundLocationClient } from '@/features/reports/services/expoFo
 import type { WalkLocationClient } from '@/features/surveys/services/walkSurveyBoundary';
 
 /**
- * Battery-conscious walk sampling: the OS reports only after the phone has moved
- * a few metres (or every few seconds), so a stationary phone is not polled.
+ * Walk sampling fine enough for small plots: the OS reports after the phone has moved
+ * a metre (or every second), so a stationary phone is still not polled needlessly.
  */
-export const WALK_WATCH_DISTANCE_INTERVAL_METERS = 4;
-export const WALK_WATCH_TIME_INTERVAL_MS = 3_000;
+export const WALK_WATCH_DISTANCE_INTERVAL_METERS = 1;
+export const WALK_WATCH_TIME_INTERVAL_MS = 1_000;
 
 export const expoWalkLocationClient: WalkLocationClient = {
   hasServicesEnabled: () => expoForegroundLocationClient.hasServicesEnabled(),
@@ -16,7 +16,9 @@ export const expoWalkLocationClient: WalkLocationClient = {
   async watchPosition(onFix, onError) {
     return Location.watchPositionAsync(
       {
-        accuracy: Location.Accuracy.High,
+        accuracy: Location.Accuracy.BestForNavigation,
+        // Offline, the GMS settings dialog can never resolve; let the Android LocationManager fallback serve fixes.
+        mayShowUserSettingsDialog: false,
         distanceInterval: WALK_WATCH_DISTANCE_INTERVAL_METERS,
         timeInterval: WALK_WATCH_TIME_INTERVAL_MS,
       },

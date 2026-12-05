@@ -3,6 +3,15 @@ import { Platform } from 'react-native';
 
 import type { ForegroundLocationClient } from '@/features/reports/services/captureGpsLocation';
 
+function toReading(position: Location.LocationObject) {
+  return {
+    accuracy: position.coords.accuracy,
+    latitude: position.coords.latitude,
+    longitude: position.coords.longitude,
+    timestamp: position.timestamp,
+  };
+}
+
 export const expoForegroundLocationClient: ForegroundLocationClient = {
   async requestForegroundPermission() {
     const permission = await Location.requestForegroundPermissionsAsync();
@@ -37,12 +46,28 @@ export const expoForegroundLocationClient: ForegroundLocationClient = {
   async getCurrentPosition() {
     const position = await Location.getCurrentPositionAsync({
       accuracy: Location.Accuracy.Highest,
+      // Offline the GMS settings dialog cannot resolve and would block the read; skip it so the
+      // Android LocationManager fallback can serve the fix.
+      mayShowUserSettingsDialog: false,
     });
-    return {
-      accuracy: position.coords.accuracy,
-      latitude: position.coords.latitude,
-      longitude: position.coords.longitude,
-      timestamp: position.timestamp,
-    };
+    return toReading(position);
+  },
+
+  async watchPosition(onFix, onError) {
+    return Location.watchPositionAsync(
+      {
+        accuracy: Location.Accuracy.Highest,
+        distanceInterval: 0,
+        mayShowUserSettingsDialog: false,
+        timeInterval: 1_000,
+      },
+      (position) => onFix(toReading(position)),
+      onError,
+    );
+  },
+
+  async getLastKnownPosition() {
+    const position = await Location.getLastKnownPositionAsync();
+    return position ? toReading(position) : null;
   },
 };

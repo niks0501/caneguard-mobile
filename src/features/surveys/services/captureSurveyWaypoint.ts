@@ -1,8 +1,8 @@
 import { captureGpsLocation, type ForegroundLocationClient } from '@/features/reports/services/captureGpsLocation';
 import type { SurveyWaypoint } from '@/features/surveys/domain/fieldSurvey';
 
-/** Survey points sample up to this long; the shared sampler stops early at the preferred accuracy. */
-export const SURVEY_GPS_SAMPLE_WINDOW_MS = 8_000;
+/** Survey points sample up to this long (a cold or offline receiver needs it); the sampler stops early at the preferred accuracy. */
+export const SURVEY_GPS_SAMPLE_WINDOW_MS = 20_000;
 
 export type SurveyWaypointCaptureResult =
   | { status: 'captured'; waypoint: SurveyWaypoint }

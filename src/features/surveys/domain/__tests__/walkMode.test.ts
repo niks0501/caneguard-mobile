@@ -2,15 +2,14 @@ import GeographicLib from 'geographiclib-geodesic/geographiclib-geodesic.min.js'
 
 import { ACCEPTABLE_GPS_ACCURACY_METERS } from '@/features/surveys/domain/boundaryQuality';
 import { ringArea, type SurveyWaypoint } from '@/features/surveys/domain/fieldSurvey';
-import { decideFinalFix, decideMarkCorner, decideWalkFix, distanceToStart, formatWalkDistance, isBackAtStart, metersToLongitudeDegrees, pickCornerFix, refineWalkPoint, simplifyWalkSegment, tidyToleranceMeters, WALK_AFFECTED_NEAR_START_MIN_METERS, walkAccuracyBand } from '@/features/surveys/domain/walkMode';
+import { decideFinalFix, decideMarkCorner, decideWalkFix, distanceToStart, formatWalkDistance, isBackAtStart, WALK_NEAR_START_MIN_METERS, metersToLongitudeDegrees, pickCornerFix, refineWalkPoint, simplifyWalkSegment, tidyToleranceMeters, WALK_AFFECTED_NEAR_START_MIN_METERS, WALK_MAX_ACCURACY_METERS, WALK_REFINE_MAX_READINGS, walkAccuracyBand, walkSpacingMeters } from '@/features/surveys/domain/walkMode';
 
 const T = Date.UTC(2026, 10, 11, 1, 0, 0);
 const START = { latitude: 14.1, longitude: 121.1 };
 // Sampling targets for G5 walk mode. The cited spec (data/cg-polygon-audit-20261110/report.md) is not part
 // of this repository, so these stay provisional until the field test the intent defers, or the spec, pins them.
-const SPACING_METERS = 8;
+const SPACING_METERS = 2.5;
 // Accuracy is pinned to the boundary-quality contract that predates walk mode.
-const ACCURACY_METERS = ACCEPTABLE_GPS_ACCURACY_METERS;
 // WGS84 meridian degree length at this latitude; only used to place test fixes.
 const METERS_PER_DEGREE_LATITUDE = 110_640;
 const GOOD_ACCURACY_METERS = 4;
@@ -35,7 +34,7 @@ describe('decideWalkFix', () => {
   });
 
   // Intent: a walker who has moved gets the next point, a jittering one does not.
-  it('accepts a fix 8.1 m out and skips one 7.9 m out', () => {
+  it('accepts a fix 2.6 m out and skips one 2.4 m out', () => {
     const justPast = metersNorthOfStart(SPACING_METERS + 0.1);
     const justUnder = metersNorthOfStart(SPACING_METERS - 0.1);
     expect(geodesicMetersFromStart(justPast)).toBeCloseTo(SPACING_METERS + 0.1, 1);
@@ -47,10 +46,10 @@ describe('decideWalkFix', () => {
   });
 
   // Intent: poor GPS never becomes a boundary vertex while walking.
-  it('accepts a fix reporting ±9.9 m and skips one reporting ±10.1 m or nothing', () => {
-    const onTheMove = metersNorthOfStart(SPACING_METERS + 5);
-    expect(decideWalkFix({ ...onTheMove, accuracy: ACCURACY_METERS - 0.1, timestamp: T }, START).action).toBe('accept');
-    expect(decideWalkFix({ ...onTheMove, accuracy: ACCURACY_METERS + 0.1, timestamp: T }, START))
+  it('accepts a fix reporting ±14.9 m and skips one reporting ±15.1 m or nothing', () => {
+    const onTheMove = metersNorthOfStart(SPACING_METERS + 10);
+    expect(decideWalkFix({ ...onTheMove, accuracy: WALK_MAX_ACCURACY_METERS - 0.1, timestamp: T }, START).action).toBe('accept');
+    expect(decideWalkFix({ ...onTheMove, accuracy: WALK_MAX_ACCURACY_METERS + 0.1, timestamp: T }, START))
       .toEqual({ action: 'skip', reason: 'weak_accuracy' });
     expect(decideWalkFix({ ...onTheMove, accuracy: null, timestamp: T }, START))
       .toEqual({ action: 'skip', reason: 'weak_accuracy' });
@@ -65,10 +64,23 @@ describe('decideWalkFix', () => {
 
 describe('decideWalkFix jitter guard', () => {
   // Intent: a reading whose error radius exceeds the spacing cannot add a point inside its own uncertainty.
-  it('skips a ±9.5 m fix 9 m out but accepts it 10 m out', () => {
-    expect(decideWalkFix({ ...metersNorthOfStart(9), accuracy: 9.5, timestamp: T }, START))
+  it('skips a ±9.5 m fix 4.5 m out but accepts it 5 m out (half its error radius)', () => {
+    expect(decideWalkFix({ ...metersNorthOfStart(4.5), accuracy: 9.5, timestamp: T }, START))
       .toEqual({ action: 'skip', reason: 'too_close' });
-    expect(decideWalkFix({ ...metersNorthOfStart(10), accuracy: 9.5, timestamp: T }, START).action).toBe('accept');
+    expect(decideWalkFix({ ...metersNorthOfStart(5), accuracy: 9.5, timestamp: T }, START).action).toBe('accept');
+  });
+
+  it('widens spacing progressively past 200 points, capped at 4x', () => {
+    const fix = { ...metersNorthOfStart(4), accuracy: 2, timestamp: T };
+    expect(decideWalkFix(fix, START, { pointCount: 200 }).action).toBe('accept');
+    expect(decideWalkFix(fix, START, { pointCount: 400 })).toEqual({ action: 'skip', reason: 'too_close' });
+    expect(walkSpacingMeters(2, 0)).toBe(2.5);
+    expect(walkSpacingMeters(2, 300)).toBeCloseTo(3.75, 5);
+    expect(walkSpacingMeters(2, 5_000)).toBe(10);
+  });
+
+  it('accepts a ±12 m fix (adaptive cap) and still flags nothing weaker than 15 m', () => {
+    expect(decideWalkFix({ ...metersNorthOfStart(20), accuracy: 12, timestamp: T }, START).action).toBe('accept');
   });
 });
 
@@ -170,6 +182,20 @@ describe('corners, closing the loop and the final fix', () => {
     });
   });
 
+  describe('isBackAtStart for small loops', () => {
+    const first = { latitude: 14.1, longitude: 121.1 };
+    it('closes a ~10 m loop once the excursion and walked length are known', () => {
+      expect(isBackAtStart(gpsFix(14.1000135, 121.1, 3, 0), first, 5, 38, WALK_NEAR_START_MIN_METERS, 14)).toBe(true);
+    });
+    it('does not close before enough has been walked or before leaving the start', () => {
+      expect(isBackAtStart(gpsFix(14.1000135, 121.1, 3, 0), first, 5, 20, WALK_NEAR_START_MIN_METERS, 14)).toBe(false);
+      expect(isBackAtStart(gpsFix(14.1000135, 121.1, 3, 0), first, 5, 38, WALK_NEAR_START_MIN_METERS, 2)).toBe(false);
+    });
+    it('does not close mid-loop far from the start', () => {
+      expect(isBackAtStart(gpsFix(14.10009, 121.1, 3, 0), first, 5, 38, WALK_NEAR_START_MIN_METERS, 14)).toBe(false);
+    });
+  });
+
   describe('decideFinalFix', () => {
     const first = { latitude: 14.1, longitude: 121.1 };
     const last = { latitude: 14.1006, longitude: 121.1 };
@@ -258,7 +284,7 @@ describe('best of the window', () => {
     expect(refineWalkPoint(committed, reading(3, 8.5, 1_500), 1)).toBeNull(); // under 1 m better
     expect(refineWalkPoint(committed, reading(30, 3, 1_500), 1)).toBeNull(); // a different position
     expect(refineWalkPoint(committed, reading(3, 3, 5_000), 1)).toBeNull(); // too late
-    expect(refineWalkPoint(committed, reading(3, 3, 1_500), 3)).toBeNull(); // third reading after
+    expect(refineWalkPoint(committed, reading(3, 3, 1_500), WALK_REFINE_MAX_READINGS + 1)).toBeNull(); // too many readings after
     expect(refineWalkPoint(committed, reading(3, 3, 1_500), 0)).toBeNull();
     expect(refineWalkPoint(committed, reading(3, 40, 1_500), 1)).toBeNull(); // weak
   });
@@ -283,10 +309,18 @@ describe('tidying a walked line', () => {
   const areaOf = (points: SurveyWaypoint[]) => ringArea([...points, points[0]].map((p) => [p.longitude, p.latitude]));
 
   it('picks a tolerance from the walk accuracy, held between 2 m and 5 m', () => {
-    expect(tidyToleranceMeters([point(0, 0, 0.5), point(1, 0, 0.5)])).toBe(2);
-    expect(tidyToleranceMeters([point(0, 0, 3), point(1, 0, 3), point(2, 0, 9)])).toBe(3);
-    expect(tidyToleranceMeters([point(0, 0, 9), point(1, 0, 9)])).toBe(5);
+    expect(tidyToleranceMeters([point(0, 0, 0.5), point(200, 0, 0.5)])).toBe(2);
+    expect(tidyToleranceMeters([point(0, 0, 3), point(100, 0, 3), point(200, 0, 9)])).toBe(3);
+    expect(tidyToleranceMeters([point(0, 0, 9), point(200, 0, 9)])).toBe(5);
     expect(tidyToleranceMeters([])).toBe(2);
+  });
+
+  it('scales the tolerance down for a small plot so a ~10 m square keeps its corners', () => {
+    const square = [point(0, 0, 4), point(5, 0, 4), point(10, 0, 4), point(10, 5, 4), point(10, 10, 4), point(5, 10, 4), point(0, 10, 4), point(0, 5, 4)];
+    expect(tidyToleranceMeters(square)).toBeLessThan(1);
+    const tidy = simplifyWalkSegment([...square, point(0, 0, 4)]);
+    expect(tidy).toHaveLength(5); // four corners plus the closing end
+    expect(areaOf(tidy.slice(0, 4))).toBeGreaterThan(0);
   });
 
   it('drops the jitter on straight edges and keeps the real corners', () => {
@@ -331,8 +365,39 @@ describe('tidying a walked line', () => {
   it('never collapses a finished loop below minPoints when tidying a narrow strip', () => {
     const narrow = [point(0, 0, 5), point(8, 2.5, 5), point(16, 2.5, 5), point(16, 0, 5)];
     // Without minPoints (Stop), straight-line simplification drops intermediate vertices to 2.
-    expect(simplifyWalkSegment(narrow)).toHaveLength(2);
+    expect(simplifyWalkSegment(narrow, 5)).toHaveLength(2);
     // With minPoints: 3 (Finish), keeps the original polygon points intact so it can still close.
-    expect(simplifyWalkSegment(narrow, undefined, { minPoints: 3 })).toEqual(narrow);
+    expect(simplifyWalkSegment(narrow, 5, { minPoints: 3 })).toEqual(narrow);
+  });
+});
+
+describe('small-area walk', () => {
+  // A ~10 m x 10 m plot walked at about 1 m/s with a fix every second and ±3 m accuracy.
+  it('produces a valid polygon from a 10 x 10 m walk', () => {
+    const ORIGIN = { latitude: 14.1, longitude: 121.1 };
+    const at = (x: number, y: number) => ({
+      latitude: ORIGIN.latitude + y / 111_320,
+      longitude: ORIGIN.longitude + x / (111_320 * Math.cos((ORIGIN.latitude * Math.PI) / 180)),
+    });
+    const path: [number, number][] = [];
+    for (let i = 0; i <= 10; i += 1) path.push([i, 0]);
+    for (let i = 1; i <= 10; i += 1) path.push([10, i]);
+    for (let i = 1; i <= 10; i += 1) path.push([10 - i, 10]);
+    for (let i = 1; i <= 9; i += 1) path.push([0, 10 - i]);
+    const points: SurveyWaypoint[] = [];
+    let previous: SurveyWaypoint | null = null;
+    path.forEach(([x, y], index) => {
+      const decision = decideWalkFix({ ...at(x, y), accuracy: 3, timestamp: T + index * 1_000 }, previous, { pointCount: points.length });
+      if (decision.action === 'accept') {
+        points.push(decision.waypoint);
+        previous = decision.waypoint;
+      }
+    });
+    expect(points.length).toBeGreaterThanOrEqual(8);
+    const tidy = simplifyWalkSegment(points);
+    expect(tidy.length).toBeGreaterThanOrEqual(4);
+    const area = ringArea([...tidy, tidy[0]].map((p) => [p.longitude, p.latitude]));
+    expect(area).toBeGreaterThan(60);
+    expect(area).toBeLessThan(140);
   });
 });

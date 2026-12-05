@@ -37,13 +37,14 @@ jest.mock('@/database/DatabaseProvider', () => {
     useDatabaseState: () => ({ database, ready: true }),
   };
 });
+let mockIsOnline = true;
 let mockAccountDistrict: string | undefined = 'D9';
 let mockAuthoringProvenance: { basis: string; verifiedAt: string } | null = { basis: 'verified', verifiedAt: '2026-11-12T08:00:00.000Z' };
 jest.mock('@/features/auth/hooks/useAuth', () => ({
   useAuth: () => ({ getAuthoringProvenance: () => mockAuthoringProvenance, session: { token: 'test-session-token', user: { capabilities: ['report:submit'], districtCode: mockAccountDistrict, role: 'field_reporter', uuid: 'owner-1' } } }),
 }));
 jest.mock('@/features/sync/hooks/useSync', () => ({
-  useSync: () => ({ isOnline: true, syncNow: jest.fn(async () => ({ results: [] })) }),
+  useSync: () => ({ isOnline: mockIsOnline, syncNow: jest.fn(async () => ({ results: [] })) }),
 }));
 jest.mock('@/features/surveys/api/fieldSurveysApi', () => ({
   fetchAssignmentFieldMap: jest.fn(),
@@ -169,6 +170,7 @@ function findRenderedParent(
 }
 
 beforeEach(() => {
+  mockIsOnline = true;
   mockAccountDistrict = 'D9';
   mockAuthoringProvenance = { basis: 'verified', verifiedAt: '2026-11-12T08:00:00.000Z' };
   mockListSurveys.mockReturnValue([]);
@@ -1151,4 +1153,36 @@ it('does not treat an older stored 0 on a plot-only draft as a confirmed zero', 
   await renderOpen();
   await waitFor(() => expect(submitDisabled()).toBe(false));
   expect(screen.getByTestId('field-survey.quality-affected')).toHaveTextContent(FIELD_SURVEY_COPY.qualityAffectedNotMeasured);
+});
+
+// Intent: offline, saved tiles from other zooms stand in, the grid and scale bar keep the map readable, and other saved plots show faintly.
+describe('offline survey basemap', () => {
+  it('draws saved tiles from other zooms, the grid, scale bar, North and nearby saved plots without blocking touches', async () => {
+    mockIsOnline = false;
+    const cache = jest.requireMock('@/features/reports/tiles').tileCache as { resolveFallback: jest.Mock };
+    cache.resolveFallback.mockImplementation(async () => ({ column: 1, kind: 'overzoom', row: 0, scale: 2, uri: 'file:///tiles/parent.tile' }));
+    mockListSurveys.mockReturnValue([draftRow()]);
+    mockEarlierMaps.mockReturnValue([
+      draftRow({ clientUuid: 'other-plot', waypointsJson: JSON.stringify(PLOT_WAYPOINTS) }),
+      draftRow(),
+    ]);
+    try {
+      await renderOpen();
+      await act(async () => { fireEvent(screen.getByTestId('field-survey.map'), 'layout', { nativeEvent: { layout: { width: 360, height: 380 } } }); });
+      await waitFor(() => expect(screen.getAllByTestId('field-survey.tile-fallback').length).toBeGreaterThan(0));
+      expect(screen.getByTestId('map.grid').props.pointerEvents).toBe('none');
+      expect(screen.getByTestId('map.scale-bar').props.pointerEvents).toBe('none');
+      expect(screen.getByTestId('map.north').props.pointerEvents).toBe('none');
+      expect(screen.getAllByTestId('map.saved-plot')).toHaveLength(1);
+    } finally {
+      cache.resolveFallback.mockImplementation(async () => null);
+    }
+  });
+
+  it('keeps the scale bar but not the grid while every tile is loaded online', async () => {
+    mockListSurveys.mockReturnValue([draftRow()]);
+    await renderOpen();
+    await waitFor(() => expect(screen.getAllByTestId('map.scale-bar').length).toBe(1));
+    await waitFor(() => expect(screen.queryByTestId('map.grid')).toBeNull());
+  });
 });

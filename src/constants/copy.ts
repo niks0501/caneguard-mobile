@@ -3416,3 +3416,12 @@ export const PUSH_COPY: Record<FarmerLanguage, PushCopy> = {
     },
   },
 };
+
+/** Map overlays shared by the survey map and the map picker: scale bar, North arrow, saved plots. */
+export const MAP_OVERLAY_COPY = {
+  north: 'N',
+  northAccessibility: 'North is up',
+  scaleAccessibility: (distance: string) => `Map scale: ${distance}`,
+  meters: (value: number) => `${value} m`,
+  kilometers: (value: number) => `${value} km`,
+} as const;

@@ -1,6 +1,10 @@
 import { coordinateToViewportPoint, moveMapCenter } from '../manualMap';
 import {
   computeMapGrid,
+  fromUtm,
+  toUtm,
+  utmZone,
+  type GridLine,
   computeScaleBar,
   gridSpacingMeters,
   metersPerPixel,
@@ -25,36 +29,83 @@ describe('gridSpacingMeters', () => {
   });
 });
 
+describe('UTM projection', () => {
+  it('puts the central meridian at 500 000 m east and the equator at 0 m north', () => {
+    const origin = toUtm({ latitude: 0, longitude: 123 }, 51);
+    expect(origin.easting).toBeCloseTo(500_000, 3);
+    expect(origin.northing).toBeCloseTo(0, 3);
+  });
+  it('matches the known northing of one degree of latitude on the central meridian', () => {
+    // 110 574.3 m of meridian arc from 0 to 1 degree, times the 0.9996 scale factor.
+    expect(toUtm({ latitude: 1, longitude: 123 }, 51).northing).toBeCloseTo(110_574.3 * 0.9996, 0);
+  });
+  it('matches the known easting of one degree of longitude on the equator', () => {
+    // 111 319.49 m per degree at the equator times 0.9996; the scale grows slightly away from the
+    // central meridian (about +6 m here), so this checks the figure to within 10 m.
+    const easting = toUtm({ latitude: 0, longitude: 124 }, 51).easting;
+    expect(Math.abs(easting - (500_000 + 111_319.49 * 0.9996))).toBeLessThan(10);
+    expect(easting).toBeGreaterThan(500_000 + 111_319.49 * 0.9996);
+  });
+  it('round-trips to well under a millimetre', () => {
+    for (const point of [{ latitude: 14.5995, longitude: 120.9842 }, { latitude: 8.2, longitude: 126.4 }, { latitude: 45, longitude: 126 }]) {
+    const { easting, northing } = toUtm(point, 51);
+    const back = fromUtm(easting, northing, 51);
+    expect(Math.abs(back.latitude - point.latitude)).toBeLessThan(1e-9);
+    expect(Math.abs(back.longitude - point.longitude)).toBeLessThan(1e-9);
+    }
+  });
+  it('picks the zone from longitude', () => {
+    expect([utmZone(119.9), utmZone(120.5), utmZone(126.1)]).toEqual([50, 51, 52]);
+  });
+});
+
+function distanceToLine(line: GridLine, x: number, y: number): number {
+  const dx = line.x2 - line.x1;
+  const dy = line.y2 - line.y1;
+  return Math.abs(dy * (x - line.x1) - dx * (y - line.y1)) / Math.hypot(dx, dy);
+}
+
 describe('computeMapGrid', () => {
-  it('anchors lines to the world: the same ground gets a line before and after a pan', () => {
-    const before = computeMapGrid(CENTER, 18, 600, 800);
-    const panned = moveMapCenter(CENTER, 18, 37, -52);
+  function sharedLinesAfterPan(from: { latitude: number; longitude: number }, panX: number, panY: number) {
+    const before = computeMapGrid(from, 18, 600, 800);
+    const panned = moveMapCenter(from, 18, panX, panY);
     const after = computeMapGrid(panned, 18, 600, 800);
+    const shiftX = coordinateToViewportPoint(from, panned, 18, 600, 800).x - 300;
+    const shiftY = coordinateToViewportPoint(from, panned, 18, 600, 800).y - 400;
+    const shared = after.lines.filter((line) => before.lines.some((other) => other.id === line.id));
+    // A shared ground line, moved into the original view, lies on the original line.
+    for (const line of shared) {
+      const original = before.lines.find((other) => other.id === line.id)!;
+      expect(distanceToLine(original, line.x1 + shiftX, line.y1 + shiftY)).toBeLessThan(0.05);
+      expect(distanceToLine(original, line.x2 + shiftX, line.y2 + shiftY)).toBeLessThan(0.05);
+    }
+    return { before, after, shared };
+  }
+
+  it('anchors lines to the world: the same ground gets the same line before and after a pan', () => {
+    const { before, after, shared } = sharedLinesAfterPan(CENTER, 37, -52);
     expect(after.spacingMeters).toBe(before.spacingMeters);
-    // Convert both sets of lines back to screen positions in the original view; shared lines coincide.
-    const shiftX = coordinateToViewportPoint(CENTER, panned, 18, 600, 800).x - 300;
-    const shiftY = coordinateToViewportPoint(CENTER, panned, 18, 600, 800).y - 400;
-    const inOriginalX = after.verticalX.map((x) => x + shiftX);
-    const inOriginalY = after.horizontalY.map((y) => y + shiftY);
-    const shared = before.verticalX.filter((x) => inOriginalX.some((other) => Math.abs(other - x) < 0.01));
-    expect(shared.length).toBeGreaterThan(2);
-    expect(before.horizontalY.filter((y) => inOriginalY.some((other) => Math.abs(other - y) < 0.01)).length).toBeGreaterThan(2);
+    expect(shared.length).toBeGreaterThan(4);
   });
-  it('keeps the same ground lines across a pan inside one latitude band', () => {
-    const a = computeMapGrid({ latitude: 14.06, longitude: 120.6319 }, 18, 600, 800);
-    const b = computeMapGrid({ latitude: 14.1, longitude: 120.6319 }, 18, 600, 800);
-    // A 0.04 degree pan stays within the 0.25 degree band, so the spacing in longitude is unchanged.
-    expect(b.verticalX).toHaveLength(a.verticalX.length);
-    for (const [index, x] of a.verticalX.entries()) expect(b.verticalX[index]).toBeCloseTo(x, 3);
+  it('does not move lines when panning across the old 0.25 degree latitude band edge', () => {
+    // 14.125 degrees is a former band edge; pan from just below it to just above it.
+    const { shared } = sharedLinesAfterPan({ latitude: 14.1245, longitude: 120.6319 }, 0, -40);
+    expect(shared.length).toBeGreaterThan(4);
   });
-  it('spaces lines by the chosen number of ground metres', () => {
+  it('spaces lines by whole ground metres in UTM', () => {
     const grid = computeMapGrid(CENTER, 18, 600, 800);
-    const gaps = grid.horizontalY.slice(1).map((y, index) => y - grid.horizontalY[index]);
-    const expectedPx = grid.spacingMeters / metersPerPixel(CENTER.latitude, 18);
-    for (const gap of gaps) expect(Math.abs(gap)).toBeCloseTo(expectedPx, 0);
+    const ids = grid.lines.filter((line) => line.id.startsWith('E')).map((line) => Number(line.id.split('-')[1]));
+    for (const [index, value] of ids.entries()) {
+      expect(value % grid.spacingMeters).toBe(0);
+      if (index > 0) expect(value - ids[index - 1]).toBe(grid.spacingMeters);
+    }
+    const first = grid.lines.find((line) => line.id.startsWith('E'))!;
+    const second = grid.lines.filter((line) => line.id.startsWith('E'))[1];
+    // Neighbouring lines are the chosen number of metres apart on screen.
+    expect(Math.abs(second.x1 - first.x1)).toBeCloseTo(grid.spacingMeters / metersPerPixel(CENTER.latitude, 18), 0);
   });
   it('draws nothing for an empty viewport', () => {
-    expect(computeMapGrid(CENTER, 18, 0, 0).verticalX).toEqual([]);
+    expect(computeMapGrid(CENTER, 18, 0, 0).lines).toEqual([]);
   });
 });
 

@@ -20,9 +20,75 @@ export const SCALE_BAR_METERS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000,
 export const GRID_MIN_LINE_GAP_PX = 64;
 export const SCALE_BAR_MAX_WIDTH_PX = 110;
 
-const METERS_PER_DEGREE = 111_319.490793;
-/** Latitude bands this wide share one east-west spacing, so meridians do not creep while panning. */
-const LATITUDE_BAND_DEGREES = 0.25;
+/* ---- UTM (WGS84, Krüger series): the survey grid's frame ---- */
+const WGS84_A = 6_378_137;
+const WGS84_F = 1 / 298.257223563;
+const UTM_K0 = 0.9996;
+const N3 = WGS84_F / (2 - WGS84_F);
+const RECT_RADIUS = (WGS84_A / (1 + N3)) * (1 + N3 ** 2 / 4 + N3 ** 4 / 64);
+const ALPHA = [
+  N3 / 2 - (2 * N3 ** 2) / 3 + (5 * N3 ** 3) / 16 + (41 * N3 ** 4) / 180,
+  (13 * N3 ** 2) / 48 - (3 * N3 ** 3) / 5 + (557 * N3 ** 4) / 1440,
+  (61 * N3 ** 3) / 240 - (103 * N3 ** 4) / 140,
+  (49_561 * N3 ** 4) / 161_280,
+];
+const BETA = [
+  N3 / 2 - (2 * N3 ** 2) / 3 + (37 * N3 ** 3) / 96 - N3 ** 4 / 360,
+  N3 ** 2 / 48 + N3 ** 3 / 15 - (437 * N3 ** 4) / 1440,
+  (17 * N3 ** 3) / 480 - (37 * N3 ** 4) / 840,
+  (4397 * N3 ** 4) / 161_280,
+];
+const DELTA = [
+  2 * N3 - (2 * N3 ** 2) / 3 - 2 * N3 ** 3 + (116 * N3 ** 4) / 45,
+  (7 * N3 ** 2) / 3 - (8 * N3 ** 3) / 5 - (227 * N3 ** 4) / 45,
+  (56 * N3 ** 3) / 15 - (136 * N3 ** 4) / 35,
+  (4279 * N3 ** 4) / 630,
+];
+const RAD = Math.PI / 180;
+
+export function utmZone(longitude: number): number {
+  return Math.min(60, Math.max(1, Math.floor((longitude + 180) / 6) + 1));
+}
+
+/** Metres east and north in the UTM grid of `zone` (north hemisphere false northing 0, south 10 000 km). */
+export function toUtm(point: MapCoordinate, zone: number): { easting: number; northing: number } {
+  const lambda = (point.longitude - (zone * 6 - 183)) * RAD;
+  const phi = point.latitude * RAD;
+  const c = (2 * Math.sqrt(N3)) / (1 + N3);
+  const t = Math.sinh(Math.atanh(Math.sin(phi)) - c * Math.atanh(c * Math.sin(phi)));
+  const xiP = Math.atan2(t, Math.cos(lambda));
+  const etaP = Math.asinh(Math.sin(lambda) / Math.hypot(t, Math.cos(lambda)));
+  let xi = xiP;
+  let eta = etaP;
+  ALPHA.forEach((alpha, index) => {
+    const j = 2 * (index + 1);
+    xi += alpha * Math.sin(j * xiP) * Math.cosh(j * etaP);
+    eta += alpha * Math.cos(j * xiP) * Math.sinh(j * etaP);
+  });
+  return {
+    easting: 500_000 + UTM_K0 * RECT_RADIUS * eta,
+    northing: (point.latitude < 0 ? 10_000_000 : 0) + UTM_K0 * RECT_RADIUS * xi,
+  };
+}
+
+export function fromUtm(easting: number, northing: number, zone: number, south = false): MapCoordinate {
+  const xi = ((northing - (south ? 10_000_000 : 0)) / (UTM_K0 * RECT_RADIUS));
+  const eta = (easting - 500_000) / (UTM_K0 * RECT_RADIUS);
+  let xiP = xi;
+  let etaP = eta;
+  BETA.forEach((beta, index) => {
+    const j = 2 * (index + 1);
+    xiP -= beta * Math.sin(j * xi) * Math.cosh(j * eta);
+    etaP -= beta * Math.cos(j * xi) * Math.sinh(j * eta);
+  });
+  const chi = Math.asin(Math.sin(xiP) / Math.cosh(etaP));
+  let phi = chi;
+  DELTA.forEach((delta, index) => {
+    phi += delta * Math.sin(2 * (index + 1) * chi);
+  });
+  const lambda = Math.atan2(Math.sinh(etaP), Math.cos(xiP));
+  return { latitude: phi / RAD, longitude: zone * 6 - 183 + lambda / RAD };
+}
 
 export function gridSpacingMeters(latitude: number, zoom: number): number {
   const pxPerMeter = 1 / metersPerPixel(latitude, zoom);
@@ -32,20 +98,26 @@ export function gridSpacingMeters(latitude: number, zoom: number): number {
   );
 }
 
+export interface GridLine {
+  /** Stable per ground line, e.g. "E512300", so a line keeps its identity while you pan. */
+  id: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
 export interface MapGrid {
   spacingMeters: number;
-  /** Screen x of each north-south line. */
-  verticalX: number[];
-  /** Screen y of each east-west line. */
-  horizontalY: number[];
+  lines: GridLine[];
 }
 
 /**
- * Surveyor grid at fixed ground spacing, anchored to the world: east-west lines sit at multiples of
- * the spacing northward of the equator, north-south lines at multiples of the spacing eastward of
- * Greenwich (measured at the latitude band of the view). The lines depend only on the place, never
- * on where the view is centred, so they stay on the same ground when you pan or zoom. Positions
- * are projected with the map's own projection, so they line up with tiles and boundaries.
+ * Surveyor grid in UTM: lines at whole multiples of the spacing in metres east and north, the grid
+ * surveyors use. It depends only on the place, never on where the view is centred, so lines stay on
+ * the same ground when you pan or zoom, with no band edges (it changes only at a 6 degree zone
+ * border). Ends of each line are projected with the map's own projection, so they line up with
+ * tiles and boundaries; lines tilt slightly away from the zone's central meridian.
  */
 export function computeMapGrid(
   center: MapCoordinate,
@@ -54,25 +126,33 @@ export function computeMapGrid(
   height: number,
 ): MapGrid {
   const spacingMeters = gridSpacingMeters(center.latitude, zoom);
-  const empty = { spacingMeters, verticalX: [], horizontalY: [] };
-  if (width <= 0 || height <= 0) return empty;
+  if (width <= 0 || height <= 0) return { spacingMeters, lines: [] };
 
-  const northWest = coordinateAtViewportPoint(center, zoom, width, height, 0, 0);
-  const southEast = coordinateAtViewportPoint(center, zoom, width, height, width, height);
+  const zone = utmZone(center.longitude);
+  const south = center.latitude < 0;
+  const corners = [[0, 0], [width, 0], [0, height], [width, height]].map(([x, y]) =>
+    toUtm(coordinateAtViewportPoint(center, zoom, width, height, x, y), zone));
+  const minE = Math.min(...corners.map((corner) => corner.easting));
+  const maxE = Math.max(...corners.map((corner) => corner.easting));
+  const minN = Math.min(...corners.map((corner) => corner.northing));
+  const maxN = Math.max(...corners.map((corner) => corner.northing));
 
-  const latStep = spacingMeters / METERS_PER_DEGREE;
-  const band = Math.round(center.latitude / LATITUDE_BAND_DEGREES) * LATITUDE_BAND_DEGREES;
-  const lonStep = spacingMeters / (METERS_PER_DEGREE * Math.cos((band * Math.PI) / 180));
-
-  const horizontalY: number[] = [];
-  for (let index = Math.ceil(southEast.latitude / latStep); index * latStep <= northWest.latitude; index += 1) {
-    horizontalY.push(coordinateToViewportPoint(center, { latitude: index * latStep, longitude: center.longitude }, zoom, width, height).y);
+  const project = (easting: number, northing: number) =>
+    coordinateToViewportPoint(center, fromUtm(easting, northing, zone, south), zoom, width, height);
+  const lines: GridLine[] = [];
+  for (let index = Math.ceil(minE / spacingMeters); index * spacingMeters <= maxE; index += 1) {
+    const easting = index * spacingMeters;
+    const from = project(easting, minN);
+    const to = project(easting, maxN);
+    lines.push({ id: `E${zone}-${easting}`, x1: from.x, y1: from.y, x2: to.x, y2: to.y });
   }
-  const verticalX: number[] = [];
-  for (let index = Math.ceil(northWest.longitude / lonStep); index * lonStep <= southEast.longitude; index += 1) {
-    verticalX.push(coordinateToViewportPoint(center, { latitude: center.latitude, longitude: index * lonStep }, zoom, width, height).x);
+  for (let index = Math.ceil(minN / spacingMeters); index * spacingMeters <= maxN; index += 1) {
+    const northing = index * spacingMeters;
+    const from = project(minE, northing);
+    const to = project(maxE, northing);
+    lines.push({ id: `N${zone}-${northing}`, x1: from.x, y1: from.y, x2: to.x, y2: to.y });
   }
-  return { spacingMeters, verticalX, horizontalY };
+  return { spacingMeters, lines };
 }
 
 export interface ScaleBar {

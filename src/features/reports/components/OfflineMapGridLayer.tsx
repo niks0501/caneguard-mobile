@@ -5,7 +5,7 @@ import type { MapCoordinate } from '@/features/reports/domain/manualMap';
 
 /**
  * Surveyor grid drawn in the map layer, so it moves with the map. Lines are anchored to real-world
- * metres (see `computeMapGrid`), which keeps the grid readable when tiles are missing or offline.
+ * metres (UTM metres, see `computeMapGrid`), which keeps the grid readable when tiles are missing or offline.
  * `width` and `height` are the layer's size, with the map centre at its middle.
  */
 export function OfflineMapGridLayer({
@@ -24,11 +24,8 @@ export function OfflineMapGridLayer({
   const grid = computeMapGrid(center, zoom, width, height);
   return (
     <Svg testID="map.grid" pointerEvents="none" width={width} height={height} style={{ position: 'absolute', left: 0, top: 0 }}>
-      {grid.verticalX.map((x) => (
-        <Line key={`x-${x.toFixed(2)}`} x1={x} y1={0} x2={x} y2={height} stroke={color} strokeOpacity={0.5} strokeWidth={1} />
-      ))}
-      {grid.horizontalY.map((y) => (
-        <Line key={`y-${y.toFixed(2)}`} x1={0} y1={y} x2={width} y2={y} stroke={color} strokeOpacity={0.5} strokeWidth={1} />
+      {grid.lines.map((line) => (
+        <Line key={line.id} x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} stroke={color} strokeOpacity={0.5} strokeWidth={1} />
       ))}
     </Svg>
   );

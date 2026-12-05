@@ -561,7 +561,7 @@ describe('GPS lock, corners and closing the loop', () => {
     await act(async () => { ref.emit(fix(14.1006, 121.1, 4)); }); // accepted, ~64 m from the last plot point
     await waitFor(() => expect(lastDraftWaypoints()).toHaveLength(5));
 
-    await act(async () => { ref.emit(fix(14.100636, 121.1, 3.5)); }); // ~4 m on and not clearly better: too close to be added or to replace the point
+    await act(async () => { ref.emit(fix(14.100618, 121.1, 3.5)); }); // ~2 m on and not clearly better: too close to be added or to replace the point
     await waitFor(() => expect(screen.getByTestId('field-survey.walk-corner')).toBeEnabled());
     expect(lastDraftWaypoints()).toHaveLength(5);
 
@@ -659,10 +659,10 @@ describe('jump filter, best of the window and tidy on stop', () => {
     await act(async () => { ref.emit(reading(14.1, 121.1, 9, 3_000)); });
     await waitFor(() => expect(lastDraftWaypoints()).toHaveLength(1));
 
-    await act(async () => { ref.emit(reading(14.100027, 121.1, 3, 1_500)); }); // ~3 m on, 6 m more accurate
+    await act(async () => { ref.emit(reading(14.100018, 121.1, 3, 1_500)); }); // ~2 m on, 6 m more accurate
     await waitFor(() => expect(lastDraftWaypoints().at(-1)).toMatchObject({ accuracyMeters: 3 }));
     expect(lastDraftWaypoints()).toHaveLength(1);
-    expect(lastDraftWaypoints()[0]).toMatchObject({ latitude: 14.100027 });
+    expect(lastDraftWaypoints()[0]).toMatchObject({ latitude: 14.100018 });
   });
 
   it('does not replace a point once the window has passed', async () => {
@@ -787,15 +787,41 @@ describe('comfort: haptics, screen on, interruptions and the first-walk guide', 
     }
   });
 
-  it('offers a lasting Resume when GPS stops reporting, keeping the points', async () => {
-    const ref = await startWalking();
-    await act(async () => { ref.emit(fix(14.1006, 121.1, 4)); });
-    await waitFor(() => expect(lastDraftWaypoints()).toHaveLength(5));
+  it('offers a lasting Resume only when GPS stays lost past the grace period, keeping the points', async () => {
+    jest.useFakeTimers();
+    try {
+      const ref = await startWalking();
+      await act(async () => { ref.emit(fix(14.1006, 121.1, 4)); });
+      await waitFor(() => expect(lastDraftWaypoints()).toHaveLength(5));
 
-    await act(async () => { ref.fail(); });
-    expect(screen.getByTestId('field-survey.walk-status')).toHaveTextContent(FIELD_SURVEY_COPY.walkLost);
-    expect(screen.getByText(FIELD_SURVEY_COPY.walkResume)).toBeTruthy();
-    expect(lastDraftWaypoints()).toHaveLength(5);
+      await act(async () => { ref.fail(); });
+      // Still walking inside the grace period.
+      expect(screen.getByText(FIELD_SURVEY_COPY.walkStop)).toBeTruthy();
+      await act(async () => { jest.advanceTimersByTime(16_000); });
+      expect(screen.getByTestId('field-survey.walk-status')).toHaveTextContent(FIELD_SURVEY_COPY.walkLost);
+      expect(screen.getByText(FIELD_SURVEY_COPY.walkResume)).toBeTruthy();
+      expect(lastDraftWaypoints()).toHaveLength(5);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps walking when a transient availability error is followed by a fix', async () => {
+    jest.useFakeTimers();
+    try {
+      const ref = await startWalking();
+      await act(async () => { ref.emit(fix(14.1006, 121.1, 4)); });
+      await waitFor(() => expect(lastDraftWaypoints()).toHaveLength(5));
+
+      await act(async () => { ref.fail(); });
+      await act(async () => { jest.advanceTimersByTime(5_000); });
+      await act(async () => { ref.emit(fix(14.1012, 121.1, 4)); });
+      await act(async () => { jest.advanceTimersByTime(30_000); });
+      expect(screen.getByText(FIELD_SURVEY_COPY.walkStop)).toBeTruthy();
+      expect(screen.queryByText(FIELD_SURVEY_COPY.walkResume)).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('shows the five-step guide on the very first walk only, and hides it when the first point lands', async () => {

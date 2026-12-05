@@ -5,7 +5,7 @@ export const DEFAULT_MANUAL_MAP_CENTER = {
 };
 export const DEFAULT_MANUAL_MAP_ZOOM = 15;
 export const MIN_MANUAL_MAP_ZOOM = 11;
-export const MAX_MANUAL_MAP_ZOOM = 18;
+export const MAX_MANUAL_MAP_ZOOM = 20;
 
 const MAX_MERCATOR_LATITUDE = 85.05112878;
 

@@ -5,10 +5,19 @@ import { PREFERRED_GPS_ACCURACY_METERS } from '@/features/reports/services/captu
 import { ACCEPTABLE_GPS_ACCURACY_METERS } from '@/features/surveys/domain/boundaryQuality';
 import type { SurveyWaypoint } from '@/features/surveys/domain/fieldSurvey';
 
-/** A walker drops a point only after moving this far from the last one. */
-const WALK_MIN_SPACING_METERS = 8;
-/** Walk mode keeps only fixes at least this accurate; weaker ones wait for the next reading. */
-const WALK_MAX_ACCURACY_METERS = ACCEPTABLE_GPS_ACCURACY_METERS;
+/** A walker drops a point only after moving this far from the last one (small plots need a fine floor). */
+export const WALK_MIN_SPACING_METERS = 2.5;
+/** ...and at least this fraction of the reading's own error radius, so GPS jitter alone never adds vertices. */
+export const WALK_ACCURACY_SPACING_FACTOR = 0.5;
+/** Past this many points the spacing widens progressively, so a very long walk stays light. */
+export const WALK_SPACING_WIDEN_AFTER_POINTS = 200;
+const WALK_SPACING_WIDEN_PER_POINTS = 200;
+const WALK_SPACING_MAX_FACTOR = 4;
+/**
+ * Adaptive accuracy cap: walk mode accepts fixes up to this error, and best-of-window refinement then
+ * prefers the ≤5 m ones. Boundary quality still flags points worse than the acceptable threshold for review.
+ */
+export const WALK_MAX_ACCURACY_METERS = 15;
 
 export interface WalkFix {
   accuracy: number | null;
@@ -33,6 +42,16 @@ export interface WalkFixContext {
   lastGood?: WalkFixMark | null;
   /** A reading that was just refused as a jump: a second reading beside it means the walker really went there. */
   rejectedJump?: WalkFixMark | null;
+  /** Points already in the walked boundary; very long walks space new points further apart. */
+  pointCount?: number;
+}
+
+/** The distance a new point must clear from the previous one. */
+export function walkSpacingMeters(accuracy: number, pointCount = 0): number {
+  const base = Math.max(WALK_MIN_SPACING_METERS, WALK_ACCURACY_SPACING_FACTOR * accuracy);
+  const over = Math.max(0, pointCount - WALK_SPACING_WIDEN_AFTER_POINTS);
+  const widen = Math.min(WALK_SPACING_MAX_FACTOR, 1 + over / WALK_SPACING_WIDEN_PER_POINTS);
+  return base * widen;
 }
 
 /** A brisk walk is about 1.5 m/s; faster than this between two readings is a GPS error, not a walker. */
@@ -73,7 +92,7 @@ export function decideWalkFix(fix: WalkFix, previous: MapCoordinate | null, cont
   if (isJump(fix, context)) return { action: 'skip', reason: 'jump' };
   // A new point must clear both the walking spacing and this reading's own error radius, or GPS jitter alone
   // (a stationary phone drifting a few metres) would add vertices and zigzag the boundary.
-  if (previous && distanceMeters(previous, fix) < Math.max(WALK_MIN_SPACING_METERS, fix.accuracy)) {
+  if (previous && distanceMeters(previous, fix) < walkSpacingMeters(fix.accuracy, context?.pointCount)) {
     return { action: 'skip', reason: 'too_close' };
   }
   return { action: 'accept', waypoint: waypointFromFix(fix) };
@@ -116,9 +135,15 @@ export const WALK_NEAR_START_MIN_POINTS = 3;
 export const WALK_NEAR_START_MIN_METERS = 30;
 /** Affected patches inside a plot can be smaller than a whole field; 15 m still requires a real loop. */
 export const WALK_AFFECTED_NEAR_START_MIN_METERS = 15;
+/** When the walk's farthest excursion is known, a small loop closes after at least this much walking. */
+const WALK_SMALL_LOOP_MIN_METERS = 12;
+/** A loop's walked length is at least this multiple of its farthest distance from the start; a perfect out-and-back is 2×, so this only rejects walks too short to have come back. */
+const WALK_LOOP_MIN_WALKED_PER_EXCURSION = 1.8;
+const WALK_NEAR_START_MIN_RADIUS_METERS = 3;
+const WALK_NEAR_START_EXCURSION_FRACTION = 0.35;
 /** A final reading older than this no longer says where the walker stopped. */
-const WALK_FINAL_FIX_MAX_AGE_MS = 10_000;
-const WALK_FINAL_MIN_SPACING_METERS = 3;
+const WALK_FINAL_FIX_MAX_AGE_MS = 6_000;
+const WALK_FINAL_MIN_SPACING_METERS = 1.5;
 
 function waypointFromFix(fix: WalkFix, isCorner = false): SurveyWaypoint {
   return {
@@ -162,17 +187,39 @@ export function decideMarkCorner(recent: WalkFix[], previous: SurveyWaypoint | n
   return { action: 'add', waypoint: waypointFromFix(best, true) };
 }
 
-/** True once the walker has looped back to the first point after a real walk. */
+/**
+ * True once the walker has looped back to the first point after a real walk. When `maxExcursionMeters`
+ * (the farthest the walk got from the first point) is known, small loops close too: the closing radius
+ * and the walking needed both scale with the loop, so a ~10 m plot is not treated as "still at the start".
+ */
 export function isBackAtStart(
   fix: WalkFix,
   first: MapCoordinate | null,
   pointCount: number,
   walkedMeters: number,
   minMeters = WALK_NEAR_START_MIN_METERS,
+  maxExcursionMeters?: number,
 ): boolean {
   if (!first || !isUsableFix(fix)) return false;
-  if (pointCount < WALK_NEAR_START_MIN_POINTS || walkedMeters < minMeters) return false;
-  return distanceMeters(first, fix) <= Math.max(ACCEPTABLE_GPS_ACCURACY_METERS, fix.accuracy as number);
+  if (pointCount < WALK_NEAR_START_MIN_POINTS) return false;
+  const accuracy = fix.accuracy as number;
+  const distance = distanceMeters(first, fix);
+  if (maxExcursionMeters === undefined) {
+    if (walkedMeters < minMeters) return false;
+    return distance <= Math.max(ACCEPTABLE_GPS_ACCURACY_METERS, accuracy);
+  }
+  if (walkedMeters < Math.min(minMeters, WALK_SMALL_LOOP_MIN_METERS)) return false;
+  const radius = Math.max(
+    accuracy,
+    Math.min(
+      ACCEPTABLE_GPS_ACCURACY_METERS,
+      Math.max(WALK_NEAR_START_MIN_RADIUS_METERS, WALK_NEAR_START_EXCURSION_FRACTION * maxExcursionMeters),
+    ),
+  );
+  // The walker must have gone clearly beyond the closing radius and walked a loop, not a there-and-back.
+  if (maxExcursionMeters < 2 * radius) return false;
+  if (walkedMeters < WALK_LOOP_MIN_WALKED_PER_EXCURSION * maxExcursionMeters) return false;
+  return distance <= radius;
 }
 
 /**
@@ -187,14 +234,15 @@ export function decideFinalFix(
 ): SurveyWaypoint | null {
   if (!latest || !isUsableFix(latest) || now - latest.timestamp > WALK_FINAL_FIX_MAX_AGE_MS) return null;
   const accuracy = latest.accuracy as number;
-  const spacing = Math.max(WALK_FINAL_MIN_SPACING_METERS, accuracy);
+  const spacing = Math.max(WALK_FINAL_MIN_SPACING_METERS, WALK_ACCURACY_SPACING_FACTOR * accuracy);
   if (previous && distanceMeters(previous, latest) < spacing) return null;
-  if (first && distanceMeters(first, latest) < spacing) return null;
+  // The boundary closes onto the first point, so anything within its own error radius of it adds nothing.
+  if (first && distanceMeters(first, latest) < Math.max(WALK_FINAL_MIN_SPACING_METERS, accuracy)) return null;
   return waypointFromFix(latest);
 }
 
 /** A better reading only replaces a just-added point inside this many following readings or this long. */
-const WALK_REFINE_MAX_READINGS = 2;
+export const WALK_REFINE_MAX_READINGS = 4;
 const WALK_REFINE_MAX_ELAPSED_MS = 4_000;
 /** The replacement must be at least this much more accurate, or it is just another jittery reading. */
 const WALK_REFINE_MIN_GAIN_METERS = 1;
@@ -234,8 +282,26 @@ function perpendicularMeters(p: { x: number; y: number }, a: { x: number; y: num
   return Math.abs(dx * (a.y - p.y) - (a.x - p.x) * dy) / length;
 }
 
-/** How far a tidy may move the line: the walk's own typical accuracy, held between 2 m and 5 m. */
+const TIDY_MIN_SCALED_EPSILON_METERS = 0.4;
+/** A tidy never moves the line by more than this fraction of the walk's own extent. */
+const TIDY_EXTENT_FRACTION = 0.06;
+
+/**
+ * How far a tidy may move the line: the walk's own typical accuracy, held between 2 m and 5 m, and never
+ * more than a small fraction of the walk's extent so a ~10 m plot keeps its corners.
+ */
 export function tidyToleranceMeters(points: SurveyWaypoint[]): number {
+  const base = typicalAccuracyTolerance(points);
+  if (points.length < 2) return base;
+  const origin = points[0];
+  const flat = points.map((point) => toLocalMeters(point, origin));
+  const xs = flat.map((p) => p.x);
+  const ys = flat.map((p) => p.y);
+  const extent = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+  return Math.max(TIDY_MIN_SCALED_EPSILON_METERS, Math.min(base, TIDY_EXTENT_FRACTION * extent));
+}
+
+function typicalAccuracyTolerance(points: SurveyWaypoint[]): number {
   const accuracies = points.map((point) => point.accuracyMeters).filter((value): value is number => value !== null && Number.isFinite(value)).sort((a, b) => a - b);
   if (accuracies.length === 0) return TIDY_MIN_EPSILON_METERS;
   const median = accuracies[Math.floor(accuracies.length / 2)];

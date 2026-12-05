@@ -1,5 +1,6 @@
 import {
   captureGpsLocation,
+  getBoundedLastKnownPosition,
   FOREGROUND_GPS_TIMEOUT_MS,
   GPS_SAMPLE_INTERVAL_MS,
   type ForegroundLocationClient,
@@ -341,6 +342,90 @@ describe('captureGpsLocation', () => {
         outcome: 'unavailable',
         timedOut: true,
       });
+    });
+  });
+
+  describe('warm stream (watchPosition)', () => {
+    const reading = (accuracy: number | null, ms = 1_000) => ({
+      accuracy,
+      latitude: 14.0667,
+      longitude: 120.6319,
+      timestamp: NOW.getTime() + ms,
+    });
+
+    function streamClient() {
+      const ref: { emit: (r: ReturnType<typeof reading>) => void; fail: () => void; remove: jest.Mock } = {
+        emit: () => undefined,
+        fail: () => undefined,
+        remove: jest.fn(),
+      };
+      const watchPosition = jest.fn(async (onFix, onError) => {
+        ref.emit = onFix;
+        ref.fail = onError;
+        return { remove: ref.remove };
+      });
+      const getCurrentPosition = jest.fn(async () => { throw new Error('should not poll'); });
+      return { ref, watchPosition, locationClient: client({ watchPosition, getCurrentPosition }) };
+    }
+
+    it('survives a cold-start error and a null first fix, then resolves on a good fix', async () => {
+      jest.useFakeTimers();
+      const { ref, locationClient } = streamClient();
+      const pending = captureGpsLocation(locationClient, () => NOW, { timeoutMs: 20_000 });
+      await jest.advanceTimersByTimeAsync(0);
+      ref.fail();
+      ref.emit(reading(null, 500));
+      await jest.advanceTimersByTimeAsync(2_000);
+      ref.emit(reading(3.2, 3_000));
+
+      await expect(pending).resolves.toMatchObject({ accuracy: 3.2, outcome: 'resolved' });
+      expect(ref.remove).toHaveBeenCalledTimes(1);
+      expect(locationClient.getCurrentPosition).not.toHaveBeenCalled();
+    });
+
+    it('returns the best fix kept inside the window when none reaches the preferred accuracy', async () => {
+      jest.useFakeTimers();
+      const { ref, locationClient } = streamClient();
+      const pending = captureGpsLocation(locationClient, () => NOW, { timeoutMs: 20_000 });
+      await jest.advanceTimersByTimeAsync(0);
+      ref.emit(reading(30, 1_000));
+      ref.emit(reading(8, 2_000));
+      ref.emit(reading(12, 3_000));
+      await jest.advanceTimersByTimeAsync(20_000);
+
+      await expect(pending).resolves.toMatchObject({ accuracy: 8, outcome: 'low_accuracy' });
+      expect(ref.remove).toHaveBeenCalledTimes(1);
+    });
+
+    it('reports unreadable (timed out) when the stream never produces a fix', async () => {
+      jest.useFakeTimers();
+      const { locationClient } = streamClient();
+      const pending = captureGpsLocation(locationClient, () => NOW, { timeoutMs: 20_000 });
+      await jest.advanceTimersByTimeAsync(20_000);
+      await expect(pending).resolves.toMatchObject({ outcome: 'unavailable', reason: 'reading_unavailable', timedOut: true });
+    });
+
+    it('falls back to one-shot sampling when the stream cannot start', async () => {
+      const locationClient = client({ watchPosition: jest.fn(async () => { throw new Error('no stream'); }) });
+      await expect(captureGpsLocation(locationClient, () => NOW)).resolves.toMatchObject({ accuracy: 4.4, outcome: 'resolved' });
+    });
+  });
+
+  describe('getBoundedLastKnownPosition', () => {
+    const fresh = { accuracy: 30, latitude: 14.07, longitude: 120.63, timestamp: NOW.getTime() - 60_000 };
+    const withLast = (position: unknown) => ({ getLastKnownPosition: jest.fn(async () => position as never) });
+
+    it('returns a recent, reasonably accurate position as a map centre only', async () => {
+      await expect(getBoundedLastKnownPosition(withLast(fresh), NOW.getTime())).resolves.toEqual({ latitude: 14.07, longitude: 120.63 });
+    });
+
+    it('refuses stale, loose, accuracy-less, failing or unsupported sources', async () => {
+      await expect(getBoundedLastKnownPosition(withLast({ ...fresh, timestamp: NOW.getTime() - 11 * 60_000 }), NOW.getTime())).resolves.toBeNull();
+      await expect(getBoundedLastKnownPosition(withLast({ ...fresh, accuracy: 500 }), NOW.getTime())).resolves.toBeNull();
+      await expect(getBoundedLastKnownPosition(withLast({ ...fresh, accuracy: null }), NOW.getTime())).resolves.toBeNull();
+      await expect(getBoundedLastKnownPosition(withLast(null), NOW.getTime())).resolves.toBeNull();
+      await expect(getBoundedLastKnownPosition({ getLastKnownPosition: jest.fn(async () => { throw new Error('x'); }) }, NOW.getTime())).resolves.toBeNull();
+      await expect(getBoundedLastKnownPosition({}, NOW.getTime())).resolves.toBeNull();
     });
   });
 });

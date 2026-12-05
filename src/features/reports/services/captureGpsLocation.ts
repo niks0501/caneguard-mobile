@@ -11,13 +11,51 @@ export const GPS_SAMPLE_INTERVAL_MS = 250;
  */
 export const FOREGROUND_GPS_TIMEOUT_MS = 15_000;
 
+/** A cached position older than this is no longer where the phone is. */
+export const LAST_KNOWN_MAX_AGE_MS = 10 * 60_000;
+/** A cached position looser than this says too little to centre a field map on. */
+export const LAST_KNOWN_MAX_ACCURACY_METERS = 200;
+
+/**
+ * The cached position when it is recent and tight enough to warm the map centre. It is never a
+ * captured reading: nothing here is recorded as a survey point or report location.
+ */
+export async function getBoundedLastKnownPosition(
+  client: Pick<ForegroundLocationClient, 'getLastKnownPosition'>,
+  nowMs: number = Date.now(),
+): Promise<{ latitude: number; longitude: number } | null> {
+  if (!client.getLastKnownPosition) return null;
+  try {
+    const position = await client.getLastKnownPosition();
+    if (!position || !isLocated(position)) return null;
+    if (position.accuracy === null || !Number.isFinite(position.accuracy) || position.accuracy < 0 || position.accuracy > LAST_KNOWN_MAX_ACCURACY_METERS) return null;
+    const age = nowMs - position.timestamp;
+    if (!Number.isFinite(age) || age < -60_000 || age > LAST_KNOWN_MAX_AGE_MS) return null;
+    return { latitude: position.latitude, longitude: position.longitude };
+  } catch {
+    return null;
+  }
+}
+
+export interface ForegroundPositionReading {
+  accuracy: number | null;
+  latitude: number;
+  longitude: number;
+  timestamp: number;
+}
+
 export interface ForegroundLocationClient {
-  getCurrentPosition(): Promise<{
-    accuracy: number | null;
-    latitude: number;
-    longitude: number;
-    timestamp: number;
-  }>;
+  getCurrentPosition(): Promise<ForegroundPositionReading>;
+  /**
+   * Optional continuous stream. When present, captures keep it warm for the whole
+   * window and take the best fix, so a cold start (null or an early error) is tolerated.
+   */
+  watchPosition?(
+    onFix: (fix: ForegroundPositionReading) => void,
+    onError: () => void,
+  ): Promise<{ remove(): void }>;
+  /** Optional cached position; only ever used to warm the map, never as a captured reading. */
+  getLastKnownPosition?(): Promise<ForegroundPositionReading | null>;
   hasServicesEnabled(): Promise<boolean>;
   requestForegroundPermission(): Promise<ForegroundPermission>;
 }
@@ -69,7 +107,7 @@ export async function captureGpsLocation(
 ): Promise<GpsCaptureResult> {
   const attemptedAt = now().toISOString();
   const timeoutMs = options.timeoutMs ?? FOREGROUND_GPS_TIMEOUT_MS;
-  const best: BestReading = { closed: false, fallback: null, position: null };
+  const best: BestReading = { closed: false, fallback: null, position: null, stop: null };
 
   try {
     let position: UsablePosition | null;
@@ -79,7 +117,10 @@ export async function captureGpsLocation(
       if (permission.status !== 'granted') {
         throw new GpsPermissionDeniedError(permission.canAskAgain);
       }
-      position = await withForegroundTimeout(sampleBestPosition(client, best), timeoutMs);
+      position = await withForegroundTimeout(
+        client.watchPosition ? streamBestPosition(client, client.watchPosition.bind(client), best) : sampleBestPosition(client, best),
+        timeoutMs,
+      );
     } catch (error) {
       if (error instanceof GpsTimeoutError && best.position) {
         position = best.position;
@@ -88,6 +129,8 @@ export async function captureGpsLocation(
       }
     } finally {
       best.closed = true;
+      best.stop?.();
+      best.stop = null;
     }
     if (!position) {
       return unreadableCapture(attemptedAt, best);
@@ -156,6 +199,51 @@ interface BestReading {
   /** Coordinates seen without a reported accuracy; kept only as a last resort. */
   fallback: ForegroundPosition | null;
   position: UsablePosition | null;
+  /** Removes the live stream when the capture ends. */
+  stop: (() => void) | null;
+}
+
+function keepReading(best: BestReading, position: ForegroundPosition): boolean {
+  if (isUsableReading(position)) {
+    if (!best.position || position.accuracy < best.position.accuracy) best.position = position;
+    return position.accuracy <= PREFERRED_GPS_ACCURACY_METERS;
+  }
+  if (position.accuracy === null && isLocated(position)) best.fallback = position;
+  return false;
+}
+
+/**
+ * Warm stream: readings arrive as the receiver locks, so a null or errored cold start is simply waited
+ * out. Resolves early at the preferred accuracy; otherwise the caller's window decides and the best
+ * reading kept so far is returned. If the stream cannot even start, falls back to one-shot sampling.
+ */
+async function streamBestPosition(
+  client: ForegroundLocationClient,
+  watch: NonNullable<ForegroundLocationClient['watchPosition']>,
+  best: BestReading,
+): Promise<UsablePosition | null> {
+  if (!(await client.hasServicesEnabled())) {
+    throw new GpsServicesDisabledError();
+  }
+  return new Promise<UsablePosition | null>((resolve, reject) => {
+    watch(
+      (fix) => {
+        if (best.closed) return;
+        if (keepReading(best, fix)) resolve(best.position);
+      },
+      // Cold-start and transient provider errors are tolerated; the window ends the wait.
+      () => undefined,
+    ).then(
+      (subscription) => {
+        if (best.closed) subscription.remove();
+        else best.stop = () => subscription.remove();
+      },
+      () => {
+        // The stream could not start: one-shot sampling still can.
+        sampleBestPosition(client, best).then(resolve, reject);
+      },
+    );
+  });
 }
 
 /**
@@ -180,15 +268,8 @@ async function sampleBestPosition(
       }
       throw error;
     }
-    if (isUsableReading(position)) {
-      if (!best.position || position.accuracy < best.position.accuracy) {
-        best.position = position;
-      }
-      if (position.accuracy <= PREFERRED_GPS_ACCURACY_METERS) {
-        break;
-      }
-    } else if (position.accuracy === null && isLocated(position)) {
-      best.fallback = position;
+    if (keepReading(best, position)) {
+      break;
     }
     await new Promise<void>((resolve) =>
       setTimeout(resolve, GPS_SAMPLE_INTERVAL_MS),

@@ -31,10 +31,11 @@ import { AUTHORING_WINDOW_COPY, FIELD_SURVEY_COPY } from '@/constants/copy';
 import { readAuthoringBound } from '@/features/auth/domain/authoringBound';
 import { subscribeSyncRecords } from '@/features/sync/services/syncEvents';
 import { expoForegroundLocationClient } from '@/features/reports/services/expoForegroundLocationClient';
-import { PREFERRED_GPS_ACCURACY_METERS } from '@/features/reports/services/captureGpsLocation';
+import { getBoundedLastKnownPosition, PREFERRED_GPS_ACCURACY_METERS } from '@/features/reports/services/captureGpsLocation';
 import {
   DEFAULT_MANUAL_MAP_CENTER,
   MAP_TILE_SIZE,
+  MAX_MANUAL_MAP_ZOOM,
   coordinateAtViewportPoint,
   coordinateToViewportPoint,
   fitMapToCoordinates,
@@ -85,7 +86,7 @@ import {
   type PointRef,
 } from '@/features/surveys/domain/drawingTool';
 import { captureSurveyWaypoint } from '@/features/surveys/services/captureSurveyWaypoint';
-import { decideFinalFix, decideMarkCorner, decideWalkFix, distanceMeters, distanceToStart, formatWalkDistance, isBackAtStart, metersToLongitudeDegrees, refineWalkPoint, simplifyWalkSegment, WALK_AFFECTED_NEAR_START_MIN_METERS, WALK_CORNER_WINDOW_MS, WALK_NEAR_START_MIN_METERS, walkAccuracyBand, type WalkFix, type WalkFixMark } from '@/features/surveys/domain/walkMode';
+import { decideFinalFix, decideMarkCorner, decideWalkFix, distanceMeters, distanceToStart, formatWalkDistance, isBackAtStart, metersToLongitudeDegrees, refineWalkPoint, simplifyWalkSegment, WALK_AFFECTED_NEAR_START_MIN_METERS, WALK_CORNER_WINDOW_MS, WALK_NEAR_START_MIN_METERS, WALK_REFINE_MAX_READINGS, walkAccuracyBand, type WalkFix, type WalkFixMark } from '@/features/surveys/domain/walkMode';
 import { expoWalkLocationClient } from '@/features/surveys/services/expoWalkLocationClient';
 import { recordReplacedReportSurvey } from '@/features/surveys/services/reportSurveyHandoff';
 import { holdScreenAwake, releaseScreenAwake, walkHaptic } from '@/features/surveys/services/walkComfort';
@@ -93,6 +94,10 @@ import { markWalkGuideSeen, shouldShowWalkGuide } from '@/features/surveys/servi
 import { startWalk } from '@/features/surveys/services/walkSurveyBoundary';
 
 const SURVEY_ZOOM = 17;
+/** Fit may zoom in this far on a small plot (tiles overzoom beyond what the provider serves). */
+const SURVEY_FIT_MAX_ZOOM = MAX_MANUAL_MAP_ZOOM;
+/** GPS availability can flicker (tunnel of trees, a provider handoff); the walk only ends if it stays lost this long. */
+const WALK_LOST_GRACE_MS = 15_000;
 const SURVEY_MAP_OVERSCAN = MAP_TILE_SIZE;
 const INITIAL_VIEWPORT = { width: 360, height: 380 };
 const HANDLE_SIZE = 44;
@@ -235,6 +240,10 @@ type WalkSession = {
   jumpSeen: WalkFixMark | null;
   /** The point just added, which a clearly better reading of the same spot may still replace. */
   refine: { waypoint: SurveyWaypoint; readings: number } | null;
+  /** Farthest the usable readings have been from the first point, for small-loop detection. */
+  maxExcursion: number;
+  /** Pending end-of-walk after GPS availability dropped; any fix cancels it. */
+  lossTimer: ReturnType<typeof setTimeout> | null;
   stop: () => void;
 };
 
@@ -467,10 +476,22 @@ export default function FieldSurveyScreen() {
     });
   }, [clientUuid, database, session?.user.uuid, showStoredRow]);
 
+  // A recent cached position warms the empty map's centre (offline included). It is never captured as a point.
+  useEffect(() => {
+    let active = true;
+    void getBoundedLastKnownPosition(expoForegroundLocationClient).then((position) => {
+      if (!active || !position) return;
+      const shape = shapeRef.current;
+      if (shape.waypoints.length > 0 || shape.affectedWaypoints.length > 0 || shape.affectedAreaWaypointSets.length > 0) return;
+      setCenter((current) => (current === DEFAULT_MANUAL_MAP_CENTER ? position : current));
+    });
+    return () => { active = false; };
+  }, []);
+
   // Opens the map on the drawn shape (resumed boundary, or one opened from a report).
   const fitMapToShape = useCallback((target: DrawingShape, size: { width: number; height: number }) => {
     const everyPoint = [...target.waypoints, ...target.affectedWaypoints, ...target.affectedAreaWaypointSets.flat()];
-    const fit = fitMapToCoordinates(everyPoint, size.width, size.height, { maxZoom: SURVEY_ZOOM + 1 });
+    const fit = fitMapToCoordinates(everyPoint, size.width, size.height, { maxZoom: SURVEY_FIT_MAX_ZOOM });
     if (!fit) return;
     setCenter(fit.center);
     setZoom(fit.zoom);
@@ -508,6 +529,7 @@ export default function FieldSurveyScreen() {
     const walk = walkRef.current;
     if (!walk) return;
     walkRef.current = null;
+    if (walk.lossTimer) clearTimeout(walk.lossTimer);
     walk.stop();
     releaseScreenAwake();
     setWalking(false);
@@ -1204,6 +1226,11 @@ export default function FieldSurveyScreen() {
   function handleWalkFix(fix: WalkFix) {
     const walk = walkRef.current;
     if (!walk) return;
+    // A reading means GPS is back: the pending end-of-walk is cancelled.
+    if (walk.lossTimer) {
+      clearTimeout(walk.lossTimer);
+      walk.lossTimer = null;
+    }
     const live = shapeRef.current;
     if (walk.surveyId !== clientUuid || walk.affectedArea !== liveFormRef.current.drawingAffectedArea || walk.areaCount !== live.affectedAreas.length) {
       stopWalk();
@@ -1212,7 +1239,7 @@ export default function FieldSurveyScreen() {
     // Spacing is measured from the walked boundary's current last point, so undo, drag and removal never leave a stale anchor.
     const target = walk.affectedArea ? live.affectedWaypoints : live.waypoints;
     walk.last = target.at(-1) ?? null;
-    const decision = decideWalkFix(fix, walk.last, { lastGood: walk.lastGood, rejectedJump: walk.jumpSeen });
+    const decision = decideWalkFix(fix, walk.last, { lastGood: walk.lastGood, rejectedJump: walk.jumpSeen, pointCount: target.length });
     const readable = Number.isFinite(fix.latitude) && Number.isFinite(fix.longitude);
     const mark = { latitude: fix.latitude, longitude: fix.longitude, timestamp: fix.timestamp };
     if (decision.action === 'skip' && decision.reason === 'jump') {
@@ -1247,12 +1274,14 @@ export default function FieldSurveyScreen() {
           walk.refine = { waypoint: nextPoint, readings: walk.refine.readings };
         }
       }
-      if (walk.refine.readings >= 2) walk.refine = null;
+      if (walk.refine.readings >= WALK_REFINE_MAX_READINGS) walk.refine = null;
     }
+    const firstPoint = target[0] ?? (decision.action === 'accept' ? decision.waypoint : null);
+    if (usable && firstPoint) walk.maxExcursion = Math.max(walk.maxExcursion, distanceMeters(firstPoint, fix));
     const minLoopMeters = walk.affectedArea ? WALK_AFFECTED_NEAR_START_MIN_METERS : WALK_NEAR_START_MIN_METERS;
     // A reading back on the first point after a real loop completes the boundary; adding it would only stack a vertex on the start.
     const closesLoop = decision.action === 'accept' && walk.last !== null
-      && isBackAtStart(fix, target[0] ?? null, target.length, walk.walkedMeters + distanceMeters(walk.last, decision.waypoint), minLoopMeters);
+      && isBackAtStart(fix, target[0] ?? null, target.length, walk.walkedMeters + distanceMeters(walk.last, decision.waypoint), minLoopMeters, walk.maxExcursion);
     if (decision.action === 'accept' && !closesLoop) {
       if (walk.last) walk.walkedMeters += distanceMeters(walk.last, decision.waypoint);
       walk.last = decision.waypoint;
@@ -1266,7 +1295,7 @@ export default function FieldSurveyScreen() {
     }
     // One place decides what the pill says: waiting for GPS, weak signal, back at the start, or the normal walking line.
     const weak = decision.action === 'skip' && decision.reason === 'weak_accuracy';
-    const backAtStart = usable && isBackAtStart(fix, target[0] ?? (decision.action === 'accept' ? decision.waypoint : null), pointCount, walk.walkedMeters, minLoopMeters);
+    const backAtStart = usable && isBackAtStart(fix, target[0] ?? (decision.action === 'accept' ? decision.waypoint : null), pointCount, walk.walkedMeters + (walk.last ? distanceMeters(walk.last, fix) : 0), minLoopMeters, walk.maxExcursion);
     let notice: string | null = null;
     if (weak) {
       if (!walk.weakSignal) {
@@ -1408,6 +1437,8 @@ export default function FieldSurveyScreen() {
       lastGood: null,
       jumpSeen: null,
       refine: null,
+      maxExcursion: 0,
+      lossTimer: null,
       last: (affectedArea ? shapeRef.current.affectedWaypoints : shapeRef.current.waypoints).at(-1) ?? null,
       stop: () => undefined,
     };
@@ -1423,7 +1454,15 @@ export default function FieldSurveyScreen() {
       const result = await startWalk(
         expoWalkLocationClient,
         (fix) => walkFixHandlerRef.current(fix),
-        () => stopWalk(FIELD_SURVEY_COPY.walkLost, 'lasting'),
+        () => {
+          // A transient availability callback is not the end of the walk: wait, and end only if no fix returns.
+          const current = walkRef.current;
+          if (current !== session || session.lossTimer) return;
+          session.lossTimer = setTimeout(() => {
+            session.lossTimer = null;
+            if (walkRef.current === session) stopWalk(FIELD_SURVEY_COPY.walkLost, 'lasting');
+          }, WALK_LOST_GRACE_MS);
+        },
       );
       if (walkRef.current !== session) {
         if (result.status === 'started') result.stop();

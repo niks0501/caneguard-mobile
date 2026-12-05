@@ -1,7 +1,7 @@
 import { canAuthorInspectorWork } from '@/features/auth/capabilities';
 import { randomUUID } from 'expo-crypto';
 import { Image as ExpoImage } from 'expo-image';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Feather } from '@expo/vector-icons';
 import { ActivityIndicator, AppState, BackHandler, type GestureResponderEvent, type HostInstance, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -103,6 +103,8 @@ const SURVEY_FIT_MAX_ZOOM = MAX_MANUAL_MAP_ZOOM;
 /** GPS availability can flicker (tunnel of trees, a provider handoff); the walk only ends if it stays lost this long. */
 const WALK_LOST_GRACE_MS = 15_000;
 const SURVEY_MAP_OVERSCAN = MAP_TILE_SIZE;
+/** Recent maps read for the faint saved-plot outlines. */
+const SAVED_PLOT_OUTLINE_LIMIT = 200;
 const INITIAL_VIEWPORT = { width: 360, height: 380 };
 const HANDLE_SIZE = 44;
 const MAP_BORDER_WIDTH = 1;
@@ -1696,14 +1698,19 @@ export default function FieldSurveyScreen() {
   }, [clientUuid, database, session?.user.uuid, waypoints.length]);
 
   // Other saved plots, read from local storage only, drawn faintly for context while surveying.
-  const savedPlotSources = useMemo<ReusableOutline[]>(() => {
-    if (!database || !session?.user.uuid) return [];
-    try {
-      return reusableOutlines(listEarlierMapRows(database, session.user.uuid), clientUuid, Number.MAX_SAFE_INTEGER);
-    } catch {
-      return [];
+  const [savedPlotSources, setSavedPlotSources] = useState<ReusableOutline[]>([]);
+  // Read again whenever the screen regains focus, so plots saved elsewhere appear without reopening.
+  useFocusEffect(useCallback(() => {
+    if (!database || !session?.user.uuid) {
+      setSavedPlotSources([]);
+      return;
     }
-  }, [clientUuid, database, session?.user.uuid]);
+    try {
+      setSavedPlotSources(reusableOutlines(listEarlierMapRows(database, session.user.uuid, SAVED_PLOT_OUTLINE_LIMIT), clientUuid, Number.MAX_SAFE_INTEGER));
+    } catch {
+      setSavedPlotSources([]);
+    }
+  }, [clientUuid, database, session?.user.uuid]));
   const savedPlotOutlines = useMemo(
     () => nearbySavedOutlines(savedPlotSources, clientUuid, visibleBounds(center, zoom, viewport.width + SURVEY_MAP_OVERSCAN * 2, viewport.height + SURVEY_MAP_OVERSCAN * 2)),
     [center, clientUuid, savedPlotSources, viewport.height, viewport.width, zoom],

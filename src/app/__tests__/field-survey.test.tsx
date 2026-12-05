@@ -1174,6 +1174,8 @@ describe('offline survey basemap', () => {
       expect(screen.getByTestId('map.scale-bar').props.pointerEvents).toBe('none');
       expect(screen.getByTestId('map.north').props.pointerEvents).toBe('none');
       expect(screen.getAllByTestId('map.saved-plot')).toHaveLength(1);
+      // Reads well beyond the 30 most recent maps.
+      expect(mockEarlierMaps).toHaveBeenCalledWith(expect.anything(), 'owner-1', 200);
     } finally {
       cache.resolveFallback.mockImplementation(async () => null);
     }

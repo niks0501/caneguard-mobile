@@ -22,7 +22,7 @@ export const SCALE_BAR_MAX_WIDTH_PX = 110;
 
 const METERS_PER_DEGREE = 111_319.490793;
 /** Latitude bands this wide share one east-west spacing, so meridians do not creep while panning. */
-const LATITUDE_BAND_DEGREES = 0.05;
+const LATITUDE_BAND_DEGREES = 0.25;
 
 export function gridSpacingMeters(latitude: number, zoom: number): number {
   const pxPerMeter = 1 / metersPerPixel(latitude, zoom);

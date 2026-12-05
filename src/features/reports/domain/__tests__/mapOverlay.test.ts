@@ -40,6 +40,13 @@ describe('computeMapGrid', () => {
     expect(shared.length).toBeGreaterThan(2);
     expect(before.horizontalY.filter((y) => inOriginalY.some((other) => Math.abs(other - y) < 0.01)).length).toBeGreaterThan(2);
   });
+  it('keeps the same ground lines across a pan inside one latitude band', () => {
+    const a = computeMapGrid({ latitude: 14.06, longitude: 120.6319 }, 18, 600, 800);
+    const b = computeMapGrid({ latitude: 14.1, longitude: 120.6319 }, 18, 600, 800);
+    // A 0.04 degree pan stays within the 0.25 degree band, so the spacing in longitude is unchanged.
+    expect(b.verticalX).toHaveLength(a.verticalX.length);
+    for (const [index, x] of a.verticalX.entries()) expect(b.verticalX[index]).toBeCloseTo(x, 3);
+  });
   it('spaces lines by the chosen number of ground metres', () => {
     const grid = computeMapGrid(CENTER, 18, 600, 800);
     const gaps = grid.horizontalY.slice(1).map((y, index) => y - grid.horizontalY[index]);

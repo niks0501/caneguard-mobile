@@ -1,6 +1,5 @@
 import GeographicLib from 'geographiclib-geodesic/geographiclib-geodesic.min.js';
 
-import { ACCEPTABLE_GPS_ACCURACY_METERS } from '@/features/surveys/domain/boundaryQuality';
 import { ringArea, type SurveyWaypoint } from '@/features/surveys/domain/fieldSurvey';
 import { decideFinalFix, decideMarkCorner, decideWalkFix, distanceToStart, formatWalkDistance, isBackAtStart, WALK_NEAR_START_MIN_METERS, metersToLongitudeDegrees, pickCornerFix, refineWalkPoint, simplifyWalkSegment, tidyToleranceMeters, WALK_AFFECTED_NEAR_START_MIN_METERS, WALK_MAX_ACCURACY_METERS, WALK_REFINE_MAX_READINGS, walkAccuracyBand, walkSpacingMeters } from '@/features/surveys/domain/walkMode';
 

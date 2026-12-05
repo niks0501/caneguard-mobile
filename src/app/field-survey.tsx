@@ -1,7 +1,7 @@
 import { canAuthorInspectorWork } from '@/features/auth/capabilities';
 import { randomUUID } from 'expo-crypto';
 import { Image as ExpoImage } from 'expo-image';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Feather } from '@expo/vector-icons';
 import { ActivityIndicator, AppState, BackHandler, type GestureResponderEvent, type HostInstance, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -18,6 +18,10 @@ import { fetchCaneReference, type CaneReference } from '@/features/surveys/api/c
 import { FarmerTruckloadsStepper } from '@/features/surveys/components/FarmerTruckloadsStepper';
 import { clearCachedCaneReference, readCachedCaneReference, saveCachedCaneReference } from '@/features/surveys/data/caneReferenceRepository';
 import { estimateCane, formatTonnes, formatTruckloads } from '@/features/surveys/domain/caneCrossCheck';
+import { MapNorthIndicator, MapScaleBar } from '@/features/reports/components/MapScaleBar';
+import { OfflineMapGridLayer, SavedPlotOutlinesLayer } from '@/features/reports/components/OfflineMapGridLayer';
+import { nearbySavedOutlines, visibleBounds } from '@/features/reports/domain/mapOverlay';
+import { TileFallbackImage } from '@/features/reports/tiles/TileFallbackImage';
 import { reusableOutlines, waypointsFromOutline, type ReusableOutline } from '@/features/surveys/domain/outlineReuse';
 import { distanceToPlotMeters, isAtPlot } from '@/features/surveys/domain/plotLocation';
 import { BrandedScreenHeader } from '@/components/ui/BrandedScreenHeader';
@@ -99,6 +103,8 @@ const SURVEY_FIT_MAX_ZOOM = MAX_MANUAL_MAP_ZOOM;
 /** GPS availability can flicker (tunnel of trees, a provider handoff); the walk only ends if it stays lost this long. */
 const WALK_LOST_GRACE_MS = 15_000;
 const SURVEY_MAP_OVERSCAN = MAP_TILE_SIZE;
+/** Recent maps read for the faint saved-plot outlines. */
+const SAVED_PLOT_OUTLINE_LIMIT = 200;
 const INITIAL_VIEWPORT = { width: 360, height: 380 };
 const HANDLE_SIZE = 44;
 const MAP_BORDER_WIDTH = 1;
@@ -621,7 +627,7 @@ export default function FieldSurveyScreen() {
     tileTemplate,
   ), [center, tileTemplate, viewport.height, viewport.width, zoom]);
   // Cached tiles show offline or when expired; stale ones refresh in the background when online.
-  const { diagnostic: tileDiagnostic, missing: missingTiles, reportTileError, sources: tileSources } = useTileSources(tiles, tileTemplate, {
+  const { diagnostic: tileDiagnostic, fallbacks: tileFallbacks, missing: missingTiles, reportTileError, sources: tileSources } = useTileSources(tiles, tileTemplate, {
     authToken: session?.token ?? null,
     isOnline,
   });
@@ -1691,6 +1697,25 @@ export default function FieldSurveyScreen() {
     }
   }, [clientUuid, database, session?.user.uuid, waypoints.length]);
 
+  // Other saved plots, read from local storage only, drawn faintly for context while surveying.
+  const [savedPlotSources, setSavedPlotSources] = useState<ReusableOutline[]>([]);
+  // Read again whenever the screen regains focus, so plots saved elsewhere appear without reopening.
+  useFocusEffect(useCallback(() => {
+    if (!database || !session?.user.uuid) {
+      setSavedPlotSources([]);
+      return;
+    }
+    try {
+      setSavedPlotSources(reusableOutlines(listEarlierMapRows(database, session.user.uuid, SAVED_PLOT_OUTLINE_LIMIT), clientUuid, Number.MAX_SAFE_INTEGER));
+    } catch {
+      setSavedPlotSources([]);
+    }
+  }, [clientUuid, database, session?.user.uuid]));
+  const savedPlotOutlines = useMemo(
+    () => nearbySavedOutlines(savedPlotSources, clientUuid, visibleBounds(center, zoom, viewport.width + SURVEY_MAP_OVERSCAN * 2, viewport.height + SURVEY_MAP_OVERSCAN * 2)),
+    [center, clientUuid, savedPlotSources, viewport.height, viewport.width, zoom],
+  );
+
   // Standing at a field the inspector measured before: offer its plot edge, nearest map first.
   const measuredBefore = useMemo<ReusableOutline | null>(() => {
     if (!myLocation || measuredBeforeDismissed || waypoints.length > 0) return null;
@@ -1937,6 +1962,8 @@ export default function FieldSurveyScreen() {
     && (!showWalkNotice || syncMessage !== mapNotice)
     ? syncMessage
     : null;
+  // Without every tile the surveyor grid keeps the canvas readable; tile-less maps always show it.
+  const showMapGrid = isOnline !== true || tiles.length === 0 || missingTiles.size > 0;
   const mapNote = isOnline !== true
     ? tileSources.size > 0 ? FIELD_SURVEY_COPY.offlineMapSaved : FIELD_SURVEY_COPY.offlineMap
     : missingTiles.size > 0 || tileFailures.some((key) => tileSources.has(key)) ? `${FIELD_SURVEY_COPY.mapTileError}${tileDiagnostic ? ` [dev: ${tileDiagnostic}]` : ''}` : null;
@@ -1979,6 +2006,14 @@ export default function FieldSurveyScreen() {
               style={[expanded ? styles.mapExpanded : styles.map, { backgroundColor: theme.surfaceMuted, borderColor: theme.border }]}
             >
           <Animated.View pointerEvents="box-none" style={[styles.mapLayer, { width: viewport.width + SURVEY_MAP_OVERSCAN * 2, height: viewport.height + SURVEY_MAP_OVERSCAN * 2 }, layerStyle]}>
+          {tiles.map((tile) => !tileSources.has(tile.key) && tileFallbacks.has(tile.key) ? (
+            <TileFallbackImage
+              key={tile.key}
+              testID="field-survey.tile-fallback"
+              fallback={tileFallbacks.get(tile.key)!}
+              style={{ left: tile.left, top: tile.top }}
+            />
+          ) : null)}
           {tiles.map((tile) => tileSources.has(tile.key) ? (
             <ExpoImage
               key={tile.key}
@@ -1995,7 +2030,11 @@ export default function FieldSurveyScreen() {
               style={{ position: 'absolute', left: tile.left, top: tile.top, width: MAP_TILE_SIZE, height: MAP_TILE_SIZE }}
             />
           ) : null)}
+          {showMapGrid ? (
+            <OfflineMapGridLayer center={center} zoom={zoom} width={viewport.width + SURVEY_MAP_OVERSCAN * 2} height={viewport.height + SURVEY_MAP_OVERSCAN * 2} color={theme.textSecondary} />
+          ) : null}
           <Svg pointerEvents="none" width={viewport.width + SURVEY_MAP_OVERSCAN * 2} height={viewport.height + SURVEY_MAP_OVERSCAN * 2}>
+            <SavedPlotOutlinesLayer outlines={savedPlotOutlines} project={layerPoint} stroke={theme.textSecondary} />
             {waypoints.length >= 3 ? <Polygon points={ringPoints} fill="rgba(32, 128, 86, 0.22)" stroke={theme.primary} strokeWidth={3} /> : waypoints.length >= 2 ? <Polyline points={ringPoints} fill="none" stroke={theme.primary} strokeWidth={3} /> : null}
             {affectedAreas.map((area, areaIndex) => {
               const points = area.coordinates[0].map(([longitude, latitude]) => layerPoint({ longitude, latitude })).map((point) => `${point.x},${point.y}`).join(' ');
@@ -2085,6 +2124,10 @@ export default function FieldSurveyScreen() {
               <View style={[styles.crosshairBarV, { backgroundColor: theme.text }]} />
             </View>
           )}
+          <View pointerEvents="none" style={styles.mapScaleColumn}>
+            <MapNorthIndicator color={theme.text} backgroundColor={theme.surfaceElevated} />
+            <MapScaleBar latitude={center.latitude} zoom={zoom} color={theme.text} backgroundColor={theme.surfaceElevated} />
+          </View>
           {tiles.length > 0 && tileSources.size > 0 ? <Text pointerEvents="none" style={[styles.attribution, { color: theme.text, backgroundColor: theme.surfaceElevated }]}>{FIELD_SURVEY_COPY.mapAttribution}</Text> : null}
             </Pressable>
           </GestureDetector>
@@ -2406,6 +2449,8 @@ const styles = StyleSheet.create({
   error: { ...Typography.bodySmall, fontWeight: '500' },
   map: { flex: 1, borderWidth: MAP_BORDER_WIDTH, borderRadius: Radius.lg, overflow: 'hidden', marginHorizontal: Spacing.lg, marginTop: Spacing.sm },
   mapLayer: { position: 'absolute', left: -SURVEY_MAP_OVERSCAN, top: -SURVEY_MAP_OVERSCAN },
+  // Left edge, mid-height: clear of the top status/buttons and the bottom tool dock.
+  mapScaleColumn: { position: 'absolute', left: Spacing.xs, top: '38%', gap: Spacing.xs, alignItems: 'flex-start' },
   attribution: { position: 'absolute', right: 0, bottom: 0, paddingHorizontal: Spacing.xs, borderTopLeftRadius: Radius.sm, fontSize: 10, lineHeight: 14 },
   retry: { fontWeight: '700', textDecorationLine: 'underline' },
   insertHandle: { position: 'absolute', width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },

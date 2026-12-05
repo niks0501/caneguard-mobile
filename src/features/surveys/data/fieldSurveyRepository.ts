@@ -220,8 +220,8 @@ export const EARLIER_MAP_CANDIDATES = 30;
  * The inspector's recent maps, read only to offer their plot edge for a new map. Kept apart from
  * `listOwnedFieldSurveys` so offering an outline can never be mistaken for resuming a draft.
  */
-export function listEarlierMapRows(database: CaneGuardDatabase, ownerIdentity: string): FieldSurveyRow[] {
-  return listOwnedFieldSurveys(database, ownerIdentity, EARLIER_MAP_CANDIDATES);
+export function listEarlierMapRows(database: CaneGuardDatabase, ownerIdentity: string, limit: number = EARLIER_MAP_CANDIDATES): FieldSurveyRow[] {
+  return listOwnedFieldSurveys(database, ownerIdentity, limit);
 }
 
 export function markFieldSurveyPending(

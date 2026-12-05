@@ -34,6 +34,7 @@ import {
 import { useManualMapGestures } from '@/features/reports/components/use-manual-map-gestures';
 import { captureGpsLocation } from '@/features/reports/services/captureGpsLocation';
 import { expoForegroundLocationClient } from '@/features/reports/services/expoForegroundLocationClient';
+import { OfflineMapGridLayer } from '@/features/reports/components/OfflineMapGridLayer';
 import { TileFallbackImage } from '@/features/reports/tiles/TileFallbackImage';
 import { useTileSources } from '@/features/reports/tiles/useTileSources';
 import { useTheme } from '@/hooks/use-theme';
@@ -361,6 +362,16 @@ export function OnlineMapPicker({
                   />
               );
             })}
+
+            {!online || missing.size > 0 ? (
+              <OfflineMapGridLayer
+                center={center}
+                zoom={zoom}
+                width={viewport.width + TILE_OVERSCAN * 2}
+                height={viewport.height + TILE_OVERSCAN * 2}
+                color={theme.textSecondary}
+              />
+            ) : null}
 
             {pinPoint ? (
               <View

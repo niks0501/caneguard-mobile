@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MapTile } from '@/features/reports/domain/manualMap';
 
 import { tileCache } from './index';
-import { tileCacheKey, type TileRequest, type TileResult } from './tileCache';
+import { tileCacheKey, type TileFallback, type TileRequest, type TileResult } from './tileCache';
 import { tileRequestHeaders, tileSourceId } from './tileCachePolicy';
 
 export interface TileImageSource {
@@ -17,6 +17,12 @@ export interface TileSources {
    * in release builds, so no diagnostics reach inspectors.
    */
   diagnostic: string | null;
+  /**
+   * Tiles with no image of their own that can be drawn from saved tiles at
+   * other zooms (render with `TileFallbackImage`). Such a tile is still in
+   * `missing`, so code that ignores `fallbacks` behaves exactly as before.
+   */
+  fallbacks: ReadonlyMap<string, TileFallback>;
   /** Tile keys that settled with no image: not cached and not loadable right now. */
   missing: ReadonlySet<string>;
   /** Call when an image failed to decode so the cache drops it and re-downloads. */
@@ -43,10 +49,11 @@ export function useTileSources(
   { authToken, isOnline }: { authToken?: string | null; isOnline: boolean | null },
 ): TileSources {
   const [state, setState] = useState<{
+    fallbacks: ReadonlyMap<string, TileFallback>;
     missing: ReadonlySet<string>;
     reasons: ReadonlyMap<string, string>;
     sources: ReadonlyMap<string, TileImageSource>;
-  }>({ missing: new Set(), reasons: new Map(), sources: new Map() });
+  }>({ fallbacks: new Map(), missing: new Set(), reasons: new Map(), sources: new Map() });
   const online = isOnline === true;
   const requests = useRef(new Map<string, TileRequest>());
 
@@ -75,6 +82,14 @@ export function useTileSources(
       } catch {
         result = null;
       }
+      let fallback: TileFallback | null = null;
+      if (!result) {
+        try {
+          fallback = await tileCache.resolveFallback(request);
+        } catch {
+          fallback = null;
+        }
+      }
       if (signal?.aborted) return;
       setState((current) => {
         // Prune to the tiles currently requested so state cannot grow while panning.
@@ -87,6 +102,11 @@ export function useTileSources(
         const reasons = new Map(
           [...current.reasons].filter(([tileKey]) => requests.current.has(tileKey)),
         );
+        const fallbacks = new Map(
+          [...current.fallbacks].filter(([tileKey]) => requests.current.has(tileKey)),
+        );
+        if (fallback && !sources.has(key)) fallbacks.set(key, fallback);
+        else fallbacks.delete(key);
         const reason = result ? undefined : tileCache.lastFailure(request);
         if (reason) reasons.set(key, reason);
         else reasons.delete(key);
@@ -98,7 +118,7 @@ export function useTileSources(
         } else if (!sources.has(key)) {
           missing.add(key);
         }
-        return { missing, reasons, sources };
+        return { fallbacks, missing, reasons, sources };
       });
     },
     [online],
@@ -131,7 +151,7 @@ export function useTileSources(
         setState((current) => {
           const sources = new Map(current.sources);
           sources.delete(key);
-          return { missing: current.missing, reasons: current.reasons, sources };
+          return { fallbacks: current.fallbacks, missing: current.missing, reasons: current.reasons, sources };
         });
         return load(key, request);
       });
@@ -145,6 +165,11 @@ export function useTileSources(
     () => new Map([...state.sources].filter(([key]) => visible.has(key))),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- visible derives from tilesSignature
     [state.sources, tilesSignature],
+  );
+  const fallbacks = useMemo(
+    () => new Map([...state.fallbacks].filter(([key]) => visible.has(key) && !sources.has(key))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- visible derives from tilesSignature
+    [state.fallbacks, sources, tilesSignature],
   );
   const missing = useMemo(
     () => new Set([...state.missing].filter((key) => visible.has(key) && !sources.has(key))),
@@ -165,5 +190,5 @@ export function useTileSources(
         : null;
   }
 
-  return { diagnostic, missing, reportTileError, sources };
+  return { diagnostic, fallbacks, missing, reportTileError, sources };
 }

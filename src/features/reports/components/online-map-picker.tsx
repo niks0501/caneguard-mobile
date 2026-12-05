@@ -1,6 +1,6 @@
 import { Feather } from '@expo/vector-icons';
 import { Image as ExpoImage } from 'expo-image';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -32,6 +32,9 @@ import {
   type MapCoordinate,
 } from '@/features/reports/domain/manualMap';
 import { useManualMapGestures } from '@/features/reports/components/use-manual-map-gestures';
+import { captureGpsLocation } from '@/features/reports/services/captureGpsLocation';
+import { expoForegroundLocationClient } from '@/features/reports/services/expoForegroundLocationClient';
+import { TileFallbackImage } from '@/features/reports/tiles/TileFallbackImage';
 import { useTileSources } from '@/features/reports/tiles/useTileSources';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -118,7 +121,7 @@ export function OnlineMapPicker({
     [center, mapTileUrlTemplate, viewport.height, viewport.width, zoom],
   );
   const mapTileSourceConfigured = Boolean(mapTileUrlTemplate);
-  const { diagnostic, missing, reportTileError, sources } = useTileSources(
+  const { diagnostic, fallbacks, missing, reportTileError, sources } = useTileSources(
     tiles,
     mapTileUrlTemplate,
     { authToken, isOnline },
@@ -142,9 +145,25 @@ export function OnlineMapPicker({
     online &&
     tiles.length > 0 &&
     (activeLoadState.failed.length > 0 || missing.size > 0);
+  // Offline never blocks the map: saved areas show (other zooms stand in where
+  // a tile itself was not saved), the rest stays neutral, and the pin works.
   const offlineNothingSaved =
-    !online && tiles.length > 0 && missing.size >= tiles.length;
-  const offlinePartial = !online && mapLoaded && missing.size > 0;
+    !online &&
+    tiles.length > 0 &&
+    missing.size >= tiles.length &&
+    fallbacks.size === 0;
+  const offlinePartial =
+    !online && missing.size > 0 && !offlineNothingSaved;
+  const interactive = mapTileSourceConfigured && (mapLoaded || !online);
+  const [locating, setLocating] = useState(false);
+  const [locateFailed, setLocateFailed] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const pinPoint = selection
     ? coordinateToViewportPoint(
         center,
@@ -177,7 +196,7 @@ export function OnlineMapPicker({
   }
 
   function onMapPress(event: NativeSyntheticEvent<NativeTouchEvent>) {
-    if (!mapLoaded) return;
+    if (!interactive) return;
     const viewportNode = viewportRef.current;
     // The jest test renderer's measureInWindow is a no-op that never calls
     // back, so skip it in tests (same env check react-native-gesture-handler
@@ -224,11 +243,30 @@ export function OnlineMapPicker({
     if (width > 0 && height > 0) setViewport({ height, width });
   }
 
+  async function centerOnMyLocation() {
+    if (locating) return;
+    setLocating(true);
+    setLocateFailed(false);
+    try {
+      const result = await captureGpsLocation(expoForegroundLocationClient);
+      if (!mounted.current) return;
+      if (result.outcome === 'resolved' || result.outcome === 'low_accuracy') {
+        setCenter({ latitude: result.latitude, longitude: result.longitude });
+      } else {
+        setLocateFailed(true);
+      }
+    } catch {
+      if (mounted.current) setLocateFailed(true);
+    } finally {
+      if (mounted.current) setLocating(false);
+    }
+  }
+
   function pan(deltaX: number, deltaY: number) {
     setCenter((current) => moveMapCenter(current, zoom, deltaX, deltaY));
   }
 
-  const gesturesEnabled = mapTileSourceConfigured && mapLoaded;
+  const gesturesEnabled = interactive;
   const handleGestureCommit = useCallback(
     (nextCenter: MapCoordinate, nextZoom: number) => {
       setCenter(nextCenter);
@@ -253,7 +291,7 @@ export function OnlineMapPicker({
           testID="manual-map.viewport"
           accessibilityRole="imagebutton"
           accessibilityLabel="Privacy-preserving manual map. Tap to place the report location pin."
-          disabled={!mapTileSourceConfigured || !mapLoaded}
+          disabled={!interactive}
           onLayout={onLayout}
           onPress={onMapPress}
           style={[
@@ -272,6 +310,17 @@ export function OnlineMapPicker({
             ]}>
             {tiles.map((tile) => {
               const source = sources.get(tile.key);
+              const fallback = fallbacks.get(tile.key);
+              if (!source && fallback) {
+                return (
+                  <TileFallbackImage
+                    key={tile.key}
+                    testID="manual-map.tile-fallback"
+                    fallback={fallback}
+                    style={{ left: tile.left, top: tile.top }}
+                  />
+                );
+              }
               if (!source) return null;
               return (
                   <ExpoImage
@@ -360,17 +409,60 @@ export function OnlineMapPicker({
             </Pressable>
           ) : null}
 
+          {mapTileSourceConfigured ? (
+            <Pressable
+              testID="manual-map.my-location"
+              accessibilityRole="button"
+              accessibilityLabel="Center map on my location"
+              accessibilityState={{ busy: locating, disabled: locating }}
+              disabled={locating}
+              hitSlop={8}
+              onPress={() => void centerOnMyLocation()}
+              style={({ pressed }) => [
+                styles.fullscreenToggle,
+                {
+                  top:
+                    (fullscreen ? insets.top + Spacing.sm : Spacing.sm) +
+                    (onToggleFullscreen ? 36 + Spacing.sm : 0),
+                  backgroundColor: theme.surfaceElevated,
+                  borderColor: theme.border,
+                },
+                pressed && styles.pressed,
+              ]}>
+              {locating ? (
+                <ActivityIndicator size="small" color={theme.primary} />
+              ) : (
+                <Feather name="crosshair" size={18} color={theme.primary} />
+              )}
+            </Pressable>
+          ) : null}
+
+          {mapTileSourceConfigured && !online ? (
+            <View
+              testID="manual-map.offline-badge"
+              pointerEvents="none"
+              style={[
+                styles.offlineBadge,
+                {
+                  top: fullscreen ? insets.top + Spacing.sm : Spacing.sm,
+                  backgroundColor: theme.surfaceElevated,
+                },
+              ]}>
+              <Feather name="wifi-off" size={12} color={theme.warning} />
+              <Text style={[styles.mapAttributionText, { color: theme.text }]}>
+                {offlineNothingSaved
+                  ? MANUAL_MAP_COPY.offlineNothingSaved
+                  : MANUAL_MAP_COPY.offlineBadge}
+              </Text>
+            </View>
+          ) : null}
+
           {!mapTileSourceConfigured ? (
             <MapOverlay
               icon="shield"
               message="Manual map tiles are temporarily unavailable. Your Draft is unchanged."
             />
-          ) : offlineNothingSaved ? (
-            <MapOverlay
-              icon="wifi-off"
-              message="Connect to the internet to load the manual map. Your Draft is unchanged."
-            />
-          ) : mapFailed ? (
+          ) : !online ? null : mapFailed ? (
             <MapOverlay
               icon="alert-triangle"
               message={`The online map could not load. Keep this report as a Draft and try again later.${diagnostic ? ` [dev: ${diagnostic}]` : ''}`}
@@ -412,46 +504,50 @@ export function OnlineMapPicker({
             label="Pan west"
             icon="arrow-left"
             onPress={() => pan(-PAN_DISTANCE, 0)}
-            disabled={!mapLoaded}
+            disabled={!interactive}
           />
           <MapControl
             label="Pan north"
             icon="arrow-up"
             onPress={() => pan(0, -PAN_DISTANCE)}
-            disabled={!mapLoaded}
+            disabled={!interactive}
           />
           <MapControl
             label="Pan south"
             icon="arrow-down"
             onPress={() => pan(0, PAN_DISTANCE)}
-            disabled={!mapLoaded}
+            disabled={!interactive}
           />
           <MapControl
             label="Pan east"
             icon="arrow-right"
             onPress={() => pan(PAN_DISTANCE, 0)}
-            disabled={!mapLoaded}
+            disabled={!interactive}
           />
           <MapControl
             label="Zoom out"
             icon="minus"
             onPress={() => setZoom((current) => clampZoom(current - 1))}
-            disabled={!mapLoaded || zoom === MIN_MANUAL_MAP_ZOOM}
+            disabled={!interactive || zoom === MIN_MANUAL_MAP_ZOOM}
           />
           <MapControl
             label="Zoom in"
             icon="plus"
             onPress={() => setZoom((current) => clampZoom(current + 1))}
-            disabled={!mapLoaded || zoom === MAX_MANUAL_MAP_ZOOM}
+            disabled={!interactive || zoom === MAX_MANUAL_MAP_ZOOM}
           />
         </View>
       ) : null}
 
       {!fullscreen ? (
         <Text style={[styles.attribution, { color: theme.textSecondary }]}>
-          {offlinePartial
-            ? MANUAL_MAP_COPY.offlinePartial
-            : 'Tiles load for the visible online map. Use GPS location capture when offline.'}
+          {locateFailed
+            ? MANUAL_MAP_COPY.locateFailed
+            : offlineNothingSaved
+              ? MANUAL_MAP_COPY.offlineNothingSavedHint
+              : offlinePartial
+                ? MANUAL_MAP_COPY.offlinePartial
+                : 'Tiles load for the visible online map. Use GPS location capture when offline.'}
         </Text>
       ) : null}
       <Text
@@ -578,6 +674,19 @@ const styles = StyleSheet.create({
     right: Spacing.xs,
   },
   mapAttributionText: { ...Typography.caption },
+  offlineBadge: {
+    position: 'absolute',
+    left: Spacing.sm,
+    zIndex: 5,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    maxWidth: '70%',
+    borderRadius: Radius.sm,
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: Spacing.xs,
+    opacity: 0.92,
+  },
   loadingOverlay: {
     position: 'absolute',
     top: 0,

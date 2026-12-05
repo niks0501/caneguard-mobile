@@ -347,4 +347,128 @@ describe('TileCache', () => {
     expect(await again).toMatchObject({ kind: 'cached' });
     expect(fetchMock).toHaveBeenCalledTimes(4);
   });
+
+  describe('cross-zoom fallback', () => {
+    const at = (z: number, x: number, y: number): TileRequest =>
+      request(x, { url: `https://api.example.test/tiles/${z}/${x}/${y}.png`, y, z });
+    async function saved(cache: TileCache, ...tiles: [number, number, number][]) {
+      for (const [z, x, y] of tiles) await cache.resolve(at(z, x, y), true);
+    }
+
+    it('returns null for an exact hit candidate with nothing saved around it', async () => {
+      const { cache } = setup(() => response(200));
+      expect(await cache.resolveFallback(at(17, 5, 5))).toBeNull();
+    });
+
+    it('still serves an exact hit through resolve, untouched by the fallback', async () => {
+      const { cache } = setup(() => response(200));
+      await saved(cache, [17, 5, 5]);
+      expect(await cache.resolve(at(17, 5, 5), false)).toMatchObject({ kind: 'cached' });
+    });
+
+    it.each([
+      [1, 16],
+      [2, 15],
+      [3, 14],
+      [4, 13],
+      [5, 12],
+    ])('overzooms a saved ancestor %i level(s) up (z%i) for a z17 tile', async (depth, parentZ) => {
+      const { cache } = setup(() => response(200));
+      const x = 0b10110, y = 0b01101; // x=22, y=13 at z17 -> parent at 17-depth
+      const scale = 2 ** depth;
+      await saved(cache, [parentZ, Math.floor(x / scale), Math.floor(y / scale)]);
+      const result = await cache.resolveFallback(at(17, x, y));
+      expect(result).toMatchObject({ column: x % scale, kind: 'overzoom', row: y % scale, scale });
+      expect((result as { uri: string }).uri).toContain(`-${parentZ}-${Math.floor(x / scale)}-${Math.floor(y / scale)}-`);
+    });
+
+    it('reaches z20 from a saved z15 tile but not from z14', async () => {
+      const { cache } = setup(() => response(200));
+      await saved(cache, [14, 1, 1]);
+      expect(await cache.resolveFallback(at(20, 32, 32))).toBeNull();
+      await saved(cache, [15, 1, 1]);
+      expect(await cache.resolveFallback(at(20, 32, 32))).toMatchObject({ kind: 'overzoom', scale: 32 });
+    });
+
+    it('prefers the nearest ancestor', async () => {
+      const { cache } = setup(() => response(200));
+      await saved(cache, [14, 2, 2], [16, 10, 10]);
+      expect(await cache.resolveFallback(at(17, 20, 21))).toMatchObject({ kind: 'overzoom', scale: 2 });
+    });
+
+    it('rebuilds a tile from its four saved children', async () => {
+      const { cache } = setup(() => response(200));
+      await saved(cache, [16, 6, 8], [16, 7, 8], [16, 6, 9], [16, 7, 9]);
+      const result = await cache.resolveFallback(at(15, 3, 4));
+      expect(result).toMatchObject({ grid: 2, kind: 'children' });
+      const parts = (result as { parts: { column: number; row: number }[] }).parts;
+      expect(parts.map(({ column, row }) => `${column},${row}`).sort()).toEqual(['0,0', '0,1', '1,0', '1,1']);
+    });
+
+    it('uses a complete child set before a further ancestor, and a partial set only as a last resort', async () => {
+      const { cache } = setup(() => response(200));
+      await saved(cache, [13, 0, 1], [16, 6, 8]);
+      // Partial child set (1 of 4) loses to the saved ancestor.
+      expect(await cache.resolveFallback(at(15, 3, 4))).toMatchObject({ kind: 'overzoom', scale: 4 });
+      const other = setup(() => response(200));
+      await saved(other.cache, [16, 6, 8]);
+      expect(await other.cache.resolveFallback(at(15, 3, 4))).toMatchObject({
+        grid: 2,
+        kind: 'children',
+        parts: [{ column: 0, row: 0 }],
+      });
+    });
+
+    it('rebuilds from grandchildren when only z+2 is saved', async () => {
+      const { cache } = setup(() => response(200));
+      await saved(cache, [17, 12, 16]);
+      expect(await cache.resolveFallback(at(15, 3, 4))).toMatchObject({ grid: 4, kind: 'children' });
+    });
+
+    it('never mixes sources and never fetches', async () => {
+      const { cache, fetchMock } = setup(() => response(200));
+      await saved(cache, [16, 5, 5]);
+      fetchMock.mockClear();
+      expect(await cache.resolveFallback({ sourceId: 'other000', x: 11, y: 11, z: 17 })).toBeNull();
+      expect(await cache.resolveFallback(at(17, 11, 11))).not.toBeNull();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('serves expired and restarted-cache ancestors offline', async () => {
+      const { cache, clock, make } = setup(() => response(200));
+      await saved(cache, [16, 5, 5]);
+      await new Promise((resolve) => setImmediate(resolve));
+      clock.now += 20 * DAY;
+      expect(await make().resolveFallback(at(17, 10, 11))).toMatchObject({ kind: 'overzoom' });
+    });
+
+    it('does not use an ancestor whose file vanished', async () => {
+      const { cache, store } = setup(() => response(200));
+      await saved(cache, [16, 5, 5]);
+      store.files.clear();
+      expect(await cache.resolveFallback(at(17, 10, 11))).toBeNull();
+    });
+
+    it('keeps tiles used as fallback from being evicted as unused', async () => {
+      const { cache, clock, make, store } = setup(() => response(200));
+      await saved(cache, [16, 5, 5]);
+      clock.now += 25 * DAY;
+      await cache.resolveFallback(at(17, 10, 11));
+      store.index && (await new Promise((resolve) => setImmediate(resolve)));
+      await cache.resolve(at(16, 5, 5), false); // flush due
+      clock.now += 25 * DAY;
+      expect(await make().resolveFallback(at(17, 10, 11))).not.toBeNull();
+    });
+  });
+
+  describe('eviction limits', () => {
+    it('drops tiles unused for 30 days on the next start', async () => {
+      const { cache, clock, make, store } = setup(() => response(200));
+      await cache.resolve(request(1), true);
+      await new Promise((resolve) => setImmediate(resolve));
+      clock.now += 31 * DAY;
+      expect(await make().resolve(request(1), false)).toBeNull();
+      expect(store.files.size).toBe(0);
+    });
+  });
 });

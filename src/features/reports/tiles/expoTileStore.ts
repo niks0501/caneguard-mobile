@@ -1,21 +1,50 @@
 import { Directory, File, Paths } from 'expo-file-system';
 
 import type { TileStore } from './tileCache';
+import { migrateTileDirectory, type TileDirectoryFs } from './tileDirectoryMigration';
 
 const INDEX_FILE = 'index.json';
 const INDEX_TEMP_FILE = 'index.json.tmp';
 /** The only names this cache ever writes, so cleanup can never touch anything else. */
 const TILE_FILE_PATTERN = /^[0-9a-f]{8}-\d+-\d+-\d+-[0-9a-z]+\.tile$/;
 
+const DIRECTORY_NAME = 'map-tiles';
+
+function isCacheFile(name: string) {
+  return name === INDEX_FILE || TILE_FILE_PATTERN.test(name);
+}
+
+/** Adapts expo-file-system to the migration's tiny interface (URIs as directory ids). */
+const migrationFs: TileDirectoryFs = {
+  exists: (dir, name) => (name ? new File(dir, name).exists : new Directory(dir).exists),
+  list: (dir) => new Directory(dir).list().map((item) => item.name),
+  move: (from, to, name) => {
+    new File(from, name).move(new File(to, name));
+  },
+  removeDirectory: (dir) => {
+    new Directory(dir).delete();
+  },
+};
+
+let migrated = false;
+
 /**
- * Tiles live in the OS cache directory, apart from the SQLite database and the
- * managed scan images, so clearing or evicting them can never remove GPS
- * coordinates, polygons, Scan Records or Field Reports. The OS may purge this
- * directory under storage pressure; the cache treats that as a plain miss.
+ * Tiles live in the app document directory, apart from the SQLite database and
+ * the managed scan images, so clearing or evicting them can never remove GPS
+ * coordinates, polygons, Scan Records or Field Reports. Unlike the OS cache
+ * directory, the OS does not purge it under storage pressure, so saved map
+ * areas survive for offline use; the 200 MB cap and 30-day eviction keep it
+ * bounded. Tiles saved by earlier versions in the cache directory are moved
+ * over once (see `migrateTileDirectory`).
  */
 function directory() {
-  const dir = new Directory(Paths.cache, 'map-tiles');
+  const dir = new Directory(Paths.document, DIRECTORY_NAME);
   if (!dir.exists) dir.create({ idempotent: true, intermediates: true });
+  if (!migrated) {
+    // One attempt per app start: anything left behind is retried on the next start.
+    migrated = true;
+    migrateTileDirectory(migrationFs, new Directory(Paths.cache, DIRECTORY_NAME).uri, dir.uri, isCacheFile);
+  }
   return dir;
 }
 

@@ -231,7 +231,12 @@ export async function saveGpsCapture(
         throw new StorageError('UPDATE_FAILED', 'Only a Draft Field Report can capture location.');
       }
 
-      if (input.startedAt !== undefined && locationChangedSince(existing, input.startedAt)) {
+      if (
+        (input.startedAt !== undefined && locationChangedSince(existing, input.startedAt)) ||
+        ('expectedAutomaticGpsAt' in input && input.expectedAutomaticGpsAt !== undefined &&
+          (existing.locationSource !== 'gps' || existing.gpsOutcomeRecordedAt !== input.expectedAutomaticGpsAt ||
+            existing.gpsAccuracy === null || input.accuracy >= existing.gpsAccuracy))
+      ) {
         // Another location choice or a newer attempt landed while this reading
         // was in flight. Keep the newer state instead of applying a stale
         // reading over it. Form-only edits are not location changes.

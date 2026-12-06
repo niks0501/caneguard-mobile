@@ -10,6 +10,7 @@ import {
   DEFAULT_MANUAL_MAP_ZOOM,
 } from '@/features/reports/domain/manualMap';
 import type { FieldReport } from '@/features/reports/domain/fieldReportTypes';
+import * as warmHook from '@/features/reports/hooks/useWarmLocation';
 
 const SCAN_ID = '2b4666c0-ad10-4d0d-a233-cf9f8ef73ed2';
 const REPORT_ID = '7ea3e6f0-b893-4fd3-b414-0b797e62ec8e';
@@ -134,6 +135,19 @@ describe('ManualMapScreen', () => {
       process.env.EXPO_PUBLIC_API_BASE_URL = previousApiBaseUrl;
     }
     delete process.env.EXPO_PUBLIC_MAP_TILE_PROXY_URL;
+  });
+
+  it('keeps a saved GPS attempt centered instead of moving to the current position', async () => {
+    mockDraftState.data = draft({ gpsAttemptLatitude: 0, gpsAttemptLongitude: 0 });
+    const location = jest.spyOn(warmHook, 'useWarmLocation').mockReturnValue({ latitude: 14.0667, longitude: 120.6319, accuracy: 8, timestamp: Date.now() });
+    try {
+      await renderWithGestures(<ManualMapScreen />);
+      await act(async () => undefined);
+      const tiles = screen.getAllByTestId('manual-map.tile');
+      expect(tiles.some((tile) => String(tile.props.source.uri).includes('/15/16384/'))).toBe(true);
+    } finally {
+      location.mockRestore();
+    }
   });
 
   it('expands the map to fullscreen and keeps confirm/cancel reachable', async () => {

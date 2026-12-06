@@ -12,16 +12,31 @@ function toReading(position: Location.LocationObject) {
   };
 }
 
+function permissionResult(permission: Location.LocationPermissionResponse) {
+  return {
+    canAskAgain: permission.canAskAgain,
+    status: permission.status === Location.PermissionStatus.GRANTED ? 'granted' as const : 'denied' as const,
+  };
+}
+
+export async function getForegroundPermission() {
+  return permissionResult(await Location.getForegroundPermissionsAsync());
+}
+
+export async function getLocationServicesEnabled() {
+  return Location.hasServicesEnabledAsync();
+}
+
+let permissionRequest: ReturnType<ForegroundLocationClient['requestForegroundPermission']> | null = null;
+
 export const expoForegroundLocationClient: ForegroundLocationClient = {
-  async requestForegroundPermission() {
-    const permission = await Location.requestForegroundPermissionsAsync();
-    return {
-      canAskAgain: permission.canAskAgain,
-      status:
-        permission.status === Location.PermissionStatus.GRANTED
-          ? 'granted'
-          : 'denied',
-    };
+  requestForegroundPermission() {
+    if (!permissionRequest) {
+      permissionRequest = Location.requestForegroundPermissionsAsync()
+        .then(permissionResult)
+        .finally(() => { permissionRequest = null; });
+    }
+    return permissionRequest;
   },
 
   async hasServicesEnabled() {

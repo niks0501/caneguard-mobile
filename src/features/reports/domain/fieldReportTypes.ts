@@ -272,6 +272,7 @@ export type SaveGpsCaptureInput =
        * the newer state. Form-only edits do not invalidate the reading.
        */
       startedAt?: string;
+      expectedAutomaticGpsAt?: string;
       latitude: number;
       longitude: number;
       outcome: 'low_accuracy' | 'resolved';

@@ -23,6 +23,7 @@ import {
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { findFieldReportById } from '@/features/reports/data/fieldReportRepository';
 import { captureGpsLocation } from '@/features/reports/services/captureGpsLocation';
+import { warmForegroundLocationClient } from '@/features/reports/services/warmLocation';
 import { useSync } from '@/features/sync/hooks/useSync';
 import { emitSyncRecordsChanged } from '@/features/sync/services/syncEvents';
 
@@ -205,6 +206,17 @@ describe('useFieldValidationAssignment visit drafts', () => {
     await waitFor(() => expect(result.current.formDraft).toBeNull());
     expect(mockDeleteCheckpoint).toHaveBeenCalledWith(DATABASE, OWNER_ID, ASSIGNMENT_ID);
     expect(mockDeletePhoto).toHaveBeenCalledWith(DRAFT_PHOTO.uri, OWNER_ID);
+  });
+
+  it('finishes a visit with the warm client and the approved 10 m acceptance rule', async () => {
+    mockCaptureGps.mockResolvedValue({ accuracy: 8, latitude: 14.0667, longitude: 120.6319, capturedAt: SAVED_AT, outcome: 'low_accuracy' });
+    const { result } = await renderAssignment();
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => {
+      await result.current.complete({ actionTaken: 'Advised removal.', fieldFinding: 'Rust lesions.', fieldObservation: 'Fresh pustules.', followUpOutcome: null });
+    });
+    expect(mockCaptureGps).toHaveBeenCalledWith(warmForegroundLocationClient, undefined, { acceptAccuracyMeters: 10 });
+    expect(mockSaveCompletion).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ gpsLatitude: 14.0667, gpsLongitude: 120.6319, gpsAccuracy: 8, gpsOutcome: 'low_accuracy' }));
   });
 
   it('keeps the draft photo when recording the visit fails after reusing it', async () => {

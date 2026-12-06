@@ -1,3 +1,6 @@
+import { useWarmLocation } from '@/features/reports/hooks/useWarmLocation';
+import { LocationAccuracy } from '@/features/reports/components/LocationAccuracy';
+import { warmForegroundLocationClient } from '@/features/reports/services/warmLocation';
 import { Feather } from '@expo/vector-icons';
 import { Image as ExpoImage } from 'expo-image';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -33,7 +36,6 @@ import {
 } from '@/features/reports/domain/manualMap';
 import { useManualMapGestures } from '@/features/reports/components/use-manual-map-gestures';
 import { captureGpsLocation } from '@/features/reports/services/captureGpsLocation';
-import { expoForegroundLocationClient } from '@/features/reports/services/expoForegroundLocationClient';
 import { OfflineMapGridLayer } from '@/features/reports/components/OfflineMapGridLayer';
 import { TileFallbackImage } from '@/features/reports/tiles/TileFallbackImage';
 import { useTileSources } from '@/features/reports/tiles/useTileSources';
@@ -82,6 +84,7 @@ export function OnlineMapPicker({
   blocksScrollGesture,
   fullscreen = false,
   initialCenter,
+  hasSavedLocation = false,
   isOnline,
   onSelectionChange,
   onToggleFullscreen,
@@ -90,14 +93,23 @@ export function OnlineMapPicker({
   blocksScrollGesture?: GestureType;
   fullscreen?: boolean;
   initialCenter: MapCoordinate;
+  hasSavedLocation?: boolean;
   isOnline: boolean | null;
   onSelectionChange: (coordinate: MapCoordinate | null) => void;
   onToggleFullscreen?: () => void;
 }) {
+  const warmReading = useWarmLocation();
+  const autoCentered = useRef(hasSavedLocation);
   const theme = useTheme();
   const window = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [center, setCenter] = useState(initialCenter);
+  useEffect(() => {
+    if (!autoCentered.current && warmReading) {
+      autoCentered.current = true;
+      setCenter({ latitude: warmReading.latitude, longitude: warmReading.longitude });
+    }
+  }, [warmReading]);
   const [selection, setSelection] = useState<MapCoordinate | null>(null);
   const [zoom, setZoom] = useState(DEFAULT_MANUAL_MAP_ZOOM);
   const [viewport, setViewport] = useState({
@@ -198,6 +210,7 @@ export function OnlineMapPicker({
 
   function onMapPress(event: NativeSyntheticEvent<NativeTouchEvent>) {
     if (!interactive) return;
+    autoCentered.current = true;
     const viewportNode = viewportRef.current;
     // The jest test renderer's measureInWindow is a no-op that never calls
     // back, so skip it in tests (same env check react-native-gesture-handler
@@ -246,10 +259,11 @@ export function OnlineMapPicker({
 
   async function centerOnMyLocation() {
     if (locating) return;
+    autoCentered.current = true;
     setLocating(true);
     setLocateFailed(false);
     try {
-      const result = await captureGpsLocation(expoForegroundLocationClient);
+      const result = await captureGpsLocation(warmForegroundLocationClient, undefined, { acceptAccuracyMeters: 10 });
       if (!mounted.current) return;
       if (result.outcome === 'resolved' || result.outcome === 'low_accuracy') {
         setCenter({ latitude: result.latitude, longitude: result.longitude });
@@ -264,12 +278,14 @@ export function OnlineMapPicker({
   }
 
   function pan(deltaX: number, deltaY: number) {
+    autoCentered.current = true;
     setCenter((current) => moveMapCenter(current, zoom, deltaX, deltaY));
   }
 
   const gesturesEnabled = interactive;
   const handleGestureCommit = useCallback(
     (nextCenter: MapCoordinate, nextZoom: number) => {
+      autoCentered.current = true;
       setCenter(nextCenter);
       setZoom(nextZoom);
     },
@@ -286,6 +302,7 @@ export function OnlineMapPicker({
 
   return (
     <View style={[styles.wrapper, fullscreen && styles.wrapperFullscreen]}>
+      <LocationAccuracy inset={false} />
       <GestureDetector gesture={gesture}>
         <Pressable
           ref={viewportRef}

@@ -3425,3 +3425,9 @@ export const MAP_OVERLAY_COPY = {
   meters: (value: number) => `${value} m`,
   kilometers: (value: number) => `${value} km`,
 } as const;
+
+export const LOCATION_LIVE_COPY = {
+  accuracy: (meters: number) => `GPS ±${meters} m`,
+  waiting: 'Waiting for GPS',
+  precise: 'Allow precise location in Settings for a more accurate GPS reading.',
+};

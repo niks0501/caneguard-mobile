@@ -64,7 +64,7 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "CaneGuard uses your location while you create a Field Report to record where the sugarcane observation was made."
+          "locationWhenInUsePermission": "CaneGuard uses your location while you create field reports, surveys, and validation visits to record where observations were made."
         }
       ]
     ],

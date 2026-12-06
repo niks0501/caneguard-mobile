@@ -11,6 +11,7 @@ import {
   hasFieldReportOwnedByAnotherSubmitter,
   saveFieldReportDraft,
   saveGpsCapture,
+  saveManualMapLocation,
   setLocationUnavailable,
 } from '@/features/reports/data/fieldReportRepository';
 import type { FieldReport } from '@/features/reports/domain/fieldReportTypes';
@@ -19,6 +20,7 @@ import {
   useFieldReportForScan,
 } from '@/features/reports/hooks/useFieldReportDraft';
 import { captureGpsLocation } from '@/features/reports/services/captureGpsLocation';
+import { warmAutomaticLocationClient, warmForegroundLocationClient, warmLocation } from '@/features/reports/services/warmLocation';
 
 const DATABASE = {};
 const SCAN_A = '2b4666c0-ad10-4d0d-a233-cf9f8ef73ed2';
@@ -351,6 +353,7 @@ describe('useFieldReportDraft', () => {
     });
 
     expect(result.current.locationServicesDisabled).toBe(true);
+    expect(mockCaptureGpsLocation.mock.calls.at(-1)?.[0]).toBe(warmForegroundLocationClient);
     expect(mockSaveGpsCapture).toHaveBeenCalledWith(
       DATABASE,
       REPORT_A,
@@ -781,6 +784,64 @@ describe('useFieldReportDraft automatic location capture (D5)', () => {
     );
   });
 
+  it('upgrades only nearby automatic readings and stops after a tapped capture or manual pin', async () => {
+    const listeners: ((reading: ReturnType<typeof warmLocation.getFresh>) => void)[] = [];
+    const subscribe = jest.spyOn(warmLocation, 'subscribe').mockImplementation((listener) => { listeners.push(listener); return () => undefined; });
+    const fresh = jest.spyOn(warmLocation, 'getFresh');
+    const capturedAt = '2026-08-10T01:02:00.000Z';
+    const initial = { latitude: 14.0667, longitude: 120.6319, accuracy: 30, capturedAt, outcome: 'low_accuracy' as const };
+    mockCaptureGpsLocation.mockResolvedValue(initial);
+    mockSaveGpsCapture.mockImplementation(async (_db, id, _owner, input) => createdReport(id, SCAN_A, {
+      locationSource: 'gps', finalLatitude: 'latitude' in input ? input.latitude : null,
+      finalLongitude: 'longitude' in input ? input.longitude : null, gpsAccuracy: 'accuracy' in input ? input.accuracy : null,
+      gpsOutcomeRecordedAt: input.capturedAt, gpsCaptureOutcome: input.outcome,
+    }));
+    jest.mocked(saveManualMapLocation).mockResolvedValue(createdReport(REPORT_A, SCAN_A, { locationSource: 'manual_map', finalLatitude: 14.07, finalLongitude: 120.64 }));
+    try {
+      const { result } = await renderHook(() => useFieldReportDraft(SCAN_A));
+      await waitFor(() => expect(result.current.data?.gpsAccuracy).toBe(30));
+      const emit = async (reading: NonNullable<ReturnType<typeof warmLocation.getFresh>>) => {
+        fresh.mockReturnValue(reading);
+        await act(async () => { listeners.forEach((listener) => listener(reading)); });
+      };
+      await emit({ latitude: 14.08, longitude: 120.65, accuracy: 4, timestamp: Date.now() });
+      expect(result.current.data?.gpsAccuracy).toBe(30);
+      await emit({ latitude: 14.06671, longitude: 120.63191, accuracy: 8, timestamp: Date.now() });
+      await waitFor(() => expect(result.current.data?.gpsAccuracy).toBe(8));
+      mockCaptureGpsLocation.mockResolvedValueOnce({ ...initial, accuracy: 4, outcome: 'resolved' });
+      await act(async () => { await result.current.captureLocation(); });
+      await emit({ latitude: 14.06671, longitude: 120.63191, accuracy: 3, timestamp: Date.now() });
+      expect(result.current.data?.gpsAccuracy).toBe(4);
+      await act(async () => { await result.current.saveManualLocation(14.07, 120.64); });
+      await emit({ latitude: 14.06671, longitude: 120.63191, accuracy: 2, timestamp: Date.now() });
+      expect(result.current.data?.locationSource).toBe('manual_map');
+    } finally {
+      subscribe.mockRestore();
+      fresh.mockRestore();
+    }
+  });
+
+  it('stops automatic upgrades after a manual map choice', async () => {
+    const listeners: ((reading: ReturnType<typeof warmLocation.getFresh>) => void)[] = [];
+    const subscribe = jest.spyOn(warmLocation, 'subscribe').mockImplementation((listener) => { listeners.push(listener); return () => undefined; });
+    const reading = { latitude: 14.06671, longitude: 120.63191, accuracy: 4, timestamp: Date.now() };
+    const fresh = jest.spyOn(warmLocation, 'getFresh').mockReturnValue(reading);
+    mockCaptureGpsLocation.mockResolvedValue({ latitude: 14.0667, longitude: 120.6319, accuracy: 30, capturedAt: '2026-08-10T01:02:00.000Z', outcome: 'low_accuracy' });
+    mockSaveGpsCapture.mockResolvedValue(createdReport(REPORT_A, SCAN_A, { locationSource: 'gps', finalLatitude: 14.0667, finalLongitude: 120.6319, gpsAccuracy: 30, gpsOutcomeRecordedAt: '2026-08-10T01:02:00.000Z' }));
+    jest.mocked(saveManualMapLocation).mockResolvedValue(createdReport(REPORT_A, SCAN_A, { locationSource: 'manual_map', finalLatitude: 14.07, finalLongitude: 120.64 }));
+    try {
+      const { result } = await renderHook(() => useFieldReportDraft(SCAN_A));
+      await waitFor(() => expect(result.current.data?.gpsAccuracy).toBe(30));
+      await act(async () => { await result.current.saveManualLocation(14.07, 120.64); });
+      await act(async () => { listeners.forEach((listener) => listener(reading)); });
+      expect(result.current.data?.locationSource).toBe('manual_map');
+      expect(mockSaveGpsCapture).toHaveBeenCalledTimes(1);
+    } finally {
+      subscribe.mockRestore();
+      fresh.mockRestore();
+    }
+  });
+
   it('attempts one GPS reading when a brand-new Draft is created', async () => {
     mockCaptureGpsLocation.mockResolvedValue({
       capturedAt: '2026-08-10T01:02:00.000Z',
@@ -793,6 +854,7 @@ describe('useFieldReportDraft automatic location capture (D5)', () => {
     await waitFor(() =>
       expect(mockCaptureGpsLocation).toHaveBeenCalledTimes(1),
     );
+    expect(mockCaptureGpsLocation.mock.calls[0][0]).toBe(warmAutomaticLocationClient);
     expect(mockSaveGpsCapture).toHaveBeenCalledWith(
       DATABASE,
       REPORT_A,

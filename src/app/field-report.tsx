@@ -1,3 +1,4 @@
+import { LocationAccuracy } from '@/features/reports/components/LocationAccuracy';
 import { DetailRequestCard } from '@/features/reports/components/DetailRequestCard';
 import { Feather } from '@expo/vector-icons';
 import { randomUUID } from 'expo-crypto';
@@ -1456,6 +1457,7 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
           onBackPress={isFinalized ? handleFinalizedBack : handleBack}
           closeTestID="field-report.header-close"
         />
+        <LocationAccuracy />
         {report.phase === 'loading' && !report.data ? (
           <View style={styles.centered}>
             <ActivityIndicator

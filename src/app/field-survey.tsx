@@ -1,3 +1,6 @@
+import { useWarmLocation } from '@/features/reports/hooks/useWarmLocation';
+import { LocationAccuracy } from '@/features/reports/components/LocationAccuracy';
+import { warmForegroundLocationClient, warmLocation } from '@/features/reports/services/warmLocation';
 import { canAuthorInspectorWork } from '@/features/auth/capabilities';
 import { randomUUID } from 'expo-crypto';
 import { Image as ExpoImage } from 'expo-image';
@@ -279,6 +282,7 @@ function captureSuccessMessage(accuracyMeters: number | null): string | null {
 }
 
 export default function FieldSurveyScreen() {
+  const warmReading = useWarmLocation();
   const theme = useTheme();
   const { showToast } = useToast();
   const { database, ready } = useDatabaseState();
@@ -342,12 +346,21 @@ export default function FieldSurveyScreen() {
   const cutDragRef = useRef<{ cutIndex: number; pointIndex: number; grabbed: MapCoordinate } | null>(null);
   const [selected, setSelected] = useState<PointRef | null>(null);
   const [selectedArea, setSelectedArea] = useState<number | null>(null);
-  const [myLocation, setMyLocation] = useState<MapCoordinate | null>(null);
+  const [capturedMyLocation, setMyLocation] = useState<MapCoordinate | null>(null);
+  const myLocation = useMemo(() => warmReading
+    ? { latitude: warmReading.latitude, longitude: warmReading.longitude }
+    : capturedMyLocation, [warmReading, capturedMyLocation]);
   const [locating, setLocating] = useState(false);
   const layoutRef = useRef<{ width: number; height: number } | null>(null);
   const fitRequested = useRef(false);
   const dragRef = useRef<{ ref: PointRef; grabbed: MapCoordinate; undoBase: DrawingShape; changed: boolean; refused: boolean } | null>(null);
   const [center, setCenter] = useState<MapCoordinate>(DEFAULT_MANUAL_MAP_CENTER);
+  useEffect(() => warmLocation.subscribe(() => {
+    const reading = warmLocation.getFresh();
+    if (reading) setCenter((current) => current === DEFAULT_MANUAL_MAP_CENTER
+      ? { latitude: reading.latitude, longitude: reading.longitude }
+      : current);
+  }), []);
   const [zoom, setZoom] = useState(SURVEY_ZOOM);
   const [viewport, setViewport] = useState(INITIAL_VIEWPORT);
   const scrollNativeGesture = useMemo(() => Gesture.Native(), []);
@@ -1190,7 +1203,7 @@ export default function FieldSurveyScreen() {
     const target = captureTargetForNewPoint();
     setGpsBusy(true);
     try {
-      const result = await captureSurveyWaypoint(expoForegroundLocationClient);
+      const result = await captureSurveyWaypoint(warmForegroundLocationClient);
       if (result.status !== 'captured') {
         setSyncMessage(captureFailureMessage(result.status));
         return;
@@ -1214,7 +1227,7 @@ export default function FieldSurveyScreen() {
     if (locating) return;
     setLocating(true);
     try {
-      const result = await captureSurveyWaypoint(expoForegroundLocationClient);
+      const result = await captureSurveyWaypoint(warmForegroundLocationClient);
       if (result.status !== 'captured') {
         setSyncMessage(captureFailureMessage(result.status));
         return;
@@ -1507,7 +1520,7 @@ export default function FieldSurveyScreen() {
     const target: WaypointCaptureTarget = { affectedArea: false, areaCount: shapeRef.current.affectedAreas.length, replace: point };
     setGpsBusy(true);
     try {
-      const result = await captureSurveyWaypoint(expoForegroundLocationClient);
+      const result = await captureSurveyWaypoint(warmForegroundLocationClient);
       if (result.status !== 'captured') {
         setSyncMessage(captureFailureMessage(result.status));
         return;
@@ -1982,6 +1995,7 @@ export default function FieldSurveyScreen() {
   return (
     <SafeAreaView testID="field-survey.screen" accessibilityValue={{ text: `mode=${mode};save=${saveState};valid=${validation.valid ? 'yes' : 'no'}` }} style={[styles.safe, { backgroundColor: theme.background}]} edges={['top', 'bottom']}>
       {expanded ? null : <BrandedScreenHeader title={FIELD_SURVEY_COPY.title} />}
+      <LocationAccuracy />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'android' ? 'height' : 'padding'}
         style={styles.body}>
@@ -2094,7 +2108,7 @@ export default function FieldSurveyScreen() {
               );
             })() : myLocation ? (() => {
               const at = layerPoint(myLocation);
-              return <Circle cx={at.x} cy={at.y} r={8} fill={theme.info} stroke="white" strokeWidth={3} />;
+              return <Circle testID="field-survey.current-position" cx={at.x} cy={at.y} r={8} fill={theme.info} stroke="white" strokeWidth={3} />;
             })() : null}
           </Svg>
           {controlsLocked || walking || subdividing ? null : handles}

@@ -38,18 +38,15 @@ it('does not reopen permission or services dialogs on resume and falls back afte
   release();
 });
 
-it('does not ask again after permission is denied or device location is disabled', async () => {
+it('still prompts for permission and device location when a tap capture runs on a held session', async () => {
   jest.mocked(expoForegroundLocationClient.requestForegroundPermission).mockResolvedValueOnce({ status: 'denied', canAskAgain: true });
-  jest.mocked(getForegroundPermission).mockResolvedValueOnce({ status: 'denied', canAskAgain: true });
-  const releaseDenied = warmLocation.acquire();
-  await expect(warmForegroundLocationClient.requestForegroundPermission()).resolves.toMatchObject({ status: 'denied' });
-  expect(expoForegroundLocationClient.requestForegroundPermission).toHaveBeenCalledTimes(1);
-  releaseDenied();
-  jest.mocked(expoForegroundLocationClient.hasServicesEnabled).mockResolvedValueOnce(false);
-  jest.mocked(getLocationServicesEnabled).mockResolvedValueOnce(false);
-  const releaseDisabled = warmLocation.acquire();
-  await warmForegroundLocationClient.requestForegroundPermission();
-  await expect(warmForegroundLocationClient.hasServicesEnabled()).resolves.toBe(false);
+  jest.mocked(getForegroundPermission).mockResolvedValue({ status: 'denied', canAskAgain: true });
+  const release = warmLocation.acquire();
+  await expect(warmForegroundLocationClient.requestForegroundPermission()).resolves.toMatchObject({ status: 'granted' });
+  expect(expoForegroundLocationClient.requestForegroundPermission).toHaveBeenCalledTimes(2);
+  jest.mocked(expoForegroundLocationClient.hasServicesEnabled).mockClear();
+  await warmForegroundLocationClient.hasServicesEnabled();
   expect(expoForegroundLocationClient.hasServicesEnabled).toHaveBeenCalledTimes(1);
-  releaseDisabled();
+  expect(getLocationServicesEnabled).not.toHaveBeenCalled();
+  release();
 });

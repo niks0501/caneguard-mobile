@@ -73,9 +73,8 @@ class WarmLocationSession {
     }
   }
 
-  async permission() {
+  async settled(): Promise<void> {
     if (this.starting) await this.starting;
-    return getForegroundPermission();
   }
 
   async ready(): Promise<boolean> {
@@ -130,10 +129,11 @@ export const warmLocation = new WarmLocationSession();
 export const warmForegroundLocationClient: ForegroundLocationClient = {
   ...expoForegroundLocationClient,
   async requestForegroundPermission() {
-    return warmLocation.owned ? warmLocation.permission() : expoForegroundLocationClient.requestForegroundPermission();
+    await warmLocation.settled();
+    return expoForegroundLocationClient.requestForegroundPermission();
   },
   async hasServicesEnabled() {
-    return warmLocation.owned ? getLocationServicesEnabled() : expoForegroundLocationClient.hasServicesEnabled();
+    return expoForegroundLocationClient.hasServicesEnabled();
   },
   async watchPosition(onFix, onError) {
     const wasOwned = warmLocation.owned;

@@ -1,4 +1,5 @@
 import { warmForegroundLocationClient, warmLocation } from '@/features/reports/services/warmLocation';
+import { distanceMeters } from '@/features/surveys/domain/walkMode';
 import { canAuthorInspectorWork } from '@/features/auth/capabilities';
 import { AUTHORING_WINDOW_COPY } from '@/constants/copy';
 import { readAuthoringBound } from '@/features/auth/domain/authoringBound';
@@ -258,7 +259,7 @@ export function useFieldReportDraft(
   const locationAttempt = useRef(0);
   const lastError = useRef<string | null>(null);
   const autoCaptureAttemptedFor = useRef<string | null>(null);
-  const automaticGps = useRef<{ id: string; capturedAt: string } | null>(null);
+  const automaticGps = useRef<{ id: string; capturedAt: string; latitude: number; longitude: number; accuracy: number } | null>(null);
   const upgradingGps = useRef(false);
   const refreshGeneration = useRef(0);
   const refreshInput = useRef<{
@@ -386,8 +387,8 @@ export function useFieldReportDraft(
       }
       autoCaptureAttemptedFor.current = report.id;
       const result = await runLocationCapture(report);
-      if (result?.locationSource === 'gps' && result.gpsOutcomeRecordedAt) {
-        automaticGps.current = { id: result.id, capturedAt: result.gpsOutcomeRecordedAt };
+      if (result?.locationSource === 'gps' && result.gpsOutcomeRecordedAt && result.finalLatitude !== null && result.finalLongitude !== null && result.gpsAccuracy !== null) {
+        automaticGps.current = { id: result.id, capturedAt: result.gpsOutcomeRecordedAt, latitude: result.finalLatitude, longitude: result.finalLongitude, accuracy: result.gpsAccuracy };
       }
     },
     [runLocationCapture],
@@ -400,7 +401,8 @@ export function useFieldReportDraft(
         current.id !== auto.id || current.authoringState !== 'draft' || current.locationSource !== 'gps' ||
         current.gpsOutcomeRecordedAt !== auto.capturedAt || current.gpsAccuracy === null || current.gpsAccuracy <= 5 ||
         fresh.accuracy === null || !Number.isFinite(fresh.accuracy) || fresh.accuracy < 0 ||
-        fresh.accuracy >= current.gpsAccuracy) return;
+        fresh.accuracy >= current.gpsAccuracy ||
+        distanceMeters(auto, fresh) > auto.accuracy + fresh.accuracy) return;
     upgradingGps.current = true;
     const capturedAt = new Date(fresh.timestamp).toISOString();
     void saveGpsCapture(database, current.id, user.uuid, {
@@ -413,7 +415,7 @@ export function useFieldReportDraft(
       updatedAt: new Date().toISOString(),
     }).then((saved) => {
       if (automaticGps.current !== auto || !isCurrentInput()) return;
-      if (saved.gpsOutcomeRecordedAt === capturedAt) automaticGps.current = { id: saved.id, capturedAt };
+      if (saved.gpsOutcomeRecordedAt === capturedAt) automaticGps.current = { ...auto, capturedAt };
       else automaticGps.current = null;
       send({ type: 'LOCATE_SUCCEEDED', data: saved });
     }).catch((error: unknown) => {

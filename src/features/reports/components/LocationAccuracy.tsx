@@ -1,21 +1,28 @@
 import * as Location from 'expo-location';
 import { useEffect, useState } from 'react';
-import { Linking, Pressable, Text, View } from 'react-native';
+import { AppState, Linking, Pressable, Text, View } from 'react-native';
 
 import { LOCATION_LIVE_COPY } from '@/constants/copy';
-import type { ForegroundPositionReading } from '@/features/reports/services/captureGpsLocation';
+import { useWarmLocation } from '@/features/reports/hooks/useWarmLocation';
 import { useTheme } from '@/hooks/use-theme';
 
-export function LocationAccuracy({ reading }: { reading: ForegroundPositionReading | null }) {
+export function LocationAccuracy() {
+  const reading = useWarmLocation();
   const theme = useTheme();
   const [approximate, setApproximate] = useState(false);
   useEffect(() => {
     let active = true;
-    void Location.getForegroundPermissionsAsync().then((permission) => {
-      if (active) setApproximate(permission.android?.accuracy === 'coarse' || permission.ios?.accuracy === 'reduced');
-    }).catch(() => undefined);
-    return () => { active = false; };
-  }, [reading]);
+    const checkPermission = () => {
+      void Location.getForegroundPermissionsAsync().then((permission) => {
+        if (active) setApproximate(permission.android?.accuracy === 'coarse' || permission.ios?.accuracy === 'reduced');
+      }).catch(() => undefined);
+    };
+    checkPermission();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') checkPermission();
+    });
+    return () => { active = false; subscription.remove(); };
+  }, []);
   const accuracy = reading?.accuracy;
   return (
     <View>

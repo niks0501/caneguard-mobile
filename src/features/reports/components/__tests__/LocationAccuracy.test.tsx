@@ -4,6 +4,10 @@ import { Linking } from 'react-native';
 
 import { LocationAccuracy } from '@/features/reports/components/LocationAccuracy';
 
+jest.mock('@/features/reports/hooks/useWarmLocation', () => ({
+  useWarmLocation: () => ({ latitude: 14.0667, longitude: 120.6319, accuracy: 8, timestamp: Date.now() }),
+}));
+
 jest.mock('expo-location', () => ({
   getForegroundPermissionsAsync: jest.fn(),
   PermissionStatus: { GRANTED: 'granted' },
@@ -15,7 +19,7 @@ it('shows the approved live accuracy and links approximate permission to Setting
     android: { accuracy: 'coarse' },
   });
   const openSettings = jest.spyOn(Linking, 'openSettings').mockResolvedValue();
-  await render(<LocationAccuracy reading={{ latitude: 14.0667, longitude: 120.6319, accuracy: 8, timestamp: Date.now() }} />);
+  await render(<LocationAccuracy />);
   expect(screen.getByText('GPS ±8 m')).toBeTruthy();
   await waitFor(() => expect(screen.getByRole('button', { name: 'Allow precise location in Settings for a more accurate GPS reading.' })).toBeTruthy());
   fireEvent.press(screen.getByRole('button', { name: 'Allow precise location in Settings for a more accurate GPS reading.' }));

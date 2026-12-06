@@ -14,6 +14,8 @@ jest.mock('@/features/reports/services/expoForegroundLocationClient', () => ({
     getCurrentPosition: jest.fn(),
     watchPosition: jest.fn(),
   },
+  getForegroundPermission: jest.fn(async () => ({ status: 'granted', canAskAgain: true })),
+  getLocationServicesEnabled: jest.fn(async () => true),
 }));
 
 describe('approved location-screen shared GPS session', () => {

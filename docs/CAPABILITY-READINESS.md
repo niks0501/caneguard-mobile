@@ -191,9 +191,11 @@ not proven by unit tests:
 
 ## Location behaviour
 
-- Foreground GPS is the primary source. A tap capture samples readings for up to
-  15 seconds (8 seconds for a boundary survey point), keeps the most accurate
-  one and stops early once a reading reaches the 5 m target.
+- Foreground GPS is the primary source.
+  Location screens share a live stream while focused, and stop it on leaving or backgrounding the app.
+  A fresh reading at 10 m or better returns immediately for reports, visits and the map picker; survey points keep the 5 m target.
+  Otherwise a capture waits on the stream for up to 15 seconds, or 10 seconds for survey points, and retains the best reading.
+  The screens show live accuracy, and a draft can upgrade a poor automatic GPS fix only with a nearby reading while preserving a manually selected location.
 - **Walk the edge** on a boundary survey — for the plot boundary or while
   drawing an affected area — watches foreground fixes instead of taking one
   bounded sample: a reading whose reported accuracy is 10 m or better becomes a

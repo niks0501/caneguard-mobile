@@ -137,6 +137,7 @@ export default function ManualMapScreen() {
                   blocksScrollGesture={scrollNativeGesture}
                   fullscreen={isFullscreen}
                   initialCenter={initialCenter}
+                  hasSavedLocation={reportMatches && ((report.data?.finalLatitude != null && report.data?.finalLongitude != null) || (report.data?.gpsAttemptLatitude != null && report.data?.gpsAttemptLongitude != null))}
                   isOnline={isOnline}
                   onSelectionChange={setSelection}
                   onToggleFullscreen={() =>

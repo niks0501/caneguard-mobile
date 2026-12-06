@@ -84,6 +84,7 @@ export function OnlineMapPicker({
   blocksScrollGesture,
   fullscreen = false,
   initialCenter,
+  hasSavedLocation = false,
   isOnline,
   onSelectionChange,
   onToggleFullscreen,
@@ -92,12 +93,13 @@ export function OnlineMapPicker({
   blocksScrollGesture?: GestureType;
   fullscreen?: boolean;
   initialCenter: MapCoordinate;
+  hasSavedLocation?: boolean;
   isOnline: boolean | null;
   onSelectionChange: (coordinate: MapCoordinate | null) => void;
   onToggleFullscreen?: () => void;
 }) {
   const warmReading = useWarmLocation();
-  const autoCentered = useRef(false);
+  const autoCentered = useRef(hasSavedLocation);
   const theme = useTheme();
   const window = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -300,7 +302,7 @@ export function OnlineMapPicker({
 
   return (
     <View style={[styles.wrapper, fullscreen && styles.wrapperFullscreen]}>
-      <LocationAccuracy reading={warmReading} />
+      <LocationAccuracy />
       <GestureDetector gesture={gesture}>
         <Pressable
           ref={viewportRef}

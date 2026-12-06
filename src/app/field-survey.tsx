@@ -1995,7 +1995,7 @@ export default function FieldSurveyScreen() {
   return (
     <SafeAreaView testID="field-survey.screen" accessibilityValue={{ text: `mode=${mode};save=${saveState};valid=${validation.valid ? 'yes' : 'no'}` }} style={[styles.safe, { backgroundColor: theme.background}]} edges={['top', 'bottom']}>
       {expanded ? null : <BrandedScreenHeader title={FIELD_SURVEY_COPY.title} />}
-      <LocationAccuracy reading={warmReading} />
+      <LocationAccuracy />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'android' ? 'height' : 'padding'}
         style={styles.body}>

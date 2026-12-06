@@ -1,7 +1,7 @@
 import { AppState } from 'react-native';
 
 import type { ForegroundLocationClient, ForegroundPositionReading } from './captureGpsLocation';
-import { expoForegroundLocationClient } from './expoForegroundLocationClient';
+import { expoForegroundLocationClient, getForegroundPermission, getLocationServicesEnabled } from './expoForegroundLocationClient';
 
 type Listener = (reading: ForegroundPositionReading | null) => void;
 
@@ -13,6 +13,8 @@ class WarmLocationSession {
   private latest: ForegroundPositionReading | null = null;
   private appState = AppState.currentState;
   private appSubscription: ReturnType<typeof AppState.addEventListener> | null = null;
+  private starting: Promise<void> | null = null;
+  private fallbacks = new Set<() => void>();
 
   acquire(): () => void {
     this.users += 1;
@@ -21,10 +23,10 @@ class WarmLocationSession {
       this.appSubscription = AppState.addEventListener('change', (state) => {
         const previous = this.appState;
         this.appState = state;
-        if (state === 'active' && previous !== 'active') void this.start();
+        if (state === 'active' && previous !== 'active') this.begin(false);
         else if (state !== 'active' && previous === 'active') this.stop();
       });
-      if (this.appState === 'active') void this.start();
+      if (this.appState === 'active') this.begin(true);
     }
     let released = false;
     return () => {
@@ -45,12 +47,19 @@ class WarmLocationSession {
     return () => { this.listeners.delete(listener); };
   }
 
-  private async start(): Promise<void> {
+  private begin(prompt: boolean): void {
     const generation = ++this.generation;
+    const task = this.start(generation, prompt);
+    this.starting = task;
+    void task.finally(() => { if (this.starting === task) this.starting = null; });
+  }
+
+  private async start(generation: number, prompt: boolean): Promise<void> {
     try {
-      const permission = await expoForegroundLocationClient.requestForegroundPermission();
-      if (permission.status !== 'granted' || generation !== this.generation || this.users === 0 || this.appState !== 'active') return;
-      if (!(await expoForegroundLocationClient.hasServicesEnabled()) || generation !== this.generation) return;
+      const permission = prompt ? expoForegroundLocationClient.requestForegroundPermission() : getForegroundPermission();
+      if ((await permission).status !== 'granted' || generation !== this.generation || this.users === 0 || this.appState !== 'active') return;
+      const services = prompt ? await expoForegroundLocationClient.hasServicesEnabled() : await getLocationServicesEnabled();
+      if (!services || generation !== this.generation) return;
       const subscription = await expoForegroundLocationClient.watchPosition?.((reading) => {
         if (generation !== this.generation) return;
         this.latest = reading;
@@ -60,14 +69,26 @@ class WarmLocationSession {
       if (generation !== this.generation || this.users === 0 || this.appState !== 'active') subscription.remove();
       else this.subscription = subscription;
     } catch {
-      // A capture can still report the original permission or provider error.
+      // The capture falls back to a direct watch if this session cannot start.
     }
+  }
+
+  async permission() {
+    if (this.starting) await this.starting;
+    return getForegroundPermission();
+  }
+
+  async ready(): Promise<boolean> {
+    if (this.starting) await this.starting;
+    return this.active;
   }
 
   private stop(): void {
     this.generation += 1;
     this.subscription?.remove();
     this.subscription = null;
+    this.fallbacks.forEach((remove) => remove());
+    this.fallbacks.clear();
     this.latest = null;
     this.listeners.forEach((listener) => listener(null));
   }
@@ -78,15 +99,48 @@ class WarmLocationSession {
     return reading;
   }
 
-  get active(): boolean { return this.users > 0 && this.appState === 'active'; }
+  async fallback(onFix: (reading: ForegroundPositionReading) => void, onError: () => void) {
+    const generation = this.generation;
+    const subscription = await expoForegroundLocationClient.watchPosition!(
+      (reading) => { if (this.held && generation === this.generation) onFix(reading); },
+      onError,
+    );
+    if (!this.held || generation !== this.generation) {
+      subscription.remove();
+      return { remove: () => undefined };
+    }
+    let removed = false;
+    const remove = () => {
+      if (removed) return;
+      removed = true;
+      this.fallbacks.delete(remove);
+      subscription.remove();
+    };
+    this.fallbacks.add(remove);
+    return { remove };
+  }
+
+  get owned(): boolean { return this.users > 0; }
+  get held(): boolean { return this.owned && this.appState === 'active'; }
+  get active(): boolean { return this.held && this.subscription !== null; }
 }
 
 export const warmLocation = new WarmLocationSession();
 
 export const warmForegroundLocationClient: ForegroundLocationClient = {
   ...expoForegroundLocationClient,
+  async requestForegroundPermission() {
+    return warmLocation.owned ? warmLocation.permission() : expoForegroundLocationClient.requestForegroundPermission();
+  },
+  async hasServicesEnabled() {
+    return warmLocation.owned ? getLocationServicesEnabled() : expoForegroundLocationClient.hasServicesEnabled();
+  },
   async watchPosition(onFix, onError) {
-    if (!warmLocation.active) return expoForegroundLocationClient.watchPosition!(onFix, onError);
+    const wasOwned = warmLocation.owned;
+    if (!(await warmLocation.ready())) {
+      if (wasOwned && !warmLocation.held) return { remove: () => undefined };
+      return wasOwned ? warmLocation.fallback(onFix, onError) : expoForegroundLocationClient.watchPosition!(onFix, onError);
+    }
     const unsubscribe = warmLocation.subscribe(() => {
       const reading = warmLocation.getFresh();
       if (reading) onFix(reading);

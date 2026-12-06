@@ -1,4 +1,3 @@
-import { useWarmLocation } from '@/features/reports/hooks/useWarmLocation';
 import { LocationAccuracy } from '@/features/reports/components/LocationAccuracy';
 import { Feather } from '@expo/vector-icons';
 import { Image as ExpoImage } from 'expo-image';
@@ -64,7 +63,6 @@ interface ValidationPhotoSelection {
 }
 
 export default function FieldValidationScreen() {
-  const warmReading = useWarmLocation();
   const theme = useTheme();
   const { showToast } = useToast();
   const params = useLocalSearchParams<{ assignmentId?: string | string[] }>();
@@ -336,7 +334,7 @@ export default function FieldValidationScreen() {
       style={[styles.safe, { backgroundColor: theme.background }]} edges={['top', 'bottom']}>
       <View style={styles.root}>
         <BrandedScreenHeader title={state.assignment && isFollowUpRound(state.assignment) ? FOLLOW_UP_ROUND_COPY.headerTitle(roundNumberOf(state.assignment)) : NAMING.visit} />
-        <LocationAccuracy reading={warmReading} />
+        <LocationAccuracy />
         {state.loading && !state.assignment ? (
           <View style={styles.centered}><ActivityIndicator accessibilityLabel="Opening visit" color={theme.primary} /></View>
         ) : state.errorMessage && !state.assignment ? (

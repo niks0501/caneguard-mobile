@@ -23,3 +23,11 @@ it('centres the picker near the current position without selecting a map pin', a
   expect(tiles.some((tile) => String(tile.props.source.uri).includes('27364'))).toBe(true);
   expect(onSelectionChange).not.toHaveBeenCalled();
 });
+
+it('keeps the saved map center when correcting a location', async () => {
+  const onSelectionChange = jest.fn();
+  await renderWithGestures(<OnlineMapPicker initialCenter={{ latitude: 0, longitude: 0 }} hasSavedLocation isOnline onSelectionChange={onSelectionChange} />);
+  const tiles = screen.getAllByTestId('manual-map.tile');
+  expect(tiles.some((tile) => String(tile.props.source.uri).includes('16384'))).toBe(true);
+  expect(onSelectionChange).not.toHaveBeenCalled();
+});

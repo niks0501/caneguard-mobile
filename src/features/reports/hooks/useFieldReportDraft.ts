@@ -1,4 +1,4 @@
-import { warmForegroundLocationClient, warmLocation } from '@/features/reports/services/warmLocation';
+import { warmAutomaticLocationClient, warmForegroundLocationClient, warmLocation } from '@/features/reports/services/warmLocation';
 import { distanceMeters } from '@/features/surveys/domain/walkMode';
 import { canAuthorInspectorWork } from '@/features/auth/capabilities';
 import { AUTHORING_WINDOW_COPY } from '@/constants/copy';
@@ -295,7 +295,7 @@ export function useFieldReportDraft(
     state.data?.submitterIdentity === submitterIdentity;
 
   const runLocationCapture = useCallback(
-    async (report: FieldReport): Promise<FieldReport | null> => {
+    async (report: FieldReport, automatic = false): Promise<FieldReport | null> => {
       if (!user || !canAuthorReports || !send({ type: 'LOCATE_STARTED' })) {
         return null;
       }
@@ -304,7 +304,7 @@ export function useFieldReportDraft(
       const attemptStartedAt = new Date().toISOString();
       lastError.current = null;
       try {
-        const result = await captureGpsLocation(warmForegroundLocationClient, undefined, { acceptAccuracyMeters: 10 });
+        const result = await captureGpsLocation(automatic ? warmAutomaticLocationClient : warmForegroundLocationClient, undefined, { acceptAccuracyMeters: 10 });
         if (attempt !== locationAttempt.current) {
           // Cancelled, superseded, or the owner changed while the reading ran.
           return null;
@@ -386,7 +386,7 @@ export function useFieldReportDraft(
         return;
       }
       autoCaptureAttemptedFor.current = report.id;
-      const result = await runLocationCapture(report);
+      const result = await runLocationCapture(report, true);
       if (result?.locationSource === 'gps' && result.gpsOutcomeRecordedAt && result.finalLatitude !== null && result.finalLongitude !== null && result.gpsAccuracy !== null) {
         automaticGps.current = { id: result.id, capturedAt: result.gpsOutcomeRecordedAt, latitude: result.finalLatitude, longitude: result.finalLongitude, accuracy: result.gpsAccuracy };
       }

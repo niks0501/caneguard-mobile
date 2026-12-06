@@ -1,6 +1,6 @@
 import { AppState } from 'react-native';
 import { expoForegroundLocationClient, getForegroundPermission, getLocationServicesEnabled } from '@/features/reports/services/expoForegroundLocationClient';
-import { warmForegroundLocationClient, warmLocation } from '@/features/reports/services/warmLocation';
+import { warmAutomaticLocationClient, warmForegroundLocationClient, warmLocation } from '@/features/reports/services/warmLocation';
 
 jest.mock('react-native', () => ({
   AppState: { currentState: 'active', addEventListener: jest.fn(() => ({ remove: jest.fn() })) },
@@ -48,5 +48,17 @@ it('still prompts for permission and device location when a tap capture runs on 
   await warmForegroundLocationClient.hasServicesEnabled();
   expect(expoForegroundLocationClient.hasServicesEnabled).toHaveBeenCalledTimes(1);
   expect(getLocationServicesEnabled).not.toHaveBeenCalled();
+  release();
+});
+
+it('automatic captures on a held, denied session only check and never prompt a second time', async () => {
+  jest.mocked(expoForegroundLocationClient.requestForegroundPermission).mockResolvedValueOnce({ status: 'denied', canAskAgain: true });
+  jest.mocked(getForegroundPermission).mockResolvedValue({ status: 'denied', canAskAgain: true });
+  jest.mocked(getLocationServicesEnabled).mockResolvedValue(false);
+  const release = warmLocation.acquire();
+  await expect(warmAutomaticLocationClient.requestForegroundPermission()).resolves.toMatchObject({ status: 'denied' });
+  await expect(warmAutomaticLocationClient.hasServicesEnabled()).resolves.toBe(false);
+  expect(expoForegroundLocationClient.requestForegroundPermission).toHaveBeenCalledTimes(1);
+  expect(expoForegroundLocationClient.hasServicesEnabled).not.toHaveBeenCalled();
   release();
 });

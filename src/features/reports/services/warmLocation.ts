@@ -148,3 +148,18 @@ export const warmForegroundLocationClient: ForegroundLocationClient = {
     return { remove: unsubscribe };
   },
 };
+
+// For automatic captures: the session's own start already prompted once, so
+// while a screen holds it these only check, avoiding a second dialog (a second
+// Android permission denial is permanent). Without a session they prompt as before.
+export const warmAutomaticLocationClient: ForegroundLocationClient = {
+  ...warmForegroundLocationClient,
+  async requestForegroundPermission() {
+    if (!warmLocation.owned) return expoForegroundLocationClient.requestForegroundPermission();
+    await warmLocation.settled();
+    return getForegroundPermission();
+  },
+  async hasServicesEnabled() {
+    return warmLocation.owned ? getLocationServicesEnabled() : expoForegroundLocationClient.hasServicesEnabled();
+  },
+};

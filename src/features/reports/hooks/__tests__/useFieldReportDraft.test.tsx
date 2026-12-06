@@ -20,7 +20,7 @@ import {
   useFieldReportForScan,
 } from '@/features/reports/hooks/useFieldReportDraft';
 import { captureGpsLocation } from '@/features/reports/services/captureGpsLocation';
-import { warmLocation } from '@/features/reports/services/warmLocation';
+import { warmAutomaticLocationClient, warmForegroundLocationClient, warmLocation } from '@/features/reports/services/warmLocation';
 
 const DATABASE = {};
 const SCAN_A = '2b4666c0-ad10-4d0d-a233-cf9f8ef73ed2';
@@ -353,6 +353,7 @@ describe('useFieldReportDraft', () => {
     });
 
     expect(result.current.locationServicesDisabled).toBe(true);
+    expect(mockCaptureGpsLocation.mock.calls.at(-1)?.[0]).toBe(warmForegroundLocationClient);
     expect(mockSaveGpsCapture).toHaveBeenCalledWith(
       DATABASE,
       REPORT_A,
@@ -853,6 +854,7 @@ describe('useFieldReportDraft automatic location capture (D5)', () => {
     await waitFor(() =>
       expect(mockCaptureGpsLocation).toHaveBeenCalledTimes(1),
     );
+    expect(mockCaptureGpsLocation.mock.calls[0][0]).toBe(warmAutomaticLocationClient);
     expect(mockSaveGpsCapture).toHaveBeenCalledWith(
       DATABASE,
       REPORT_A,

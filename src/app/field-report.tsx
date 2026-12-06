@@ -1,3 +1,5 @@
+import { useWarmLocation } from '@/features/reports/hooks/useWarmLocation';
+import { LocationAccuracy } from '@/features/reports/components/LocationAccuracy';
 import { DetailRequestCard } from '@/features/reports/components/DetailRequestCard';
 import { Feather } from '@expo/vector-icons';
 import { randomUUID } from 'expo-crypto';
@@ -243,6 +245,7 @@ export type FieldReportScreenProps = {
 };
 
 export default function FieldReportScreen({ initialStep: propsInitialStep }: FieldReportScreenProps = {}) {
+  const warmReading = useWarmLocation();
   const database = useCaneGuardDatabase();
   const theme = useTheme();
   const { showToast } = useToast();
@@ -1456,6 +1459,7 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
           onBackPress={isFinalized ? handleFinalizedBack : handleBack}
           closeTestID="field-report.header-close"
         />
+        <LocationAccuracy reading={warmReading} />
         {report.phase === 'loading' && !report.data ? (
           <View style={styles.centered}>
             <ActivityIndicator

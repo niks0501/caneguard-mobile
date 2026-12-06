@@ -98,6 +98,7 @@ export type GpsCaptureResult =
 
 export interface GpsCaptureOptions {
   timeoutMs?: number;
+  acceptAccuracyMeters?: number;
 }
 
 export async function captureGpsLocation(
@@ -107,7 +108,7 @@ export async function captureGpsLocation(
 ): Promise<GpsCaptureResult> {
   const attemptedAt = now().toISOString();
   const timeoutMs = options.timeoutMs ?? FOREGROUND_GPS_TIMEOUT_MS;
-  const best: BestReading = { closed: false, fallback: null, position: null, stop: null };
+  const best: BestReading = { closed: false, fallback: null, position: null, stop: null, acceptAccuracyMeters: options.acceptAccuracyMeters ?? PREFERRED_GPS_ACCURACY_METERS };
 
   try {
     let position: UsablePosition | null;
@@ -194,6 +195,7 @@ type ForegroundPosition = Awaited<ReturnType<ForegroundLocationClient['getCurren
 type UsablePosition = ForegroundPosition & { accuracy: number };
 
 interface BestReading {
+  acceptAccuracyMeters: number;
   /** Set once the bounded capture ended so abandoned sampling stops. */
   closed: boolean;
   /** Coordinates seen without a reported accuracy; kept only as a last resort. */
@@ -206,7 +208,7 @@ interface BestReading {
 function keepReading(best: BestReading, position: ForegroundPosition): boolean {
   if (isUsableReading(position)) {
     if (!best.position || position.accuracy < best.position.accuracy) best.position = position;
-    return position.accuracy <= PREFERRED_GPS_ACCURACY_METERS;
+    return position.accuracy <= best.acceptAccuracyMeters;
   }
   if (position.accuracy === null && isLocated(position)) best.fallback = position;
   return false;
@@ -214,7 +216,7 @@ function keepReading(best: BestReading, position: ForegroundPosition): boolean {
 
 /**
  * Warm stream: readings arrive as the receiver locks, so a null or errored cold start is simply waited
- * out. Resolves early at the preferred accuracy; otherwise the caller's window decides and the best
+ * out. Resolves early at the selected accuracy; otherwise the caller's window decides and the best
  * reading kept so far is returned. If the stream cannot even start, falls back to one-shot sampling.
  */
 async function streamBestPosition(
@@ -248,7 +250,7 @@ async function streamBestPosition(
 
 /**
  * Best-of sampling: keep the most accurate reading and stop early once one
- * reaches the preferred target. If the bound elapses first, the caller's
+ * reaches the selected target. If the bound elapses first, the caller's
  * timeout returns whatever best reading was kept.
  */
 async function sampleBestPosition(

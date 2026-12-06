@@ -1,3 +1,4 @@
+import { warmForegroundLocationClient } from '@/features/reports/services/warmLocation';
 import { randomUUID } from 'expo-crypto';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -48,7 +49,6 @@ import {
 import { canCompleteFieldValidation } from '@/features/auth/capabilities';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { captureGpsLocation } from '@/features/reports/services/captureGpsLocation';
-import { expoForegroundLocationClient } from '@/features/reports/services/expoForegroundLocationClient';
 import { useSync } from '@/features/sync/hooks/useSync';
 import { subscribeSyncRecords } from '@/features/sync/services/syncEvents';
 
@@ -286,7 +286,7 @@ export function useFieldValidationAssignment(assignmentId: string | null) {
     let createdPhotoUri: string | null = null;
     let completionSaved = false;
     try {
-      const gps = await captureGpsLocation(expoForegroundLocationClient);
+      const gps = await captureGpsLocation(warmForegroundLocationClient, undefined, { acceptAccuracyMeters: 10 });
       let photo: FieldValidationPhotoArtifact | null = null;
       if (input.savedFreshPhoto) {
         photo = input.savedFreshPhoto;

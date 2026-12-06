@@ -1,3 +1,4 @@
+import { warmForegroundLocationClient, warmLocation } from '@/features/reports/services/warmLocation';
 import { canAuthorInspectorWork } from '@/features/auth/capabilities';
 import { AUTHORING_WINDOW_COPY } from '@/constants/copy';
 import { readAuthoringBound } from '@/features/auth/domain/authoringBound';
@@ -38,7 +39,6 @@ import type {
 } from '@/features/reports/domain/fieldReportTypes';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { captureGpsLocation } from '@/features/reports/services/captureGpsLocation';
-import { expoForegroundLocationClient } from '@/features/reports/services/expoForegroundLocationClient';
 import { useSyncRecordsRefresh } from '@/features/sync/hooks/useSyncRecordsRevision';
 
 const FIELD_REPORT_ROLE_ERROR =
@@ -258,6 +258,8 @@ export function useFieldReportDraft(
   const locationAttempt = useRef(0);
   const lastError = useRef<string | null>(null);
   const autoCaptureAttemptedFor = useRef<string | null>(null);
+  const automaticGps = useRef<{ id: string; capturedAt: string } | null>(null);
+  const upgradingGps = useRef(false);
   const refreshGeneration = useRef(0);
   const refreshInput = useRef<{
     canAuthorReports: boolean;
@@ -301,7 +303,7 @@ export function useFieldReportDraft(
       const attemptStartedAt = new Date().toISOString();
       lastError.current = null;
       try {
-        const result = await captureGpsLocation(expoForegroundLocationClient);
+        const result = await captureGpsLocation(warmForegroundLocationClient, undefined, { acceptAccuracyMeters: 10 });
         if (attempt !== locationAttempt.current) {
           // Cancelled, superseded, or the owner changed while the reading ran.
           return null;
@@ -350,6 +352,7 @@ export function useFieldReportDraft(
   );
 
   const invalidateLocationAttempt = useCallback(() => {
+    automaticGps.current = null;
     locationAttempt.current += 1;
     send({ type: 'LOCATE_ENDED' });
   }, [send]);
@@ -365,6 +368,7 @@ export function useFieldReportDraft(
     if (!data || !hasCurrentReport || !user) {
       return null;
     }
+    automaticGps.current = null;
     return runLocationCapture(data);
   }, [getFlow, hasCurrentReport, runLocationCapture, user]);
 
@@ -381,10 +385,42 @@ export function useFieldReportDraft(
         return;
       }
       autoCaptureAttemptedFor.current = report.id;
-      await runLocationCapture(report);
+      const result = await runLocationCapture(report);
+      if (result?.locationSource === 'gps' && result.gpsOutcomeRecordedAt) {
+        automaticGps.current = { id: result.id, capturedAt: result.gpsOutcomeRecordedAt };
+      }
     },
     [runLocationCapture],
   );
+  useEffect(() => warmLocation.subscribe((reading) => {
+    const auto = automaticGps.current;
+    const current = getFlow().data;
+    const fresh = warmLocation.getFresh();
+    if (!reading || !fresh || !auto || !current || !user || upgradingGps.current ||
+        current.id !== auto.id || current.authoringState !== 'draft' || current.locationSource !== 'gps' ||
+        current.gpsOutcomeRecordedAt !== auto.capturedAt || current.gpsAccuracy === null || current.gpsAccuracy <= 5 ||
+        fresh.accuracy === null || !Number.isFinite(fresh.accuracy) || fresh.accuracy < 0 ||
+        fresh.accuracy >= current.gpsAccuracy) return;
+    upgradingGps.current = true;
+    const capturedAt = new Date(fresh.timestamp).toISOString();
+    void saveGpsCapture(database, current.id, user.uuid, {
+      accuracy: fresh.accuracy,
+      latitude: fresh.latitude,
+      longitude: fresh.longitude,
+      capturedAt,
+      expectedAutomaticGpsAt: auto.capturedAt,
+      outcome: fresh.accuracy <= 5 ? 'resolved' : 'low_accuracy',
+      updatedAt: new Date().toISOString(),
+    }).then((saved) => {
+      if (automaticGps.current !== auto || !isCurrentInput()) return;
+      if (saved.gpsOutcomeRecordedAt === capturedAt) automaticGps.current = { id: saved.id, capturedAt };
+      else automaticGps.current = null;
+      send({ type: 'LOCATE_SUCCEEDED', data: saved });
+    }).catch((error: unknown) => {
+      lastError.current = getStorageErrorMessage(toStorageError(error, 'UPDATE_FAILED', 'Saving the GPS result failed.'));
+    }).finally(() => { upgradingGps.current = false; });
+  }), [database, getFlow, isCurrentInput, send, user]);
+
   // Stable handle for `refresh`: the focus effect re-runs when `refresh`
   // changes identity, so the auto-capture callback must not be a direct
   // dependency.
@@ -603,6 +639,7 @@ export function useFieldReportDraft(
         return null;
       }
 
+      automaticGps.current = null;
       locationAttempt.current += 1;
       lastError.current = null;
       try {

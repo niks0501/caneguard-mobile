@@ -17,6 +17,7 @@ import type { FieldSurveyRow } from '@/database/schema';
 import { validateSurveyWaypoints, type SurveyWaypoint } from '@/features/surveys/domain/fieldSurvey';
 import { fetchAssignmentFieldMap } from '@/features/surveys/api/fieldSurveysApi';
 import { captureSurveyWaypoint } from '@/features/surveys/services/captureSurveyWaypoint';
+import { warmLocation } from '@/features/reports/services/warmLocation';
 import { clearReplacedReportSurveys, consumeReplacedReportSurvey } from '@/features/surveys/services/reportSurveyHandoff';
 import { FIELD_SURVEY_SYNC_COPY } from '@/features/sync/utils/syncStatusCopy';
 
@@ -182,6 +183,26 @@ beforeEach(() => {
   mockCaptureWaypoint.mockResolvedValue({ status: 'unavailable' });
   mockUseLocalSearchParams.mockReturnValue({});
   mockFetchAssignmentMap.mockReset();
+});
+
+it('shows the live survey position without adding a point', async () => {
+  const listeners: ((reading: ReturnType<typeof warmLocation.getFresh>) => void)[] = [];
+  const reading = { latitude: 14.0667, longitude: 120.6319, accuracy: 8, timestamp: Date.now() };
+  const subscribe = jest.spyOn(warmLocation, 'subscribe').mockImplementation((listener) => {
+    listeners.push(listener);
+    return () => undefined;
+  });
+  const fresh = jest.spyOn(warmLocation, 'getFresh').mockReturnValue(reading);
+  try {
+    await renderWithGestures(<FieldSurveyScreen />);
+    await act(async () => { listeners.forEach((listener) => listener(reading)); });
+    expect(screen.getByTestId('field-survey.current-position')).toBeTruthy();
+    expect(screen.queryAllByTestId(/^field-survey\.point\./)).toHaveLength(0);
+    expect(mockCaptureWaypoint).not.toHaveBeenCalled();
+  } finally {
+    subscribe.mockRestore();
+    fresh.mockRestore();
+  }
 });
 
 // Intent: "the 72-hour authoring window": finishing a survey locks once the window is exceeded, and still finishes inside it.

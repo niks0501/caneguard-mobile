@@ -302,7 +302,7 @@ export function OnlineMapPicker({
 
   return (
     <View style={[styles.wrapper, fullscreen && styles.wrapperFullscreen]}>
-      <LocationAccuracy />
+      <LocationAccuracy inset={false} />
       <GestureDetector gesture={gesture}>
         <Pressable
           ref={viewportRef}

@@ -12,6 +12,7 @@ import {
 } from '@/features/detection/preprocessing/guardPreprocessLimits';
 import { PreprocessingError } from '@/features/detection/preprocessing/preprocessingErrors';
 import { rgbaToRgb } from '@/features/detection/preprocessing/rgbaToRgb';
+import { prepareNativeGuardPhoto } from '@/features/detection/preprocessing/nativeGuardPhoto';
 
 const [, GUARD_HEIGHT, GUARD_WIDTH] = GUARD_V1.input.shape;
 const MAX_SOURCE_BYTES = 128 * 1024 * 1024;
@@ -329,6 +330,14 @@ export function guardTensorFromRgb(rgb: Uint8Array, width: number, height: numbe
 export async function preprocessGuardImage(sourceUri: string): Promise<ArrayBuffer> {
   if (!sourceUri.trim()) {
     throw new GuardError('GUARD_INPUT_INVALID', 'A source image URI is required for the guard.');
+  }
+  const native = await prepareNativeGuardPhoto(sourceUri);
+  if (native.status === 'too-large') throw tooLarge();
+  if (native.status === 'invalid') {
+    throw new GuardError('GUARD_INPUT_INVALID', `The guard could not decode the photo: ${native.message ?? 'Unknown error'}`);
+  }
+  if (native.status === 'ok') {
+    return guardTensorFromRgb(native.rgb, GUARD_WIDTH, GUARD_HEIGHT);
   }
   const source = await readSourceImage(sourceUri);
   const resized = resizeBilinear(source, GUARD_WIDTH, GUARD_HEIGHT);

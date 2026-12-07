@@ -37,7 +37,17 @@ import { getInferenceErrorMessage } from '@/features/detection/model/inferenceEr
 import { getQualityWarningMessage } from '@/features/detection/validation/assessImageQuality';
 import { returnToTab } from '@/features/navigation/returnToTab';
 import { useTheme } from '@/hooks/use-theme';
+import { withCleanup } from '@/lib/withCleanup';
 import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
+
+const guardOverrideHint = GUARD_COPY.useAnywayHint;
+const guardOverrideLabel = GUARD_COPY.useAnyway;
+const scanOverrideHint = SCAN_CHECK_COPY.useAnywayHint;
+const scanOverrideLabel = SCAN_CHECK_COPY.useAnyway;
+
+function overrideCopy(copy: ReturnType<typeof useFarmerCopy>['imagePreview']) {
+  return { hint: copy.useAnywayHint, label: copy.useAnyway };
+}
 
 export default function SymptomChecklistScreen() {
   const theme = useTheme();
@@ -48,6 +58,7 @@ export default function SymptomChecklistScreen() {
   // reviewed; inspector screens are English throughout.
   const farmerBlock = useFarmerCopy();
   const farmer = farmerBlock.imagePreview;
+  const farmerOverride = overrideCopy(farmer);
   const fc = farmerBlock.checklist;
   const { showToast } = useToast();
   const { state, dispatch } = useScanSession();
@@ -128,7 +139,7 @@ export default function SymptomChecklistScreen() {
     const startingOwner = draft.ownerIdentity;
     setReplacing(true);
     setReplacementNotice(null);
-    try {
+    await withCleanup(async () => {
       const outcome = await pickScanImage(sourceType, {
         followUpOf: state.followUpOf ?? null,
       });
@@ -144,11 +155,11 @@ export default function SymptomChecklistScreen() {
       } else if (outcome.kind === 'error') {
         setReplacementNotice(outcome.message);
       }
-    } finally {
+    }, () => {
       if (isMounted.current) {
         setReplacing(false);
       }
-    }
+    });
   };
 
   // A rejected photo can never pass, so there is no draft to keep: Go to Home
@@ -384,7 +395,7 @@ export default function SymptomChecklistScreen() {
                   {isFarmer ? fc.notSugarcaneTip : GUARD_COPY.rejectedTip}
                 </Text>
                 <Text style={[styles.helperText, { color: theme.textSecondary }]}>
-                  {isFarmer ? fc.notSugarcaneHint : GUARD_COPY.useAnywayHint}
+                  {isFarmer ? fc.notSugarcaneHint : guardOverrideHint}
                 </Text>
                 <AppButton
                   testID="scan.use-anyway"
@@ -392,7 +403,7 @@ export default function SymptomChecklistScreen() {
                   onPress={() => dispatch({ type: 'OVERRIDE_GUARD' })}
                   leadingIcon="check"
                   accessibilityLabel={isFarmer ? fc.notSugarcaneUseAnyway : 'Use this photo anyway'}>
-                  {isFarmer ? fc.notSugarcaneUseAnyway : GUARD_COPY.useAnyway}
+                  {isFarmer ? fc.notSugarcaneUseAnyway : guardOverrideLabel}
                 </AppButton>
                 <AppButton
                   testID="scan.retake-camera"
@@ -450,15 +461,15 @@ export default function SymptomChecklistScreen() {
                       {isFarmer ? fc.failedHint : SCAN_CHECK_COPY.failedHint}
                     </Text>
                     <Text style={[styles.helperText, { color: theme.textSecondary }]}>
-                      {isFarmer ? farmer.useAnywayHint : SCAN_CHECK_COPY.useAnywayHint}
+                      {isFarmer ? farmerOverride.hint : scanOverrideHint}
                     </Text>
                     <AppButton
                       testID="scan.use-photo-anyway"
                       disabled={replacing || isChecking}
                       onPress={() => dispatch({ type: 'OVERRIDE_QUALITY' })}
                       leadingIcon="check"
-                      accessibilityLabel={isFarmer ? farmer.useAnyway : SCAN_CHECK_COPY.useAnyway}>
-                      {isFarmer ? farmer.useAnyway : SCAN_CHECK_COPY.useAnyway}
+                      accessibilityLabel={isFarmer ? farmerOverride.label : scanOverrideLabel}>
+                      {isFarmer ? farmerOverride.label : scanOverrideLabel}
                     </AppButton>
                   </>
                 )}

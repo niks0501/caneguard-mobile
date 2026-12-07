@@ -7,6 +7,7 @@ import { BarangayPicker } from '@/features/reports/components/BarangayPicker';
 import { NASUGBU_BARANGAYS } from '@/features/reports/referenceData/nasugbuSeed';
 import { useHomeBarangay } from '@/features/farmer-care/hooks/useFarmerCare';
 import { useTheme } from '@/hooks/use-theme';
+import { withCleanup } from '@/lib/withCleanup';
 import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
 
 /** Settings, farmer only: the barangay that guidance and questions start from. The farmer's own choice. */
@@ -21,7 +22,7 @@ export function HomeBarangayRow() {
   const change = async (value: string) => {
     if (saving || !value.trim()) return;
     setSaving(true);
-    try {
+    await withCleanup(async () => {
       const outcome = await home.save(value.trim());
       if (outcome === 'invalid') {
         showToast(copy.homeBarangayInvalid, 'error');
@@ -31,9 +32,7 @@ export function HomeBarangayRow() {
           outcome === 'saved' ? 'success' : 'info',
         );
       }
-    } finally {
-      setSaving(false);
-    }
+    }, () => setSaving(false));
   };
 
   return (

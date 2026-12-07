@@ -1,5 +1,5 @@
 import { Feather } from '@expo/vector-icons';
-import { memo, useCallback, useRef, useState, type ComponentProps } from 'react';
+import { memo, useCallback, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import ReanimatedSwipeable, {
   SwipeDirection,
@@ -130,14 +130,16 @@ export const NotificationRow = memo(function NotificationRow({
   // A button that can only end in "not on this phone" is not offered.
   const showPrimary = primary !== null && (hasDetail || destination?.kind !== 'unavailable');
 
-  const items = group ? [group.newest, ...group.others] : [notification];
+  const items = useMemo(
+    () => group ? [group.newest, ...group.others] : [notification],
+    [group, notification],
+  );
   const toggleRead = useCallback(() => {
     if (!rowActions) return;
     if (unread) rowActions.setRead(items.filter((item) => !item.isRead), true);
     else rowActions.setRead([notification], false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rowActions, unread, notification, group]);
-  const archive = useCallback(() => rowActions?.archive(items), [rowActions, notification, group]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [rowActions, unread, notification, items]);
+  const archive = useCallback(() => rowActions?.archive(items), [rowActions, items]);
 
   const readActionLabel = unread ? copy.markRead : copy.markUnread;
   const accessibilityLabel = [

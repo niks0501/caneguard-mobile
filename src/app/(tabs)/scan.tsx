@@ -27,6 +27,7 @@ import type { ScanSourceType } from '@/features/detection/types';
 import { useToast } from '@/components/ui/Toast';
 import { useTheme } from '@/hooks/use-theme';
 import { formatTime } from '@/lib/formatters';
+import { withCleanup, withFailureHandler } from '@/lib/withCleanup';
 import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
 
 type ActiveOperation = ScanSourceType | 'recovery' | null;
@@ -125,7 +126,7 @@ export default function ScanScreen() {
     const startingOwner = draftOwner;
 
     const recoverPendingResult = async () => {
-      try {
+      await withCleanup(() => withFailureHandler(async () => {
         const [pendingResult, pendingLaunch] = await Promise.all([
           ImagePicker.getPendingResultAsync(),
           takePendingPickerSource(),
@@ -155,7 +156,7 @@ export default function ScanScreen() {
             router.push('/symptom-checklist');
           }
         }
-      } catch {
+      }, () => {
         if (isMounted && isOwnerCurrentRef.current(startingOwner)) {
           dispatch({
             type: 'SET_ERROR',
@@ -164,11 +165,11 @@ export default function ScanScreen() {
               : 'An interrupted image selection could not be recovered. Please try again.',
           });
         }
-      } finally {
+      }), () => {
         if (isMounted) {
           setActiveOperation(null);
         }
-      }
+      });
     };
 
     void recoverPendingResult();
@@ -188,20 +189,18 @@ export default function ScanScreen() {
     setCameraPermissionDenied(false);
     setCameraPermissionBlocked(false);
     setActiveOperation(sourceType);
-    let shouldOpenPreview = false;
-
     const outcome = await pickScanImage(sourceType, {
       followUpOf: state.followUpOf ?? null,
     });
 
-    try {
+    const shouldOpenPreview = await withCleanup(async () => {
       // A delayed picker result must never populate another owner's session.
       if (!isOwnerCurrentRef.current(startingOwner)) {
         return;
       }
       if (outcome.kind === 'selected') {
         dispatch({ type: 'SELECT_IMAGE', payload: outcome.image });
-        shouldOpenPreview = true;
+        return true;
       } else if (outcome.kind === 'permission-denied') {
         setCameraPermissionDenied(true);
         setCameraPermissionBlocked(!outcome.canAskAgain);
@@ -227,9 +226,8 @@ export default function ScanScreen() {
             : outcome.message,
         });
       }
-    } finally {
-      setActiveOperation(null);
-    }
+      return false;
+    }, () => setActiveOperation(null));
 
     if (shouldOpenPreview) {
       router.push('/symptom-checklist');

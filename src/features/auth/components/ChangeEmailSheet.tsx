@@ -5,6 +5,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { SheetScreen } from '@/components/ui/SheetScreen';
 import { TextField } from '@/components/ui/TextField';
 import { useToast } from '@/components/ui/Toast';
+import { withCleanup } from '@/lib/withCleanup';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { FARMER_COPY } from '@/constants/copy';
 import { farmerAuthErrorMessage } from '@/features/auth/authErrorCopy';
@@ -49,7 +50,7 @@ export function ChangeEmailSheet() {
     setShowConfirm(false);
     setPending(true);
     setAttempted(true);
-    try {
+    await withCleanup(async () => {
       const changed = await changeEmail({
         currentPassword: emailPassword,
         email: newEmail,
@@ -59,9 +60,7 @@ export function ChangeEmailSheet() {
         showToast(isFarmer ? emailCopy.toast : 'Email updated', 'success');
         router.replace('/login');
       }
-    } finally {
-      setPending(false);
-    }
+    }, () => setPending(false));
   };
 
   if (closed) {

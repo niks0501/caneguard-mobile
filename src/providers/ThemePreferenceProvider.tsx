@@ -9,6 +9,7 @@ import {
 } from 'react';
 
 import { useColorScheme } from '@/hooks/use-color-scheme';
+import { withCleanup, withFailureHandler } from '@/lib/withCleanup';
 
 export type ThemeScheme = 'light' | 'dark';
 
@@ -38,19 +39,19 @@ export function ThemePreferenceProvider({ children }: PropsWithChildren) {
     let isMounted = true;
 
     async function restoreThemePreference() {
-      try {
+      await withCleanup(() => withFailureHandler(async () => {
         const storedScheme = await AsyncStorage.getItem(THEME_STORAGE_KEY);
 
         if (isMounted && isThemeScheme(storedScheme)) {
           setPreferredScheme(storedScheme);
         }
-      } catch (error: unknown) {
+      }, (error: unknown) => {
         console.warn('Unable to restore the saved theme preference.', error);
-      } finally {
+      }), () => {
         if (isMounted) {
           setIsHydrated(true);
         }
-      }
+      });
     }
 
     void restoreThemePreference();

@@ -31,6 +31,7 @@ import { deriveOutboxState } from '@/features/sync/domain/outboxState';
 import { useSync } from '@/features/sync/hooks/useSync';
 import { getDetailResponseStateLabel } from '@/features/sync/utils/syncStatusCopy';
 import { useTheme } from '@/hooks/use-theme';
+import { withCleanup } from '@/lib/withCleanup';
 
 function firstParam(value: string | string[] | undefined): string {
   return (Array.isArray(value) ? value[0] : value) ?? '';
@@ -121,21 +122,21 @@ export function DetailRequestSheet() {
     }
     setSaving(true);
     setSaveError(null);
-    try {
-      const row = await saveDetailResponse(database, {
-        answers,
-        id: randomUUID(),
-        ownerIdentity,
-        request,
-      });
-      setJustSaved(row);
-      // Best effort: offline, the outbox simply keeps it until a connection returns.
-      void syncNow('after-save').catch(() => undefined);
-    } catch {
-      setSaveError(DETAIL_REQUEST_COPY.saveFailed);
-    } finally {
-      setSaving(false);
-    }
+    await withCleanup(async () => {
+      try {
+        const row = await saveDetailResponse(database, {
+          answers,
+          id: randomUUID(),
+          ownerIdentity,
+          request,
+        });
+        setJustSaved(row);
+        // Best effort: offline, the outbox simply keeps it until a connection returns.
+        void syncNow('after-save').catch(() => undefined);
+      } catch {
+        setSaveError(DETAIL_REQUEST_COPY.saveFailed);
+      }
+    }, () => setSaving(false));
   };
 
   return (

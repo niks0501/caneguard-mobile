@@ -13,6 +13,7 @@ import {
 } from '@/features/auth/api/mobileAuthApi';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useTheme } from '@/hooks/use-theme';
+import { withCleanup, withFailureHandler } from '@/lib/withCleanup';
 
 const PASSWORD_MIN_LENGTH = 15;
 const PASSWORD_MAX_LENGTH = 128;
@@ -44,7 +45,7 @@ export default function ResetPasswordScreen() {
     }
     setSubmitting(true);
     setErrorMessage(null);
-    try {
+    await withCleanup(() => withFailureHandler(async () => {
       await resetPassword({ email, password, token });
       const cleared = await clearSessionAfterRemoteRevocation();
       if (!cleared) {
@@ -54,15 +55,13 @@ export default function ResetPasswordScreen() {
         return;
       }
       setUpdated(true);
-    } catch (error: unknown) {
+    }, (error: unknown) => {
       setErrorMessage(
         error instanceof MobileAuthError
           ? error.message
           : 'CaneGuard could not update your password.',
       );
-    } finally {
-      setSubmitting(false);
-    }
+    }), () => setSubmitting(false));
   };
 
   return (

@@ -12,6 +12,7 @@ import {
 } from '@/features/auth/api/mobileAuthApi';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useTheme } from '@/hooks/use-theme';
+import { withCleanup, withFailureHandler } from '@/lib/withCleanup';
 
 export default function ForgotPasswordScreen() {
   const theme = useTheme();
@@ -28,18 +29,16 @@ export default function ForgotPasswordScreen() {
     }
     setSubmitting(true);
     setErrorMessage(null);
-    try {
+    await withCleanup(() => withFailureHandler(async () => {
       await requestPasswordReset(email);
       setSubmitted(true);
-    } catch (error: unknown) {
+    }, (error: unknown) => {
       setErrorMessage(
         error instanceof MobileAuthError
           ? error.message
           : 'CaneGuard could not start account recovery.',
       );
-    } finally {
-      setSubmitting(false);
-    }
+    }), () => setSubmitting(false));
   };
 
   return (

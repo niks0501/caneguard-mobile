@@ -22,6 +22,7 @@ import {
 } from '@/features/detection/constants/modelContract';
 import { InferenceError } from '@/features/detection/model/inferenceErrors';
 import { validateModelContract } from '@/features/detection/model/validateModelContract';
+import { withFailureHandler } from '@/lib/withCleanup';
 
 // Metro resolves bundled non-code assets through a static require, so both
 // artifacts stay bundled; the provider's `modelId` (default `ACTIVE_MODEL_ID`)
@@ -65,8 +66,7 @@ function useTensorflowModelFromAsset(
 
     let cancelled = false;
 
-    const load = async () => {
-      try {
+    const load = () => withFailureHandler(async () => {
         setNativeModel({ model: undefined, state: 'loading' });
         const asset = Asset.fromModule(assetModule);
         await asset.downloadAsync();
@@ -85,7 +85,7 @@ function useTensorflowModelFromAsset(
         if (!cancelled) {
           setNativeModel({ model, state: 'loaded' });
         }
-      } catch (error) {
+      }, (error) => {
         if (!cancelled) {
           setNativeModel({
             model: undefined,
@@ -93,8 +93,7 @@ function useTensorflowModelFromAsset(
             error: error instanceof Error ? error : new Error(String(error)),
           });
         }
-      }
-    };
+      });
 
     void load();
 

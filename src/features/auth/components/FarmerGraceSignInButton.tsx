@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { AppButton } from '@/components/ui/AppButton';
 import { useToast } from '@/components/ui/Toast';
 import { useAuth } from '@/features/auth/hooks/useAuth';
+import { withCleanup, withFailureHandler } from '@/lib/withCleanup';
 import type { FarmerCopyBlock } from '@/constants/copy';
 
 /**
@@ -26,14 +27,10 @@ export function FarmerGraceSignInButton({
   const signIn = async () => {
     if (busy) return;
     setBusy(true);
-    try {
+    await withCleanup(() => withFailureHandler(async () => {
       const { localClearFailed } = await logout();
       if (localClearFailed) showToast(copy.signInFailed, 'error');
-    } catch {
-      showToast(copy.signInFailed, 'error');
-    } finally {
-      setBusy(false);
-    }
+    }, () => showToast(copy.signInFailed, 'error')), () => setBusy(false));
   };
 
   return (

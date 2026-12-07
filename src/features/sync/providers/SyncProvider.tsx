@@ -8,6 +8,7 @@ import {
   useState,
 } from 'react';
 
+import { withCleanup, withFailureHandler } from '@/lib/withCleanup';
 import { useCaneGuardDatabase } from '@/database/DatabaseProvider';
 import { purgeExpiredLocalData } from '@/database/localDataLifecycle';
 import { canAuthorInspectorWork, canCompleteFieldValidation } from '@/features/auth/capabilities';
@@ -394,7 +395,7 @@ export function SyncProvider({ children }: PropsWithChildren) {
           noteRetryHold(retryNotBefore.current - performance.now());
         }
       };
-      try {
+      return withCleanup(() => withFailureHandler(async () => {
         if (!canContinueOfficialRecordSync()) {
           await refreshPendingCount();
           return null;
@@ -510,7 +511,7 @@ export function SyncProvider({ children }: PropsWithChildren) {
           }));
         }
         return { ...result, pendingCount };
-      } catch {
+      }, async () => {
         if (isInitiatingSessionCurrent()) {
           setSyncState((current) => ({
             ...current,
@@ -521,11 +522,11 @@ export function SyncProvider({ children }: PropsWithChildren) {
           await refreshPendingCount();
         }
         return null;
-      } finally {
+      }), () => {
         if (mounted.current && isInitiatingSessionCurrent()) {
           setSyncState((current) => ({ ...current, isSyncing: false }));
         }
-      }
+      });
     },
     [
       authStatus,

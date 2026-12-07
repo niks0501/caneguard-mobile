@@ -6,6 +6,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { SheetScreen } from '@/components/ui/SheetScreen';
 import { TextField } from '@/components/ui/TextField';
 import { useToast } from '@/components/ui/Toast';
+import { withCleanup } from '@/lib/withCleanup';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { FARMER_COPY } from '@/constants/copy';
 import { farmerAuthErrorMessage } from '@/features/auth/authErrorCopy';
@@ -52,7 +53,7 @@ export function EnrollDeviceSheet() {
     setShowConfirm(false);
     setPending(true);
     setAttempted(true);
-    try {
+    await withCleanup(async () => {
       const enrolled = await enrollMobileDevice(enrollmentPassword, deviceName);
       if (enrolled) {
         showToast(isFarmer ? enrollmentCopy.toast : 'Device enrolled', 'success');
@@ -62,9 +63,7 @@ export function EnrollDeviceSheet() {
           pathname: '/account-security',
         });
       }
-    } finally {
-      setPending(false);
-    }
+    }, () => setPending(false));
   };
 
   if (closed) {

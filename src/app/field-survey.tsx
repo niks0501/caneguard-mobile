@@ -5,7 +5,7 @@ import { canAuthorInspectorWork } from '@/features/auth/capabilities';
 import { randomUUID } from 'expo-crypto';
 import { Image as ExpoImage } from 'expo-image';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { Feather } from '@expo/vector-icons';
 import { ActivityIndicator, AppState, BackHandler, type GestureResponderEvent, type HostInstance, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -29,6 +29,7 @@ import { reusableOutlines, waypointsFromOutline, type ReusableOutline } from '@/
 import { distanceToPlotMeters, isAtPlot } from '@/features/surveys/domain/plotLocation';
 import { BrandedScreenHeader } from '@/components/ui/BrandedScreenHeader';
 import { useTheme } from '@/hooks/use-theme';
+import { withCleanup, withFailureHandler, withSyncFailureHandler } from '@/lib/withCleanup';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { EMPTY_DATABASE, useDatabaseState } from '@/database/DatabaseProvider';
 import { useSync } from '@/features/sync/hooks/useSync';
@@ -57,6 +58,7 @@ import { useTileSources } from '@/features/reports/tiles/useTileSources';
 import { isConfirmedZeroSurvey } from '@/features/surveys/domain/attachedBoundary';
 import { describeOutsidePlot, measureAffectedAreas, snapAffectedAreaWaypoints, validateAffectedAreaWaypoints, validateSurveyPolygon, validateSurveyWaypoints, type SurveyPolygon, type SurveyWaypoint } from '@/features/surveys/domain/fieldSurvey';
 import { SubdivisionSvgLayer, SubdivisionTouchLayer } from '@/features/surveys/components/SubdivisionOverlay';
+import { useStableDragCallbacks } from '@/features/surveys/components/useStableDragCallbacks';
 import {
   applySubdivisionSelection,
   applyWholePlotAffected,
@@ -184,18 +186,15 @@ interface PointHandleProps {
 
 // An invisible 44pt touch target over a drawn point: tap selects it, drag moves it.
 function PointHandle(props: PointHandleProps) {
-  const latest = useRef(props);
-  useEffect(() => { latest.current = props; });
   // The gesture is built once so a re-render mid-drag cannot drop it; callbacks read the latest props at call time.
-  /* eslint-disable react-hooks/refs */
+  const { onBegin, onMove, onEnd } = useStableDragCallbacks(props);
   const gesture = useMemo(() => Gesture.Pan()
     .withTestId(`${props.testID}.drag`)
     .runOnJS(true)
     .minDistance(4)
-    .onBegin(() => latest.current.onDragBegin())
-    .onUpdate((event) => latest.current.onDragMove(event.translationX, event.translationY))
-    .onFinalize(() => latest.current.onDragEnd()), [props.testID]);
-  /* eslint-enable react-hooks/refs */
+    .onBegin(onBegin)
+    .onUpdate((event) => onMove(event.translationX, event.translationY))
+    .onFinalize(onEnd), [props.testID, onBegin, onMove, onEnd]);
   return (
     <GestureDetector gesture={gesture}>
       <Pressable
@@ -208,6 +207,58 @@ function PointHandle(props: PointHandleProps) {
       />
     </GestureDetector>
   );
+}
+
+type EditableSurveySet = { ref: (index: number) => PointRef; points: SurveyWaypoint[]; closed: boolean; label: string };
+
+function SurveyHandles({ editableSets, layerPoint, selected, setSelected, insertAfter, beginDrag, dragTo, endDrag, theme }: {
+  editableSets: EditableSurveySet[];
+  layerPoint: (point: MapCoordinate) => { x: number; y: number };
+  selected: PointRef | null;
+  setSelected: Dispatch<SetStateAction<PointRef | null>>;
+  insertAfter: (ref: PointRef, edge: number) => void;
+  beginDrag: (ref: PointRef) => void;
+  dragTo: (x: number, y: number) => void;
+  endDrag: () => void;
+  theme: ReturnType<typeof useTheme>;
+}) {
+  return <>{editableSets.map(({ ref: pointRefAt, points, closed, label }) => (
+    <View key={label} pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+      {Array.from({ length: edgeCount(points.length, closed) }, (_, edge) => {
+        const from = layerPoint(points[edge]);
+        const to = layerPoint(points[(edge + 1) % points.length]);
+        return (
+          <Pressable
+            key={`insert-${edge}`}
+            testID={`field-survey.insert.${label}.${edge}`}
+            accessibilityRole="button"
+            accessibilityLabel={FIELD_SURVEY_COPY.insertHandle(edge + 1)}
+            onPress={() => insertAfter(pointRefAt(edge), edge)}
+            style={[styles.insertHandle, { left: (from.x + to.x) / 2 - 12, top: (from.y + to.y) / 2 - 12, backgroundColor: theme.surfaceElevated, borderColor: theme.primary }]}
+          >
+            <Text style={[styles.insertGlyph, { color: theme.primary }]}>+</Text>
+          </Pressable>
+        );
+      })}
+      {points.map((point, index) => {
+        const at = layerPoint(point);
+        return (
+          <PointHandle
+            key={`point-${index}`}
+            testID={`field-survey.point.${label}.${index}`}
+            accessibilityLabel={FIELD_SURVEY_COPY.pointHandle(index + 1, FIELD_SURVEY_COPY.pointQuality[pointQuality(point)])}
+            left={at.x - HANDLE_SIZE / 2}
+            top={at.y - HANDLE_SIZE / 2}
+            selected={sameRef(selected, pointRefAt(index))}
+            onSelect={() => setSelected((current) => sameRef(current, pointRefAt(index)) ? null : pointRefAt(index))}
+            onDragBegin={() => beginDrag(pointRefAt(index))}
+            onDragMove={dragTo}
+            onDragEnd={endDrag}
+          />
+        );
+      })}
+    </View>
+  ))}</>;
 }
 
 type SaveState = 'saved' | 'unsaved' | 'saving' | 'failed';
@@ -666,31 +717,24 @@ export default function FieldSurveyScreen() {
         setFarmerTruckloadsVersion(previous.farmerReportedTruckloads == null ? null : previous.caneReferenceVersion ?? null);
         setStoredAuthorRole(previous.authorRole);
         setAffectedZeroConfirmed(isConfirmedZeroSurvey(previous));
-        try {
+        withSyncFailureHandler(() => {
           const restoredPlot = finiteWaypoints(JSON.parse(previous.waypointsJson));
           const restoredAreas = JSON.parse(previous.affectedAreaPolygonsJson ?? '[]') as SurveyPolygon[];
-          let restoredWaypoints: SurveyWaypoint[][] = [];
-          try {
-            restoredWaypoints = (JSON.parse(previous.affectedAreaWaypointsJson ?? '[]') as unknown[]).map(finiteWaypoints);
-          } catch {
-            restoredWaypoints = [];
-          }
-          let restoredActive: SurveyWaypoint[] = [];
-          try {
+          const restoredWaypoints = withSyncFailureHandler(
+            () => (JSON.parse(previous.affectedAreaWaypointsJson ?? '[]') as unknown[]).map(finiteWaypoints),
+            () => [],
+          );
+          const restoredActive = withSyncFailureHandler(() => {
             const parsedActive = JSON.parse(previous.activeAffectedWaypointsJson ?? '[]') as SurveyWaypoint[];
-            if (Array.isArray(parsedActive)) restoredActive = finiteWaypoints(parsedActive);
-          } catch {
-            restoredActive = [];
-          }
+            return Array.isArray(parsedActive) ? finiteWaypoints(parsedActive) : [];
+          }, () => []);
           const restored = { waypoints: restoredPlot, affectedAreas: restoredAreas, affectedAreaWaypointSets: restoredWaypoints, affectedWaypoints: restoredActive };
           setShape(restored);
           if (restoredActive.length > 0) setDrawingAffectedArea(true);
           // A resumed boundary opens with its shape on screen, not at the default map position.
           if (layoutRef.current) fitMapToShape(restored, layoutRef.current);
           else fitRequested.current = true;
-        } catch {
-          setShape(EMPTY_SHAPE);
-        }
+        }, () => setShape(EMPTY_SHAPE));
         setSaveState('saved');
         showStoredRow(previous, screenStateForRow(previous));
       } else if (surveyId && forReport) {
@@ -793,10 +837,11 @@ export default function FieldSurveyScreen() {
     return { ok: true, shape: next };
   }
 
-  function addOrMovePoint(latitude: number, longitude: number, source: 'map' | 'gps', accuracyMeters: number | null, capturedAt = new Date().toISOString()) {
+  function addOrMovePoint(latitude: number, longitude: number, source: 'map' | 'gps', accuracyMeters: number | null, capturedAt?: string) {
+    const captureTime = capturedAt === undefined ? new Date().toISOString() : capturedAt;
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
     if (controlsLocked) return;
-    const applied = applyCapturedWaypoint(captureTargetForNewPoint(), { latitude, longitude, source, accuracyMeters, capturedAt });
+    const applied = applyCapturedWaypoint(captureTargetForNewPoint(), { latitude, longitude, source, accuracyMeters, capturedAt: captureTime });
     if (!applied.ok) return;
     setSelected(null);
     setFieldErrors({});
@@ -1202,7 +1247,7 @@ export default function FieldSurveyScreen() {
     if (controlsLocked || subdividing) return;
     const target = captureTargetForNewPoint();
     setGpsBusy(true);
-    try {
+    await withCleanup(() => withFailureHandler(async () => {
       const result = await captureSurveyWaypoint(warmForegroundLocationClient);
       if (result.status !== 'captured') {
         setSyncMessage(captureFailureMessage(result.status));
@@ -1215,18 +1260,14 @@ export default function FieldSurveyScreen() {
       if (!target.affectedArea) setFieldErrors({});
       setCenter({ latitude: result.waypoint.latitude, longitude: result.waypoint.longitude });
       setSyncMessage(captureSuccessMessage(result.waypoint.accuracyMeters));
-    } catch {
-      setSyncMessage(FIELD_SURVEY_COPY.gpsUnavailable);
-    } finally {
-      setGpsBusy(false);
-    }
+    }, () => setSyncMessage(FIELD_SURVEY_COPY.gpsUnavailable)), () => setGpsBusy(false));
   }
 
   // Moves the map to the phone's position without adding a point.
   async function goToMyLocation() {
     if (locating) return;
     setLocating(true);
-    try {
+    await withCleanup(() => withFailureHandler(async () => {
       const result = await captureSurveyWaypoint(warmForegroundLocationClient);
       if (result.status !== 'captured') {
         setSyncMessage(captureFailureMessage(result.status));
@@ -1235,11 +1276,7 @@ export default function FieldSurveyScreen() {
       const here = { latitude: result.waypoint.latitude, longitude: result.waypoint.longitude };
       setMyLocation(here);
       setCenter(here);
-    } catch {
-      setSyncMessage(FIELD_SURVEY_COPY.gpsUnavailable);
-    } finally {
-      setLocating(false);
-    }
+    }, () => setSyncMessage(FIELD_SURVEY_COPY.gpsUnavailable)), () => setLocating(false));
   }
 
   function handleWalkFix(fix: WalkFix) {
@@ -1373,6 +1410,40 @@ export default function FieldSurveyScreen() {
     return segment.length - tidy.length;
   }
 
+  // Closes the open affected boundary into a measured area. Reads the live shape, not render state, so a walk that
+  // has just added its last point can close in the same tick. Returns an error message, or null once closed.
+  function closeAffectedArea(): string | null {
+    const current = shapeRef.current;
+    const plot = validateSurveyWaypoints(current.waypoints);
+    if (!plot.valid) return plot.error.code === 'TOO_FEW_VERTICES' ? FIELD_SURVEY_COPY.plotRequiredForAffected : plot.error.message;
+    const snappedWaypoints = snapAffectedAreaWaypoints(plot.polygon, current.affectedWaypoints);
+    const candidate = validateSurveyWaypoints(snappedWaypoints);
+    if (!candidate.valid) return candidate.error.message;
+    const result = measureAffectedAreas(plot.polygon, [candidate.polygon]);
+    if (!result.valid) {
+      if (result.error.code === 'OUTSIDE_PLOT') {
+        const outside = describeOutsidePlot(plot.polygon, snappedWaypoints);
+        if (outside) return FIELD_SURVEY_COPY.affectedAreaOutsidePlot(outside.count, outside.maxMeters);
+      }
+      return result.error.message;
+    }
+    const nextAreas = [...current.affectedAreas, candidate.polygon];
+    const nextSets = [...current.affectedAreaWaypointSets, snappedWaypoints];
+    const provenanceCheck = validateAffectedAreaWaypoints(nextAreas, nextSets);
+    if (!provenanceCheck.valid) return provenanceCheck.error.message;
+    const combined = measureAffectedAreas(plot.polygon, nextAreas);
+    if (!combined.valid) return combined.error.message;
+    stopWalk();
+    commitShape({
+      ...current,
+      affectedAreas: nextAreas,
+      affectedAreaWaypointSets: nextSets,
+      affectedWaypoints: [],
+    });
+    setSelected(null);
+    return null;
+  }
+
   // Stopping on purpose: add where the walker stood, tidy the straight edges, then say what was kept.
   function endWalkOnPurpose(finished: boolean) {
     const walk = walkRef.current;
@@ -1469,7 +1540,7 @@ export default function FieldSurveyScreen() {
     setWalking(true);
     setGpsBusy(true);
     setWalkNotice(FIELD_SURVEY_COPY.walkStarting);
-    try {
+    await withCleanup(async () => {
       const result = await startWalk(
         expoWalkLocationClient,
         (fix) => walkFixHandlerRef.current(fix),
@@ -1510,16 +1581,14 @@ export default function FieldSurveyScreen() {
       // Until the first usable reading the walker stands still at the starting corner.
       setSyncMessage(FIELD_SURVEY_COPY.walkLocking);
       setWalkNotice(FIELD_SURVEY_COPY.walkLocking);
-    } finally {
-      setGpsBusy(false);
-    }
+    }, () => setGpsBusy(false));
   }
 
   async function recaptureWorstPoint(point: SurveyWaypoint) {
     if (controlsLocked) return;
     const target: WaypointCaptureTarget = { affectedArea: false, areaCount: shapeRef.current.affectedAreas.length, replace: point };
     setGpsBusy(true);
-    try {
+    await withCleanup(() => withFailureHandler(async () => {
       const result = await captureSurveyWaypoint(warmForegroundLocationClient);
       if (result.status !== 'captured') {
         setSyncMessage(captureFailureMessage(result.status));
@@ -1530,11 +1599,7 @@ export default function FieldSurveyScreen() {
       const applied = applyCapturedWaypoint(target, result.waypoint);
       if (!applied.ok) return;
       setSyncMessage(captureSuccessMessage(result.waypoint.accuracyMeters));
-    } catch {
-      setSyncMessage(FIELD_SURVEY_COPY.gpsUnavailable);
-    } finally {
-      setGpsBusy(false);
-    }
+    }, () => setSyncMessage(FIELD_SURVEY_COPY.gpsUnavailable)), () => setGpsBusy(false));
   }
 
   async function saveAndSync() {
@@ -1567,12 +1632,14 @@ export default function FieldSurveyScreen() {
       setSyncMessage(AUTHORING_WINDOW_COPY.ended);
       return;
     }
-    try {
+    const pendingSaved = withSyncFailureHandler(() => {
       markFieldSurveyPending(database, clientUuid, session.user.uuid, districtCode, validation.polygon, validation.areaSqm, waypoints.at(-1)?.capturedAt ?? new Date().toISOString(), affectedAreas, affectedMeasurement.areaSqm, affectedAreaWaypointSets, provenance ?? null);
-    } catch (error: unknown) {
+      return true;
+    }, (error: unknown) => {
       setSyncMessage(error instanceof Error ? error.message : FIELD_SURVEY_COPY.saveFailed);
-      return;
-    }
+      return false;
+    });
+    if (!pendingSaved) return;
     setSyncMessage(null);
     setScreenState({ mode: 'sending', boundary: 'sending' });
     let result: Awaited<ReturnType<typeof syncNow>> = null;
@@ -1589,40 +1656,6 @@ export default function FieldSurveyScreen() {
     else if (failure) setSyncMessage(failure);
     else if (result?.authRequired) setSyncMessage(FIELD_SURVEY_SYNC_COPY.signInRequired);
     else if (isOnline === false && next.mode === 'waiting_to_send') setSyncMessage(FIELD_SURVEY_SYNC_COPY.offline);
-  }
-
-  // Closes the open affected boundary into a measured area. Reads the live shape, not render state, so a walk that
-  // has just added its last point can close in the same tick. Returns an error message, or null once closed.
-  function closeAffectedArea(): string | null {
-    const current = shapeRef.current;
-    const plot = validateSurveyWaypoints(current.waypoints);
-    if (!plot.valid) return plot.error.code === 'TOO_FEW_VERTICES' ? FIELD_SURVEY_COPY.plotRequiredForAffected : plot.error.message;
-    const snappedWaypoints = snapAffectedAreaWaypoints(plot.polygon, current.affectedWaypoints);
-    const candidate = validateSurveyWaypoints(snappedWaypoints);
-    if (!candidate.valid) return candidate.error.message;
-    const result = measureAffectedAreas(plot.polygon, [candidate.polygon]);
-    if (!result.valid) {
-      if (result.error.code === 'OUTSIDE_PLOT') {
-        const outside = describeOutsidePlot(plot.polygon, snappedWaypoints);
-        if (outside) return FIELD_SURVEY_COPY.affectedAreaOutsidePlot(outside.count, outside.maxMeters);
-      }
-      return result.error.message;
-    }
-    const nextAreas = [...current.affectedAreas, candidate.polygon];
-    const nextSets = [...current.affectedAreaWaypointSets, snappedWaypoints];
-    const provenanceCheck = validateAffectedAreaWaypoints(nextAreas, nextSets);
-    if (!provenanceCheck.valid) return provenanceCheck.error.message;
-    const combined = measureAffectedAreas(plot.polygon, nextAreas);
-    if (!combined.valid) return combined.error.message;
-    stopWalk();
-    commitShape({
-      ...current,
-      affectedAreas: nextAreas,
-      affectedAreaWaypointSets: nextSets,
-      affectedWaypoints: [],
-    });
-    setSelected(null);
-    return null;
   }
 
   function finishAffectedArea() {
@@ -1701,29 +1734,30 @@ export default function FieldSurveyScreen() {
     });
   }, [canAuthorSurvey, mode, outlineFrom, session?.token]);
   // The inspector's own earlier maps, offered while this plot is still empty.
+  const outlineOwnerUuid = session?.user.uuid;
   const earlierOutlines = useMemo<ReusableOutline[]>(() => {
-    if (!database || !session?.user.uuid || waypoints.length > 0) return [];
+    if (!database || !outlineOwnerUuid || waypoints.length > 0) return [];
     try {
-      return reusableOutlines(listEarlierMapRows(database, session.user.uuid), clientUuid);
+      return reusableOutlines(listEarlierMapRows(database, outlineOwnerUuid), clientUuid);
     } catch {
       return [];
     }
-  }, [clientUuid, database, session?.user.uuid, waypoints.length]);
+  }, [clientUuid, database, outlineOwnerUuid, waypoints.length]);
 
   // Other saved plots, read from local storage only, drawn faintly for context while surveying.
   const [savedPlotSources, setSavedPlotSources] = useState<ReusableOutline[]>([]);
   // Read again whenever the screen regains focus, so plots saved elsewhere appear without reopening.
   useFocusEffect(useCallback(() => {
-    if (!database || !session?.user.uuid) {
+    if (!database || !outlineOwnerUuid) {
       setSavedPlotSources([]);
       return;
     }
     try {
-      setSavedPlotSources(reusableOutlines(listEarlierMapRows(database, session.user.uuid, SAVED_PLOT_OUTLINE_LIMIT), clientUuid, Number.MAX_SAFE_INTEGER));
+      setSavedPlotSources(reusableOutlines(listEarlierMapRows(database, outlineOwnerUuid, SAVED_PLOT_OUTLINE_LIMIT), clientUuid, Number.MAX_SAFE_INTEGER));
     } catch {
       setSavedPlotSources([]);
     }
-  }, [clientUuid, database, session?.user.uuid]));
+  }, [clientUuid, database, outlineOwnerUuid]));
   const savedPlotOutlines = useMemo(
     () => nearbySavedOutlines(savedPlotSources, clientUuid, visibleBounds(center, zoom, viewport.width + SURVEY_MAP_OVERSCAN * 2, viewport.height + SURVEY_MAP_OVERSCAN * 2)),
     [center, clientUuid, savedPlotSources, viewport.height, viewport.width, zoom],
@@ -1840,7 +1874,7 @@ export default function FieldSurveyScreen() {
   // Touch targets live in the map layer so they follow the map while it is dragged.
   // Mount only the active drawing target's handles (plus any deliberately selected finished area)
   // so Whole plot vertices and "+" edge inserts cannot be dragged or inserted while drawing Affected areas.
-  const editableSets: { ref: (index: number) => PointRef; points: SurveyWaypoint[]; closed: boolean; label: string }[] = [
+  const editableSets: EditableSurveySet[] = [
     ...(drawingAffectedArea
       ? [{ ref: (index: number): PointRef => ({ set: 'active', index }), points: affectedWaypoints, closed: false, label: 'active' }]
       : [{ ref: (index: number): PointRef => ({ set: 'plot', index }), points: waypoints, closed: true, label: 'plot' }]),
@@ -1848,43 +1882,6 @@ export default function FieldSurveyScreen() {
       ? [{ ref: (index: number): PointRef => ({ set: 'area', area: selectedArea, index }), points: affectedAreaWaypointSets[selectedArea], closed: true, label: `area-${selectedArea}` }]
       : []),
   ];
-  const handles = editableSets.map(({ ref: pointRefAt, points, closed, label }) => (
-    <View key={label} pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-      {Array.from({ length: edgeCount(points.length, closed) }, (_, edge) => {
-        const from = layerPoint(points[edge]);
-        const to = layerPoint(points[(edge + 1) % points.length]);
-        return (
-          <Pressable
-            key={`insert-${edge}`}
-            testID={`field-survey.insert.${label}.${edge}`}
-            accessibilityRole="button"
-            accessibilityLabel={FIELD_SURVEY_COPY.insertHandle(edge + 1)}
-            onPress={() => insertAfter(pointRefAt(edge), edge)}
-            style={[styles.insertHandle, { left: (from.x + to.x) / 2 - 12, top: (from.y + to.y) / 2 - 12, backgroundColor: theme.surfaceElevated, borderColor: theme.primary }]}
-          >
-            <Text style={[styles.insertGlyph, { color: theme.primary }]}>+</Text>
-          </Pressable>
-        );
-      })}
-      {points.map((point, index) => {
-        const at = layerPoint(point);
-        return (
-          <PointHandle
-            key={`point-${index}`}
-            testID={`field-survey.point.${label}.${index}`}
-            accessibilityLabel={FIELD_SURVEY_COPY.pointHandle(index + 1, FIELD_SURVEY_COPY.pointQuality[pointQuality(point)])}
-            left={at.x - HANDLE_SIZE / 2}
-            top={at.y - HANDLE_SIZE / 2}
-            selected={sameRef(selected, pointRefAt(index))}
-            onSelect={() => setSelected((current) => sameRef(current, pointRefAt(index)) ? null : pointRefAt(index))}
-            onDragBegin={() => beginDrag(pointRefAt(index))}
-            onDragMove={dragTo}
-            onDragEnd={endDrag}
-          />
-        );
-      })}
-    </View>
-  ));
   const areaChips = affectedAreas.map((area, index) => {
     const centroid = area.coordinates[0].slice(0, -1).reduce((sum, [longitude, latitude]) => ({ longitude: sum.longitude + longitude, latitude: sum.latitude + latitude }), { longitude: 0, latitude: 0 });
     const count = Math.max(1, area.coordinates[0].length - 1);
@@ -2111,7 +2108,7 @@ export default function FieldSurveyScreen() {
               return <Circle testID="field-survey.current-position" cx={at.x} cy={at.y} r={8} fill={theme.info} stroke="white" strokeWidth={3} />;
             })() : null}
           </Svg>
-          {controlsLocked || walking || subdividing ? null : handles}
+          {controlsLocked || walking || subdividing ? null : <SurveyHandles editableSets={editableSets} layerPoint={layerPoint} selected={selected} setSelected={setSelected} insertAfter={insertAfter} beginDrag={beginDrag} dragTo={dragTo} endDrag={endDrag} theme={theme} />}
           {controlsLocked || subdividing ? null : areaChips.map(({ index, at }) => (
             <Pressable key={`area-chip-${index}`} testID={`field-survey.area-chip.${index}`} disabled={editLocked} accessibilityRole="button" accessibilityState={{ selected: selectedArea === index, disabled: editLocked }} accessibilityLabel={FIELD_SURVEY_COPY.affectedAreaChip(index + 1, areaSqm(index))} onPress={() => { setSelectedArea((current) => current === index ? null : index); setSelected(null); }} style={[styles.areaChip, { left: at.x - 16, top: at.y - 12, backgroundColor: selectedArea === index ? theme.warning : theme.surfaceElevated, borderColor: validityMarks.outsideAreas.includes(index) ? theme.danger : theme.warning }]}>
               <Text style={[styles.areaChipText, { color: selectedArea === index ? 'white' : theme.text }]}>A{index + 1}</Text>

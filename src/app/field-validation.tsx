@@ -51,6 +51,7 @@ import { useFieldValidationAssignment } from '@/features/assignments/hooks/useFi
 import type { FieldValidationPhotoArtifact } from '@/features/assignments/services/fieldValidationPhotoStorage';
 import { deleteFieldValidationPhoto } from '@/features/assignments/services/fieldValidationPhotoStorage';
 import { useToast } from '@/components/ui/Toast';
+import { withFailureHandler } from '@/lib/withCleanup';
 import { useTheme } from '@/hooks/use-theme';
 import { formatDateKey, formatDateTime, formatTime } from '@/lib/formatters';
 
@@ -162,8 +163,7 @@ export default function FieldValidationScreen() {
     saveDraftCheckpoint,
   ]);
 
-  const pickAerialPhoto = async () => {
-    try {
+  const pickAerialPhoto = () => withFailureHandler(async () => {
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsEditing: false,
@@ -186,14 +186,13 @@ export default function FieldValidationScreen() {
           : 'Drone photo saved on this device · sends when online',
         'success',
       );
-    } catch {
+    }, () => {
       showToast('Could not open drone photos from gallery', 'error');
-    }
-  };
+    });
 
   const capturePhoto = async () => {
     setFieldError(null);
-    try {
+    await withFailureHandler(async () => {
       const permission = await ImagePicker.requestCameraPermissionsAsync();
       if (!permission.granted) {
         const msg = 'Camera access was not granted. You can complete the visit without a fresh photo.';
@@ -233,11 +232,11 @@ export default function FieldValidationScreen() {
       }
       setPhoto({ artifact, asset, uri: artifact.uri });
       showToast('Photo attached and saved on this device', 'success');
-    } catch {
+    }, () => {
       const msg = 'The camera could not be opened. You can complete the visit without a fresh photo.';
       setFieldError(msg);
       showToast('Camera could not be opened', 'error');
-    }
+    });
   };
 
   const removePhoto = () => {
@@ -292,7 +291,7 @@ export default function FieldValidationScreen() {
       return;
     }
     photoAttempt.current += 1;
-    try {
+    await withFailureHandler(async () => {
       const result = await state.complete({
         fieldObservation: observation,
         fieldFinding: finding,
@@ -307,9 +306,9 @@ export default function FieldValidationScreen() {
       } else {
         showToast(state.errorMessage || 'Could not save visit — please try again', 'error');
       }
-    } catch {
+    }, () => {
       showToast('Could not save visit — please try again', 'error');
-    }
+    });
   };
 
   if (!state.canComplete) {

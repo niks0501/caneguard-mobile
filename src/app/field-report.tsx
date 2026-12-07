@@ -32,6 +32,7 @@ import { getSyncPresentation } from '@/components/ui/RecordCard';
 import { Row } from '@/components/ui/Row';
 import { TextField } from '@/components/ui/TextField';
 import { useToast } from '@/components/ui/Toast';
+import { withCleanup, withFailureHandler } from '@/lib/withCleanup';
 import {
   ComponentTokens,
   Layout,
@@ -849,12 +850,12 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
           : surveys,
       );
       let attached: FieldSurveyRow | null = null;
-      try {
-        attached = attachedSurveyUuid
-          ? findOwnedFieldSurvey(database, attachedSurveyUuid, user.uuid)
-          : null;
-      } catch {
-        attached = null;
+      if (attachedSurveyUuid) {
+        try {
+          attached = findOwnedFieldSurvey(database, attachedSurveyUuid, user.uuid);
+        } catch {
+          attached = null;
+        }
       }
       setAttachedSurvey((current) => (sameSurveyRow(current, attached) ? current : attached));
       setSurveyReadFor(attachedSurveyUuid);
@@ -1082,10 +1083,9 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
     }
   };
 
-  const finalizeAndSync = async (
+  const finalizeAndSync = (
     values: FinalizeFieldReportFormValues,
-  ): Promise<'finalized' | 'busy' | 'failed'> => {
-    try {
+  ): Promise<'finalized' | 'busy' | 'failed'> => withCleanup(() => withFailureHandler(async () => {
       const outcome = await report.finalizeWithOutcome(values);
       if (outcome.status === 'finalized') {
         clearFormCheckpoint();
@@ -1108,14 +1108,13 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
         'error',
       );
       return 'failed';
-    } catch {
+    }, () => {
       showToast('Could not finalize report — please try again', 'error');
       return 'failed';
-    } finally {
-      // Never leave the flow parked on `sending` if the hand-off threw.
-      report.endSending();
-    }
-  };
+    }), () => {
+    // Never leave the flow parked on `sending` if the hand-off threw.
+    report.endSending();
+  });
 
   const retrySync = async () => {
     if (!report.data || retrying) {
@@ -1128,7 +1127,7 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
     setRetryError(null);
     setRetryOutcome(null);
     setRetryDetail(null);
-    try {
+    await withCleanup(() => withFailureHandler(async () => {
       const result = await sync.retryReport(targetReportId);
       const refreshed = await report.refresh();
       // The confirmation belongs to this report: another report syncing in the
@@ -1157,7 +1156,7 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
             ? 'info'
             : 'error',
       );
-    } catch (error: unknown) {
+    }, (error: unknown) => {
       setRetryError(
         getStorageErrorMessage(
           toStorageError(
@@ -1168,9 +1167,7 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
         ),
       );
       showToast('Could not send — will try again', 'error');
-    } finally {
-      setRetrying(false);
-    }
+    }), () => setRetrying(false));
   };
 
   const shareSupportReference = async (fieldReport: FieldReport) => {

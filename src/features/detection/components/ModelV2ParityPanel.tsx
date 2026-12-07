@@ -19,6 +19,7 @@ import {
 import { createInputTensor } from '@/features/detection/preprocessing/createInputTensor';
 import { decodePng } from '@/features/detection/preprocessing/decodePng';
 import { useTheme } from '@/hooks/use-theme';
+import { withFailureHandler } from '@/lib/withCleanup';
 
 const MANIFEST = require('../../../../dev-assets/model-fixtures/v2-parity/manifest.json') as V2ParityManifest;
 const FIXTURES: Record<string, number> = {
@@ -68,8 +69,7 @@ function ParityRunner() {
     }
 
     let cancelled = false;
-    const run = async () => {
-      try {
+    const run = () => withFailureHandler(async () => {
         const results: V2ParityResult[] = [];
         for (const example of MANIFEST.examples) {
           const asset = Asset.fromModule(FIXTURES[example.image_id]);
@@ -96,15 +96,14 @@ function ParityRunner() {
             manifestShaMatches: manifestMatchesModel(MANIFEST),
           });
         }
-      } catch (error) {
+      }, (error) => {
         if (!cancelled) {
           setPanel({
             state: 'error',
             message: error instanceof Error ? error.message : String(error),
           });
         }
-      }
-    };
+      });
     void run();
     return () => {
       cancelled = true;

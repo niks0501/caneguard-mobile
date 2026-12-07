@@ -53,6 +53,10 @@ export const ScanSessionContext = createContext<ScanSessionContextValue | null>(
 
 let nextSessionOwnerId = 0;
 
+function nextScanSessionIdentity() {
+  return `scan-session-${++nextSessionOwnerId}`;
+}
+
 /** Honest recovery state for the in-progress scan draft. */
 export type ScanDraftStatus = 'idle' | 'saving' | 'saved' | 'failed';
 
@@ -199,7 +203,7 @@ function ScanSessionOwner({
   const finalized = useRef(false);
   const sessionGeneration = useRef(0);
   const [sessionGenerationValue, setSessionGenerationValue] = useState(0);
-  const [sessionIdentity] = useState(() => `scan-session-${++nextSessionOwnerId}`);
+  const [sessionIdentity] = useState(nextScanSessionIdentity);
 
   useEffect(() => () => clearScanAnalysisWork(sessionIdentity), [sessionIdentity]);
 

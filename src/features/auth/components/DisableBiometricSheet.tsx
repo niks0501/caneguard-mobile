@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { SheetScreen } from '@/components/ui/SheetScreen';
 import { TextField } from '@/components/ui/TextField';
 import { useToast } from '@/components/ui/Toast';
+import { withCleanup } from '@/lib/withCleanup';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { FARMER_COPY, getOfflineUnlockCopy } from '@/constants/copy';
 import { farmerAuthErrorMessage } from '@/features/auth/authErrorCopy';
@@ -49,16 +50,14 @@ export function DisableBiometricSheet() {
     }
     setPending(true);
     setAttempted(true);
-    try {
+    await withCleanup(async () => {
       const disabled = await disableBiometric(disablePassword);
       if (disabled) {
         setClosed(true);
         showToast(unlockCopy.disableToast, 'info');
         router.replace('/login');
       }
-    } finally {
-      setPending(false);
-    }
+    }, () => setPending(false));
   };
 
   if (closed) {

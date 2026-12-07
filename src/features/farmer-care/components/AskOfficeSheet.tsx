@@ -19,6 +19,7 @@ import {
 } from '@/features/farmer-care/hooks/useFarmerCare';
 import { useScanRecordDetails } from '@/features/records/hooks/useRecords';
 import { useTheme } from '@/hooks/use-theme';
+import { withCleanup, withFailureHandler } from '@/lib/withCleanup';
 import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
 
 /**
@@ -51,11 +52,12 @@ export function AskOfficeSheet() {
 
   const submit = async () => {
     if (!ready || !ownerIdentity || !scanId || !scan.data) return;
+    const scanData = scan.data;
     setPending(true);
     setErrorMessage(null);
-    try {
-      const label = (FARMER_AI_LABELS as readonly string[]).includes(scan.data.predictedLabel)
-        ? scan.data.predictedLabel
+    await withCleanup(() => withFailureHandler(async () => {
+      const label = (FARMER_AI_LABELS as readonly string[]).includes(scanData.predictedLabel)
+        ? scanData.predictedLabel
         : null;
       const { created } = enqueueFarmerInquiry(database, {
         id: randomUUID(),
@@ -65,7 +67,7 @@ export function AskOfficeSheet() {
         landmark: landmark.trim() || null,
         concern,
         aiLabel: label,
-        aiConfidencePercent: label ? Math.round(Math.min(1, Math.max(0, scan.data.confidence)) * 100) : null,
+        aiConfidencePercent: label ? Math.round(Math.min(1, Math.max(0, scanData.confidence)) * 100) : null,
         createdAt: new Date().toISOString(),
       });
       // Save the home barangay before syncing so PATCH /profile and GET /advisories never race.
@@ -81,11 +83,7 @@ export function AskOfficeSheet() {
         'success',
       );
       router.back();
-    } catch {
-      setErrorMessage(copy.saveFailed);
-    } finally {
-      setPending(false);
-    }
+    }, () => setErrorMessage(copy.saveFailed)), () => setPending(false));
   };
 
   return (

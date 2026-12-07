@@ -47,6 +47,7 @@ import { WhatNowCard } from '@/features/records/components/WhatNowCard';
 import { SavedScanCard } from '@/features/records/components/ScanCard';
 import { useSaveCompletedScan } from '@/features/records/hooks/useSaveCompletedScan';
 import { useToast } from '@/components/ui/Toast';
+import { withCleanup } from '@/lib/withCleanup';
 import { useTheme } from '@/hooks/use-theme';
 import { FarmerAskOffice } from '@/features/farmer-care/components/FarmerAskOffice';
 import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
@@ -151,7 +152,7 @@ export default function AnalysisResultScreen() {
     }
     setShowCancelConfirm(false);
     setKeepingDraft(true);
-    try {
+    await withCleanup(async () => {
       const saved = await persistScanForOutcome();
       if (!saved) {
         // A null result is a failure or busy, never success: keep the entered
@@ -167,9 +168,7 @@ export default function AnalysisResultScreen() {
       showToast(isFarmer ? rc.saved : 'Scan saved', 'success');
       dispatch({ type: 'RESET_SCAN' });
       returnToTab('/home');
-    } finally {
-      setKeepingDraft(false);
-    }
+    }, () => setKeepingDraft(false));
   };
 
   const handleDiscardDraft = async () => {

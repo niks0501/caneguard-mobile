@@ -19,7 +19,7 @@ const migrationFs: TileDirectoryFs = {
   exists: (dir, name) => (name ? new File(dir, name).exists : new Directory(dir).exists),
   list: (dir) => new Directory(dir).list().map((item) => item.name),
   move: (from, to, name) => {
-    new File(from, name).move(new File(to, name));
+    new File(from, name).moveSync(new File(to, name));
   },
   removeDirectory: (dir) => {
     new Directory(dir).delete();

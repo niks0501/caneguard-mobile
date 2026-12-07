@@ -37,10 +37,6 @@ import { useTheme } from '@/hooks/use-theme';
 // honored by construction. Shape rule: xl radii on surfaces, input-token
 // radii on fields, full-pill medallion only. Offline: bundled logo asset.
 
-function passwordSwitchLabel(copy: { usePasswordInstead: string }): string {
-  return copy.usePasswordInstead;
-}
-
 export default function LoginScreen() {
   const theme = useTheme();
   const colorScheme = useColorScheme();
@@ -199,7 +195,7 @@ export default function LoginScreen() {
                       testID="auth.app-pin-use-password"
                       variant="text"
                       onPress={() => setShowPasswordForm(true)}>
-                      {passwordSwitchLabel(pinCopy)}
+                      {pinCopy.passwordInstead}
                     </AppButton>
                   </View>
                 </>

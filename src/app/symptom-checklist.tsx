@@ -40,15 +40,6 @@ import { useTheme } from '@/hooks/use-theme';
 import { withCleanup } from '@/lib/withCleanup';
 import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
 
-const guardOverrideHint = GUARD_COPY.useAnywayHint;
-const guardOverrideLabel = GUARD_COPY.useAnyway;
-const scanOverrideHint = SCAN_CHECK_COPY.useAnywayHint;
-const scanOverrideLabel = SCAN_CHECK_COPY.useAnyway;
-
-function overrideCopy(copy: ReturnType<typeof useFarmerCopy>['imagePreview']) {
-  return { hint: copy.useAnywayHint, label: copy.useAnyway };
-}
-
 export default function SymptomChecklistScreen() {
   const theme = useTheme();
   const { user } = useAuth();
@@ -58,7 +49,6 @@ export default function SymptomChecklistScreen() {
   // reviewed; inspector screens are English throughout.
   const farmerBlock = useFarmerCopy();
   const farmer = farmerBlock.imagePreview;
-  const farmerOverride = overrideCopy(farmer);
   const fc = farmerBlock.checklist;
   const { showToast } = useToast();
   const { state, dispatch } = useScanSession();
@@ -395,7 +385,7 @@ export default function SymptomChecklistScreen() {
                   {isFarmer ? fc.notSugarcaneTip : GUARD_COPY.rejectedTip}
                 </Text>
                 <Text style={[styles.helperText, { color: theme.textSecondary }]}>
-                  {isFarmer ? fc.notSugarcaneHint : guardOverrideHint}
+                  {isFarmer ? fc.notSugarcaneHint : GUARD_COPY.proceedAnywayHint}
                 </Text>
                 <AppButton
                   testID="scan.use-anyway"
@@ -403,7 +393,7 @@ export default function SymptomChecklistScreen() {
                   onPress={() => dispatch({ type: 'OVERRIDE_GUARD' })}
                   leadingIcon="check"
                   accessibilityLabel={isFarmer ? fc.notSugarcaneUseAnyway : 'Use this photo anyway'}>
-                  {isFarmer ? fc.notSugarcaneUseAnyway : guardOverrideLabel}
+                  {isFarmer ? fc.notSugarcaneUseAnyway : GUARD_COPY.proceedAnyway}
                 </AppButton>
                 <AppButton
                   testID="scan.retake-camera"
@@ -461,15 +451,15 @@ export default function SymptomChecklistScreen() {
                       {isFarmer ? fc.failedHint : SCAN_CHECK_COPY.failedHint}
                     </Text>
                     <Text style={[styles.helperText, { color: theme.textSecondary }]}>
-                      {isFarmer ? farmerOverride.hint : scanOverrideHint}
+                      {isFarmer ? farmer.proceedAnywayHint : SCAN_CHECK_COPY.proceedAnywayHint}
                     </Text>
                     <AppButton
                       testID="scan.use-photo-anyway"
                       disabled={replacing || isChecking}
                       onPress={() => dispatch({ type: 'OVERRIDE_QUALITY' })}
                       leadingIcon="check"
-                      accessibilityLabel={isFarmer ? farmerOverride.label : scanOverrideLabel}>
-                      {isFarmer ? farmerOverride.label : scanOverrideLabel}
+                      accessibilityLabel={isFarmer ? farmer.proceedAnyway : SCAN_CHECK_COPY.proceedAnyway}>
+                      {isFarmer ? farmer.proceedAnyway : SCAN_CHECK_COPY.proceedAnyway}
                     </AppButton>
                   </>
                 )}

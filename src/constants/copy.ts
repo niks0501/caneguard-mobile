@@ -1182,7 +1182,7 @@ export type FarmerCopyBlock = {
       unlockSubtitle: string;
       unlockButton: string;
       unlocking: string;
-      usePasswordInstead: string;
+      passwordInstead: string;
     };
   };
   offlineStatus: {
@@ -1246,7 +1246,7 @@ export type FarmerCopyBlock = {
     analyzeAccessibility: string; analyzing: string; prepareImage: string; analyze: string;
     retrySetupAccessibility: string; retrySetup: string; cancelTitle: string;
     cancelMessage: string; keepDraft: string; discardDraft: string;
-    useAnyway: string; useAnywayHint: string; usedAnywayNotice: string;
+    proceedAnyway: string; proceedAnywayHint: string; usedAnywayNotice: string;
   };
   /** Step 2 of a scan: the "which picture looks like your plant" screen, in plain words. */
   checklist: {
@@ -1803,7 +1803,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         unlockSubtitle: 'Unlock CaneGuard offline without needing signal.',
         unlockButton: 'Unlock',
         unlocking: 'Unlocking…',
-        usePasswordInstead: 'Sign in with password instead',
+        passwordInstead: 'Sign in with password instead',
       },
     },
     offlineStatus: {
@@ -1965,8 +1965,8 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       cancelTitle: 'Cancel scan?',
       cancelMessage: 'Do you want to keep your in-progress scan draft or discard it before returning home?',
       keepDraft: 'Keep draft', discardDraft: 'Discard draft',
-      useAnyway: 'Use this photo anyway (with quality warning)',
-      useAnywayHint: 'Strong sun or deep shade is hard to avoid in the field. The warning is saved with this scan and the result may be less sure.',
+      proceedAnyway: 'Use this photo anyway (with quality warning)',
+      proceedAnywayHint: 'Strong sun or deep shade is hard to avoid in the field. The warning is saved with this scan and the result may be less sure.',
       usedAnywayNotice: 'You chose to use this photo even with its quality warning. The warning is kept with this scan.',
     },
     checklist: {
@@ -2569,7 +2569,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         unlockSubtitle: 'Buksan ang CaneGuard offline kahit walang signal.',
         unlockButton: 'Buksan',
         unlocking: 'Binubuksan…',
-        usePasswordInstead: 'Mag-sign in gamit ang password',
+        passwordInstead: 'Mag-sign in gamit ang password',
       },
     },
     offlineStatus: {
@@ -2731,8 +2731,8 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       cancelTitle: 'Kanselahin ang scan?',
       cancelMessage: 'Itago ang scan na ito para ituloy mamaya, o itapon ito bago bumalik sa Home?',
       keepDraft: 'Itago para ituloy', discardDraft: 'Itapon ang scan',
-      useAnyway: 'Gamitin pa rin ang larawan (may babala sa kalidad)',
-      useAnywayHint: 'Mahirap iwasan ang matinding sikat ng araw o dilim sa bukid. Naka-save ang babala kasama ng scan na ito, at maaaring hindi gaanong sigurado ang resulta.',
+      proceedAnyway: 'Gamitin pa rin ang larawan (may babala sa kalidad)',
+      proceedAnywayHint: 'Mahirap iwasan ang matinding sikat ng araw o dilim sa bukid. Naka-save ang babala kasama ng scan na ito, at maaaring hindi gaanong sigurado ang resulta.',
       usedAnywayNotice: 'Pinili mong gamitin ang larawang ito kahit may babala sa kalidad. Naka-save ang babala kasama ng scan na ito.',
     },
     checklist: {
@@ -3133,8 +3133,8 @@ export const SCAN_CHECK_COPY = {
   noPicturedSigns: 'None of the pictured signs are visible',
   failedTitle: 'This photo may be hard to read',
   failedHint: 'A new photo usually gives a clearer result.',
-  useAnyway: 'Use photo anyway (with quality warning)',
-  useAnywayHint:
+  proceedAnyway: 'Use photo anyway (with quality warning)',
+  proceedAnywayHint:
     'Glare or deep shade can be hard to avoid outdoors. The warning is saved with this scan and the result may be less reliable.',
   usedAnywayNotice:
     'You chose to use this photo despite its quality warning. The warning is kept with this scan.',
@@ -3159,8 +3159,8 @@ export const GUARD_COPY = {
   rejectedTip:
     'Take a close, well-lit photo of a sugarcane leaf, stalk, or shoot. Fill most of the frame.',
   retakeCamera: 'Take a new photo',
-  useAnyway: 'Use this photo anyway',
-  useAnywayHint: 'The check can be wrong. If this is sugarcane, continue with this photo.',
+  proceedAnyway: 'Use this photo anyway',
+  proceedAnywayHint: 'The check can be wrong. If this is sugarcane, continue with this photo.',
   goHome: 'Go to Home',
   discardTitle: 'Discard this scan?',
   discardMessage: 'This photo was not used and nothing was saved. Discard it and return home?',

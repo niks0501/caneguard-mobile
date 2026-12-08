@@ -2,11 +2,12 @@
 
 const {
   EXIT,
-  buildMetroEnv,
   decideClientAction,
   describeDeviceSelectionFailure,
   evidencePaths,
   formatCommand,
+  installedApkIdentity,
+  launchValidation,
   parseAdbDevices,
   pickDevice,
   readyDevices,
@@ -87,15 +88,34 @@ describe('live-up evidence and environment', () => {
     });
   });
 
-  it('points the app at the stub and overrides an inherited API base URL', () => {
-    const env = buildMetroEnv({
-      apiBaseUrl: 'http://127.0.0.1:8210',
-      baseEnv: { EXPO_PUBLIC_API_BASE_URL: 'https://real.example', PATH: '/bin' },
-      today: '2026-11-21',
-    });
-    expect(env.EXPO_PUBLIC_API_BASE_URL).toBe('http://127.0.0.1:8210');
-    expect(env.CANEGUARD_WEB_VALIDATE_TODAY).toBe('2026-11-21');
-    expect(env.PATH).toBe('/bin');
+  it('reaches verified cached install when Android reports package not found and confirms absence', () => {
+    const run = jest.fn()
+      .mockReturnValueOnce({ ok: false, stdout: '', stderr: 'Error: package com.niks0501.caneguard.validation not found' })
+      .mockReturnValueOnce({ ok: true, stdout: '', stderr: '' });
+    const installed = installedApkIdentity(run, 'emulator-5554');
+    expect(decideClientAction({ cached: [{ file: 'app.apk', sha: 'verified' }], installedSha: installed?.sha256 })).toMatchObject({ action: 'install-cached' });
+    expect(run.mock.calls.map(([, args]) => args)).toEqual([
+      ['-s', 'emulator-5554', 'shell', 'pm', 'path', '--user', 'current', 'com.niks0501.caneguard.validation'],
+      ['-s', 'emulator-5554', 'shell', 'pm', 'list', 'packages', '--user', 'current', 'com.niks0501.caneguard.validation'],
+    ]);
+  });
+
+  it('refuses to treat an unavailable device or a contradicted path response as an absent APK', () => {
+    const unavailable = () => ({ ok: false, stdout: '', stderr: 'adb: device offline' });
+    expect(() => installedApkIdentity(unavailable, 'emulator-5554')).toThrow(/inspect one base APK/);
+    const listed = jest.fn()
+      .mockReturnValueOnce({ ok: false, stdout: '', stderr: '' })
+      .mockReturnValueOnce({ ok: true, stdout: 'package:com.niks0501.caneguard.validation\n', stderr: '' });
+    expect(() => installedApkIdentity(listed, 'emulator-5554')).toThrow(/inspect one base APK/);
+  });
+
+  it('reloads only the validation package on the pinned Android serial', () => {
+    const run = jest.fn(() => ({ ok: true, stdout: 'Status: ok\n', stderr: '' }));
+    launchValidation(run, 'emulator-5554', { url: 'exp+caneguard-mobile-validation://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8081', restart: true });
+    expect(run.mock.calls.map(([, args]) => args)).toEqual([
+      ['-s', 'emulator-5554', 'shell', 'am force-stop com.niks0501.caneguard.validation'],
+      ['-s', 'emulator-5554', 'shell', "am start -W -a android.intent.action.VIEW -d 'exp+caneguard-mobile-validation://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8081' -p com.niks0501.caneguard.validation"],
+    ]);
   });
 
   it('quotes only arguments that need it so logged commands replay verbatim', () => {

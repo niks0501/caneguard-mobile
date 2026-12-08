@@ -77,6 +77,19 @@ describe('approved Android validation fixture isolation', () => {
     }
   });
 
+  it('rejects a conflicting fixture identity before creating any of the five reports', async () => {
+    const { database, native } = openFarmerTestDatabase();
+    try {
+      const conflict = REPORT_IDS[4].replace('019a0000', '019a0001');
+      insertScan(database, { id: conflict, owner: FAKE_ACCOUNT.uuid });
+      await expect(seedAndroidValidationReports(database, FAKE_ACCOUNT)).rejects.toThrow(/expected owner or image/);
+      expect(native.prepare('SELECT id FROM scan_records').all().map((row) => row.id)).toEqual([conflict]);
+      expect(native.prepare('SELECT count(*) AS count FROM field_reports').get()?.count).toBe(0);
+    } finally {
+      native.close();
+    }
+  });
+
   it('seeds five pending reports once and cleans only their identities', async () => {
     const { database, native } = openFarmerTestDatabase();
     try {

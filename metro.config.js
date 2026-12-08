@@ -103,6 +103,11 @@ config.server.enhanceMiddleware = (middleware, server) => {
   return (req, res, next) => {
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
     res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+    if (process.env.CANEGUARD_ANDROID_VALIDATION === '1' && req.url === '/__caneguard_validation_metro' &&
+        process.env.CANEGUARD_VALIDATION_METRO_RUN) {
+      res.end(process.env.CANEGUARD_VALIDATION_METRO_RUN);
+      return;
+    }
     return inner(req, res, next);
   };
 };

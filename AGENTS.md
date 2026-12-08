@@ -57,6 +57,7 @@ Required live checks are acceptance criteria, not optional follow-up: passing un
 - Never start, restart, stop, wipe, or repair the shared emulator, or use a physical phone as an automatic fallback.
 - Treat any foreign or stale Agent Device claim as a blocker: report its owner and session for coordination, and do not release it automatically.
 - Never uninstall the ordinary app or clear its data to resolve validation package or signing conflicts.
+- Drive the isolated run with `npm run live:ad` so commands use the supervisor's exact session. See [the Android validation runbook](docs/qa/live-validation.md).
 - Launcher readiness is not an Android test pass, and web fallback is not native evidence.
 
 ## Phone UI patterns

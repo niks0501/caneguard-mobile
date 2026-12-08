@@ -18,6 +18,7 @@ import { createOrGetFieldReportDraft, finalizeFieldReport, saveManualMapLocation
 interface MobileFixture {
   REFERENCE_TIME: string;
   REPORT_IDS: readonly string[];
+  fixtureScanId(reportId: string): string;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -33,12 +34,24 @@ export function isAndroidValidationRuntime(user: MobileUser | null): boolean {
     user?.uuid === VALIDATION_OWNER && user.role === 'field_reporter';
 }
 
-export async function cleanAndroidValidationReports(database: CaneGuardDatabase, user: MobileUser): Promise<void> {
+const fixtureWriters = new WeakSet<CaneGuardDatabase>();
+
+async function withOfflineFixtures(database: CaneGuardDatabase, user: MobileUser, action: () => Promise<void>) {
   if (!isAndroidValidationRuntime(user)) throw new Error('The isolated Android validation session is required.');
-  const network = await NetInfo.fetch();
-  if (network.isConnected !== false) throw new Error('Disconnect the validation emulator before cleaning fixtures.');
-  const scans = database.transaction((tx) => fixture.REPORT_IDS.flatMap((reportId) => {
-    const scanId = reportId.replace('019a0000', '019a0001');
+  if (fixtureWriters.has(database)) throw new Error('A validation fixture change is already active.');
+  fixtureWriters.add(database);
+  try {
+    const network = await NetInfo.fetch();
+    if (network.isConnected !== false) throw new Error('Disconnect the validation emulator before changing fixtures.');
+    await action();
+  } finally {
+    fixtureWriters.delete(database);
+  }
+}
+
+function ownedFixtureScans(database: CaneGuardDatabase, user: MobileUser) {
+  return database.transaction((tx) => fixture.REPORT_IDS.flatMap((reportId) => {
+    const scanId = fixture.fixtureScanId(reportId);
     const scan = tx.select().from(scanRecords).where(eq(scanRecords.id, scanId)).get();
     const report = tx.select().from(fieldReports).where(eq(fieldReports.id, reportId)).get();
     const linkedReport = tx.select().from(fieldReports).where(eq(fieldReports.scanRecordId, scanId)).get();
@@ -59,99 +72,106 @@ export async function cleanAndroidValidationReports(database: CaneGuardDatabase,
     }
     return [{ scanId, image: scan.managedImageUri, submissionUri, displayUri: `${directory}${scanId}.display.jpg` }];
   }));
-  for (const scan of scans) {
-    for (const uri of [scan.image, scan.submissionUri, scan.displayUri]) {
-      deleteManagedScanImage(uri, user.uuid);
-      deleteManagedScanImage(uri + '.backup', user.uuid);
-    }
-  }
-  database.transaction((tx) => {
+}
+
+export async function cleanAndroidValidationReports(database: CaneGuardDatabase, user: MobileUser): Promise<void> {
+  await withOfflineFixtures(database, user, async () => {
+    const scans = ownedFixtureScans(database, user);
     for (const scan of scans) {
-      tx.delete(scanRecords).where(and(eq(scanRecords.id, scan.scanId), eq(scanRecords.ownerIdentity, user.uuid))).run();
+      for (const uri of [scan.image, scan.submissionUri, scan.displayUri]) {
+        deleteManagedScanImage(uri, user.uuid);
+        deleteManagedScanImage(uri + '.backup', user.uuid);
+      }
     }
+    database.transaction((tx) => {
+      for (const scan of scans) {
+        tx.delete(scanRecords).where(and(eq(scanRecords.id, scan.scanId), eq(scanRecords.ownerIdentity, user.uuid))).run();
+      }
+    });
   });
 }
 
 export async function seedAndroidValidationReports(database: CaneGuardDatabase, user: MobileUser): Promise<void> {
-  if (!isAndroidValidationRuntime(user)) throw new Error('The isolated Android validation session is required.');
-  const network = await NetInfo.fetch();
-  if (network.isConnected !== false) throw new Error('Disconnect the validation emulator before seeding reports.');
-  const asset = Asset.fromModule(require('../../dev-assets/model-fixtures/v1-mosaic.jpg'));
-  await asset.downloadAsync();
-  if (!asset.localUri) throw new Error('The validation image is unavailable.');
-  for (const reportId of fixture.REPORT_IDS) {
-    const scanId = reportId.replace('019a0000', '019a0001');
-    try {
-      await findScanRecordById(database, scanId, user.uuid);
-    } catch (error: unknown) {
-      if (!(error instanceof StorageError) || error.code !== 'RECORD_NOT_FOUND') throw error;
-      const image = await copyScanImageToManagedStorage({
-        ownerIdentity: user.uuid,
-        recordId: scanId,
-        sourceUri: asset.localUri,
-        sourceType: 'gallery',
-        sourceMimeType: 'image/jpeg',
-        sourceWidth: 1589,
-        sourceHeight: 2116,
-      });
+  await withOfflineFixtures(database, user, async () => {
+    // Check all existing fixture IDs before touching any rows or media.
+    ownedFixtureScans(database, user);
+    const asset = Asset.fromModule(require('../../dev-assets/model-fixtures/v1-mosaic.jpg'));
+    await asset.downloadAsync();
+    if (!asset.localUri) throw new Error('The validation image is unavailable.');
+    for (const reportId of fixture.REPORT_IDS) {
+      const scanId = fixture.fixtureScanId(reportId);
       try {
-        await insertScanRecord(database, {
-          id: scanId,
+        await findScanRecordById(database, scanId, user.uuid);
+      } catch (error: unknown) {
+        if (!(error instanceof StorageError) || error.code !== 'RECORD_NOT_FOUND') throw error;
+        const image = await copyScanImageToManagedStorage({
           ownerIdentity: user.uuid,
-          managedImageUri: image.managedUri,
-          imageMimeType: image.mimeType,
-          imageSizeBytes: image.sizeBytes,
-          imageSourceType: 'gallery',
+          recordId: scanId,
+          sourceUri: asset.localUri,
+          sourceType: 'gallery',
+          sourceMimeType: 'image/jpeg',
           sourceWidth: 1589,
           sourceHeight: 2116,
-          predictedLabel: 'mosaic',
-          confidence: 0.91,
-          classScores: MODEL_LABELS.map((label) => ({ label, score: label === 'mosaic' ? 0.91 : 0.03 })),
-          checklistConsistency: 'consistent',
-          reportedSeverity: null,
-          symptoms: [],
-          qualityWarnings: [],
-          decisionSupportWording: diseaseCatalog.mosaic.decisionSupportWording,
-          modelVersion: MODEL_VERSION,
-          preprocessMs: 40,
-          inferenceMs: 120,
-          totalMs: 160,
-          barangay: 'Validation barangay',
-          createdAt: fixture.REFERENCE_TIME,
-          updatedAt: fixture.REFERENCE_TIME,
         });
-      } catch (error: unknown) {
-        const cleanup = compensateManagedImageCopy(image.managedUri, user.uuid);
-        if (!cleanup.cleanedUp) throw new Error('The validation fixture image could not be cleaned up.');
-        throw error;
+        try {
+          await insertScanRecord(database, {
+            id: scanId,
+            ownerIdentity: user.uuid,
+            managedImageUri: image.managedUri,
+            imageMimeType: image.mimeType,
+            imageSizeBytes: image.sizeBytes,
+            imageSourceType: 'gallery',
+            sourceWidth: 1589,
+            sourceHeight: 2116,
+            predictedLabel: 'mosaic',
+            confidence: 0.91,
+            classScores: MODEL_LABELS.map((label) => ({ label, score: label === 'mosaic' ? 0.91 : 0.03 })),
+            checklistConsistency: 'consistent',
+            reportedSeverity: null,
+            symptoms: [],
+            qualityWarnings: [],
+            decisionSupportWording: diseaseCatalog.mosaic.decisionSupportWording,
+            modelVersion: MODEL_VERSION,
+            preprocessMs: 40,
+            inferenceMs: 120,
+            totalMs: 160,
+            barangay: 'Validation barangay',
+            createdAt: fixture.REFERENCE_TIME,
+            updatedAt: fixture.REFERENCE_TIME,
+          });
+        } catch (error: unknown) {
+          const cleanup = compensateManagedImageCopy(image.managedUri, user.uuid);
+          if (!cleanup.cleanedUp) throw new Error('The validation fixture image could not be cleaned up.');
+          throw error;
+        }
       }
+      const report = await createOrGetFieldReportDraft(database, {
+        id: reportId,
+        scanRecordId: scanId,
+        submitterIdentity: user.uuid,
+        submitterRole: 'field_reporter',
+        createdAt: fixture.REFERENCE_TIME,
+        province: 'Validation province',
+        municipality: 'Validation municipality',
+      });
+      if (report.id !== reportId) throw new Error('A validation scan is already linked to another report.');
+      if (report.authoringState === 'finalized') continue;
+      await saveManualMapLocation(database, reportId, user.uuid, {
+        latitude: 10.7, longitude: 122.9, selectedAt: fixture.REFERENCE_TIME, updatedAt: fixture.REFERENCE_TIME,
+      });
+      const result = await finalizeFieldReport(database, reportId, user.uuid, {
+        affectedAreaHectares: null,
+        affectedAreaMeasurement: 'not_measured',
+        affectedPortionPercent: null,
+        affectedPortionMeasurement: 'not_measured',
+        barangay: 'Validation barangay',
+        farmerOrFarmOwnerName: 'Validation farm',
+        province: 'Validation province',
+        municipality: 'Validation municipality',
+        submittedAt: fixture.REFERENCE_TIME,
+        updatedAt: fixture.REFERENCE_TIME,
+      });
+      if (result.status !== 'finalized') throw new Error('A validation report is missing required evidence: ' + result.missingRequirements.join(', '));
     }
-    const report = await createOrGetFieldReportDraft(database, {
-      id: reportId,
-      scanRecordId: scanId,
-      submitterIdentity: user.uuid,
-      submitterRole: 'field_reporter',
-      createdAt: fixture.REFERENCE_TIME,
-      province: 'Validation province',
-      municipality: 'Validation municipality',
-    });
-    if (report.id !== reportId) throw new Error('A validation scan is already linked to another report.');
-    if (report.authoringState === 'finalized') continue;
-    await saveManualMapLocation(database, reportId, user.uuid, {
-      latitude: 10.7, longitude: 122.9, selectedAt: fixture.REFERENCE_TIME, updatedAt: fixture.REFERENCE_TIME,
-    });
-    const result = await finalizeFieldReport(database, reportId, user.uuid, {
-      affectedAreaHectares: null,
-      affectedAreaMeasurement: 'not_measured',
-      affectedPortionPercent: null,
-      affectedPortionMeasurement: 'not_measured',
-      barangay: 'Validation barangay',
-      farmerOrFarmOwnerName: 'Validation farm',
-      province: 'Validation province',
-      municipality: 'Validation municipality',
-      submittedAt: fixture.REFERENCE_TIME,
-      updatedAt: fixture.REFERENCE_TIME,
-    });
-    if (result.status !== 'finalized') throw new Error('A validation report is missing required evidence: ' + result.missingRequirements.join(', '));
-  }
+  });
 }

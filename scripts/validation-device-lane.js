@@ -9,10 +9,12 @@ function acquireDeviceLane({ lockPath = path.join(os.homedir(), '.cache', 'caneg
     const child = spawn('flock', [
       '--nonblock', lockPath, process.execPath, '-e',
       'process.stdout.write("locked\\n"); process.stdin.resume();',
-    ], { stdio: ['pipe', 'pipe', 'pipe'] });
+    ], { detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let settled = false;
     let exited = false;
     let output = '';
+    let markLost;
+    const lost = new Promise((resolveLost) => { markLost = resolveLost; });
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true;
@@ -30,6 +32,7 @@ function acquireDeviceLane({ lockPath = path.join(os.homedir(), '.cache', 'caneg
     });
     child.once('exit', (code) => {
       exited = true;
+      markLost();
       if (!settled) {
         settled = true;
         clearTimeout(timer);
@@ -42,6 +45,8 @@ function acquireDeviceLane({ lockPath = path.join(os.homedir(), '.cache', 'caneg
         settled = true;
         clearTimeout(timer);
         resolve({
+          lost,
+          held: () => !exited,
           release: () => new Promise((released, failed) => {
             if (exited) return failed(new Error('Android validation lane was lost before release.'));
             child.once('exit', (code) => code === 0 ? released() : failed(new Error('Android validation lane release failed.')));

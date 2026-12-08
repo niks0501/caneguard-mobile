@@ -3,32 +3,37 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { VALIDATION_PACKAGE } = require('./android-validation-identity');
 const { publishCachedApk } = require('./validation-apk-cache');
 const { findAndroidBuildTools } = require('./android-build-tools');
 
 function nativeBuildInputs(root, abi) {
-  const hash = crypto.createHash('sha256').update('android-validation-v1\0' + abi);
-  for (const name of ['package-lock.json', 'app.json', 'app.config.js']) {
+  const hash = crypto.createHash('sha256').update('android-validation-v2\0' + abi);
+  for (const name of ['package-lock.json', '.npmrc', 'app.json', 'app.config.js', 'scripts/android-validation-identity.js',
+    'scripts/qa-env.js', 'scripts/validation-build.js', 'plugins/withSecurityAndroid.js']) {
     hash.update(name + '\0').update(fs.readFileSync(path.join(root, name)));
   }
   return hash.digest('hex');
 }
 
-function copyTrackedProject(root, destination) {
-  const untracked = spawnSync('git', ['-C', root, 'ls-files', '--others', '--exclude-standard', '-z'], { encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 });
-  if (untracked.status !== 0 || untracked.stdout.length) throw new Error('Untracked project inputs make the validation build provenance ambiguous.');
-  const files = spawnSync('git', ['-C', root, 'ls-files', '-z'], { encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 });
-  if (files.status !== 0) throw new Error('Could not list tracked build inputs.');
-  for (const name of files.stdout.toString('utf8').split('\0').filter(Boolean)) {
-    const source = path.join(root, name);
-    const stat = fs.lstatSync(source);
-    if (!stat.isFile()) continue;
-    const target = path.join(destination, name);
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.copyFileSync(source, target);
-    fs.chmodSync(target, stat.mode & 0o777);
+function stageBuildSource(root, project, revision) {
+  if (!/^[0-9a-f]{40}$/.test(revision ?? '')) throw new Error('A full source revision is required.');
+  const git = (args) => spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', timeout: 60000 });
+  const head = git(['rev-parse', 'HEAD']);
+  const status = git(['status', '--porcelain', '--untracked-files=normal']);
+  if (head.status !== 0 || head.stdout.trim() !== revision || status.status !== 0 || status.stdout) {
+    throw new Error('Commit tracked changes and move untracked inputs before building a validation APK.');
   }
-  fs.symlinkSync(path.join(root, 'node_modules'), path.join(destination, 'node_modules'), 'dir');
+  const tree = git(['rev-parse', revision + '^{tree}']);
+  if (tree.status !== 0 || !/^[0-9a-f]{40}$/.test(tree.stdout.trim())) throw new Error('Could not resolve the validation source tree.');
+  const archive = path.join(path.dirname(project), 'source.tar');
+  if (git(['archive', '--format=tar', '--output=' + archive, revision]).status !== 0 ||
+      spawnSync('tar', ['-xf', archive, '-C', project], { timeout: 60000 }).status !== 0) {
+    throw new Error('Could not stage the committed validation build inputs.');
+  }
+  fs.unlinkSync(archive);
+  fs.symlinkSync(path.join(root, 'node_modules'), path.join(project, 'node_modules'), 'dir');
+  return tree.stdout.trim();
 }
 
 function signerDigest(run, keystore, env) {
@@ -41,7 +46,7 @@ function signerDigest(run, keystore, env) {
   return digest;
 }
 
-function buildValidationApk({ root, cacheRoot, env, run, fingerprint, revision, abi = 'x86_64', timeoutMs }) {
+function buildValidationApk({ root, cacheRoot, env, run, fingerprintFor, revision, abi = 'x86_64', timeoutMs }) {
   if (abi !== 'x86_64') throw new Error('This validation build currently supports x86_64 only.');
   const signerHome = path.join(cacheRoot, 'validation-debug-home');
   if (/\s/.test(signerHome)) throw new Error('The validation signer home cannot contain whitespace.');
@@ -58,7 +63,9 @@ function buildValidationApk({ root, cacheRoot, env, run, fingerprint, revision, 
   try {
     const project = path.join(scratch, 'project');
     fs.mkdirSync(project);
-    copyTrackedProject(root, project);
+    const sourceTree = stageBuildSource(root, project, revision);
+    const fingerprint = fingerprintFor(project);
+    const buildInputs = nativeBuildInputs(project, abi);
     const sdkRoot = path.dirname(path.dirname(path.dirname(findAndroidBuildTools().aapt)));
     const buildEnv = { ...env, HOME: signerHome, LC_ALL: 'C', ANDROID_HOME: sdkRoot, ANDROID_SDK_ROOT: sdkRoot, JAVA_TOOL_OPTIONS: '-Duser.home=' + signerHome };
     const androidHome = path.join(signerHome, '.android');
@@ -94,16 +101,16 @@ function buildValidationApk({ root, cacheRoot, env, run, fingerprint, revision, 
     if (!gradle.ok) throw new Error('Validation Gradle build failed: ' + (gradle.stderr || gradle.stdout).slice(-300));
     const apk = path.join(android, 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk');
     const expected = {
-      packageName: 'com.niks0501.caneguard.validation',
+      packageName: VALIDATION_PACKAGE,
       abi,
       fingerprint,
-      buildInputs: nativeBuildInputs(root, abi),
+      buildInputs,
       certSha256,
     };
-    return publishCachedApk(apk, cacheRoot, expected, { revision });
+    return publishCachedApk(apk, cacheRoot, expected, { revision, sourceTree });
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
   }
 }
 
-module.exports = { buildValidationApk, nativeBuildInputs, signerDigest };
+module.exports = { buildValidationApk, nativeBuildInputs, signerDigest, stageBuildSource };

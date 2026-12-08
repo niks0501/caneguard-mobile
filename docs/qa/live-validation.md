@@ -27,11 +27,13 @@ npm run live:ad -- metro reload # reload JavaScript from this supervisor's Metro
 npm run live:ad -- route storage-debug # open the validation fixture control
 ```
 
-`live:build` stages tracked project inputs and a disposable debug signer in a private cache.
-It verifies the resulting package, ABI, signature and APK hash before reuse.
+`live:build` stages the clean committed tree and computes its Android fingerprint before generating the APK.
+The repository's Git common directory holds the private validation cache and signer, so linked worktrees share both without sharing Metro caches.
+The build records its source revision, source tree, native inputs and APK hash.
+It verifies the package, ABI, debug signer, debug flag and disabled Expo Updates before caching or reuse.
 It does not install an APK or start an emulator.
 Run it only when the cache is missing or native inputs changed, and only after the device coordinator releases the lane.
-Untracked project inputs make the build fail closed.
+Tracked changes and untracked inputs make the build fail closed.
 
 `live:up` locks the harness lane, selects one boot-complete emulator and refuses existing foreign claims.
 It checks the validation APK against the cache and installed package, starts a local stub and isolated Metro, verifies the Android bundle, and opens a private Agent Device session.
@@ -41,9 +43,12 @@ A mismatch, occupied port, ambiguous device, missing cache or unverified bundle 
 
 The validation package is `com.niks0501.caneguard.validation`, with scheme `caneguard-validation` and Expo Updates disabled.
 The ordinary app remains a separate package.
-`live:ad` accepts navigation and inspection commands bound to the active supervisor, a scoped Metro reload and the fixed storage diagnostics route.
-It refuses device and session overrides.
-Stopping `live:up` closes its own session, processes and ADB reverses; any uncertain reverse mapping remains recorded for safe reconciliation.
+`live:ad` sends commands to the supervisor that owns the run.
+The supervisor supplies the exact serial, session, state directory and environment; command-line overrides are not accepted.
+The reload restarts only the validation package and explicitly opens its dev-client URL, rather than broadcasting through Metro.
+Stopping or suspending `live:up` stops accepting commands before it closes the owned session, daemon, servers and known mappings.
+The shared cleanup record blocks other worktrees if an interrupted run may still own a resource.
+On the same serial, a later run can confirm a pending reverse is absent but must leave an uncertain mapping untouched.
 Never claim a clean teardown when the run record reports a cleanup error.
 
 ## Local report scenario
@@ -53,13 +58,23 @@ It provides a fake field reporter and five fixed report identities with stable l
 Sign in to the validation app with the fake account configured for the stub.
 When the emulator is offline, the developer-only Storage diagnostics screen exposes **Create validation reports** for that account and validation package only.
 The button creates finalized pending reports using the app's database and managed image storage.
+Confirm the five reports remain pending and that there are no receipts while offline.
 Reconnect and observe the app's normal sync and the stub's receipts.
+Read `/__validation__/receipts` with the fake reporter's bearer token; other accounts cannot inspect or create receipts.
 After recording the results, disconnect again and use **Remove validation reports** to remove only the fixture identities and their owned media.
 The control refuses unexpected related data or reports still syncing.
 Record the original connectivity state, restore it after the check, and do not change another device's network state.
+If interrupted, clean the same fixtures before seeding a fresh replay; do not clear app data to recover them.
 
 A screen or stub response alone does not prove the complete reconnect journey.
-Follow the project's Mode A inspection before creating or updating a focused Mode B flow, and report any unavailable device step as inconclusive.
+Establish the journey interactively in Mode A before adding `.agent-device/flows/android-validation/reconnect.ad`.
+The focused Mode B entry point is `npm run live:ad -- replay reconnect` once that flow is checked in.
+It uses the active validation session and supplies `VALIDATION_PACKAGE`, `VALIDATION_SERIAL`, `VALIDATION_SCENARIO` and `VALIDATION_REPORT_IDS`.
+Do not use the general `e2e:flow` runner, which does not bind that validation session.
+The scoped flow may assert or navigate, but does not open or close the session, change connectivity, or replace another app's data.
+Stage and confirm connectivity with the emulator owner, and check the receipt result separately.
+After a divergence, resume once with **the reported step and plan digest** if the plan is unchanged and the state is understood.
+Report an unavailable device step as inconclusive.
 
 ## Evidence and interpretation
 

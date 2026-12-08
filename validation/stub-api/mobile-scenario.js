@@ -13,4 +13,8 @@ function createMobileScenario() {
   return { id: MOBILE_SCENARIO, referenceTime: REFERENCE_TIME, reportIds: REPORT_IDS, receipts };
 }
 
-module.exports = { MOBILE_SCENARIO, REFERENCE_TIME, REPORT_IDS, createMobileScenario };
+function fixtureScanId(reportId) {
+  return reportId.replace('019a0000', '019a0001');
+}
+
+module.exports = { MOBILE_SCENARIO, REFERENCE_TIME, REPORT_IDS, createMobileScenario, fixtureScanId };

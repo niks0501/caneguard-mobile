@@ -4,7 +4,14 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { findAndroidBuildTools } = require('./android-build-tools');
 
-const VALIDATION_PACKAGE = 'com.niks0501.caneguard.validation';
+const { VALIDATION_PACKAGE } = require('./android-validation-identity');
+
+function projectCacheRoot(root) {
+  const git = spawnSync('git', ['-C', root, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' });
+  const common = git.stdout?.trim();
+  if (git.status !== 0 || !common || !path.isAbsolute(common)) throw new Error('Could not locate the shared Git directory for the validation cache.');
+  return path.join(fs.realpathSync(common), 'caneguard-validation-apk-cache');
+}
 
 function sha256(file) {
   return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -18,13 +25,17 @@ function inspectApk(file, tools = findAndroidBuildTools()) {
   };
   const badging = run(tools.aapt, ['dump', 'badging', file]);
   const signature = run(tools.apksigner, ['verify', '--print-certs', file]);
+  const manifest = run(tools.aapt, ['dump', 'xmltree', file, 'AndroidManifest.xml']);
   const packageName = /^package: name='([^']+)'/m.exec(badging)?.[1];
   const abiLine = /^native-code: (.+)$/m.exec(badging)?.[1] || '';
   const abis = [...abiLine.matchAll(/'([^']+)'/g)].map((match) => match[1]);
   const certificates = [...signature.matchAll(/^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]+)$/gmi)];
   const certSha256 = certificates.length === 1 ? certificates[0][1].toLowerCase() : null;
   if (!packageName || !certSha256 || !abis.length) throw new Error('APK identity is incomplete or has multiple signers.');
-  return { packageName, certSha256, abis, sha256: sha256(file) };
+  const updatesDisabled = /E: meta-data[^\n]*\n\s+A: android:name[^\n]*="expo\.modules\.updates\.ENABLED"[^\n]*\n\s+A: android:value[^\n]*=\(type 0x12\)0x0(?:\s|$)/.test(manifest);
+  const hasUpdatesCredentials = /expo\.modules\.updates\.EXPO_UPDATE_URL|expo\.modules\.updates\.CODE_SIGNING_/.test(manifest);
+  const debuggable = /A: android:debuggable[^\n]*=\(type 0x12\)0xffffffff(?:\s|$)/.test(manifest);
+  return { packageName, certSha256, abis, sha256: sha256(file), updatesDisabled: updatesDisabled && !hasUpdatesCredentials, debuggable };
 }
 
 function verifyCachedApk(file, metadata, expected, tools) {
@@ -32,12 +43,15 @@ function verifyCachedApk(file, metadata, expected, tools) {
       !/^[0-9a-f]{64}$/.test(expected.certSha256 || '') || metadata.variant !== 'android-validation' ||
       metadata.packageName !== VALIDATION_PACKAGE || expected.packageName !== VALIDATION_PACKAGE ||
       metadata.abi !== expected.abi || metadata.fingerprint !== expected.fingerprint ||
-      metadata.buildInputs !== expected.buildInputs || metadata.certSha256 !== expected.certSha256) {
+      metadata.buildInputs !== expected.buildInputs || metadata.certSha256 !== expected.certSha256 ||
+      !/^[0-9a-f]{40}$/.test(metadata.revision || '') || !/^[0-9a-f]{64}$/.test(metadata.sha256 || '') ||
+      !/^[0-9a-f]{40}$/.test(metadata.sourceTree || '')) {
     throw new Error('Cached APK metadata does not match the requested validation build.');
   }
   const actual = inspectApk(file, tools);
   if (actual.packageName !== VALIDATION_PACKAGE || actual.sha256 !== metadata.sha256 ||
-      actual.certSha256 !== expected.certSha256 || actual.abis.length !== 1 || actual.abis[0] !== expected.abi) {
+      actual.certSha256 !== expected.certSha256 || actual.abis.length !== 1 || actual.abis[0] !== expected.abi ||
+      !actual.updatesDisabled || !actual.debuggable) {
     throw new Error('Cached APK bytes or identity do not match their metadata.');
   }
   return actual;
@@ -80,7 +94,7 @@ function readEntry(directory, expected, tools) {
   return { file, sha: identity.sha256, metadata, mtimeMs: fs.statSync(file).mtimeMs };
 }
 
-function publishCachedApk(file, root, expected, { revision, tools } = {}) {
+function publishCachedApk(file, root, expected, { revision, sourceTree, tools } = {}) {
   if (!/^[0-9a-f]{40}$/.test(revision || '')) throw new Error('A full source revision is required for APK provenance.');
   const identity = inspectApk(file, tools);
   const metadata = {
@@ -92,6 +106,7 @@ function publishCachedApk(file, root, expected, { revision, tools } = {}) {
     certSha256: expected.certSha256,
     sha256: identity.sha256,
     revision,
+    sourceTree,
   };
   verifyCachedApk(file, metadata, expected, tools);
   const directory = ensureCacheDirectory(root, expected);
@@ -135,4 +150,4 @@ function listVerifiedApks(root, expected, tools) {
   });
 }
 
-module.exports = { VALIDATION_PACKAGE, inspectApk, listVerifiedApks, publishCachedApk, verifyCachedApk };
+module.exports = { inspectApk, listVerifiedApks, projectCacheRoot, publishCachedApk, verifyCachedApk };

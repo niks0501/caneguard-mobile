@@ -83,8 +83,9 @@ mismatch.
 Use the isolated validation launcher described in
 [`docs/qa/live-validation.md`](../docs/qa/live-validation.md) for the local
 stub scenario.
-A launcher readiness result only means its preparation succeeded; it is not a
-passing Android flow.
+A launcher readiness result only means its preparation succeeded; it is not a passing Android flow.
+Use `live:ad` for the active validation session, including its package-scoped reload and, after Mode A, its dedicated reconnect replay.
+Do not pass the isolated flow to the general suite runner.
 Web fallback remains separate evidence and cannot establish native behavior.
 
 ### Inspect a local validation APK without a device

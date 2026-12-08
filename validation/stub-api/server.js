@@ -14,7 +14,7 @@
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
-const { MOBILE_SCENARIO, REFERENCE_TIME, createMobileScenario } = require('./mobile-scenario');
+const { MOBILE_SCENARIO, REFERENCE_TIME, createMobileScenario, fixtureScanId } = require('./mobile-scenario');
 
 const {
   FAKE_ACCOUNT,
@@ -132,6 +132,14 @@ function authorizedAccount(req) {
   return ACCOUNT_BY_TOKEN.get(header.slice('Bearer '.length)) ?? null;
 }
 
+function allowMobileReporter(req, res) {
+  const account = authorizedAccount(req);
+  if (account === FAKE_ACCOUNT) return true;
+  if (account) sendJson(res, 403, { code: 'FORBIDDEN', message: 'Use the validation field reporter.' });
+  else sendJson(res, 401, { code: 'UNAUTHENTICATED', message: 'The validation session is not signed in.' });
+  return false;
+}
+
 function sendImage(res, body, contentType = 'image/jpeg') {
   setCorsHeaders(res);
   res.statusCode = 200;
@@ -170,15 +178,13 @@ function createRequestHandler({
     }
 
     if (mobileScenario && pathname === '/__validation__/receipts' && req.method === 'GET') {
+      if (!allowMobileReporter(req, res)) return;
       sendJson(res, 200, { receipts: [...mobileScenario.receipts.values()] });
       return;
     }
 
     if (mobileScenario && pathname === '/api/v3/mobile/reports' && req.method === 'POST') {
-      if (!authorizedAccount(req)) {
-        sendJson(res, 401, { code: 'UNAUTHENTICATED', message: 'The validation session is not signed in.' });
-        return;
-      }
+      if (!allowMobileReporter(req, res)) return;
       try {
         const contentType = req.headers['content-type'] ?? '';
         if (!contentType.startsWith('multipart/form-data;')) throw new Error('Expected multipart form data.');
@@ -186,9 +192,12 @@ function createRequestHandler({
         const form = await new Request('http://stub.local/', { method: 'POST', headers: { 'content-type': contentType }, body }).formData();
         const clientUuid = form.get('client_uuid');
         const image = form.get('image');
-        if (form.getAll('client_uuid').length !== 1 || form.getAll('image').length !== 1 ||
+        if (new Set([...form.keys()]).size !== [...form.keys()].length ||
             typeof clientUuid !== 'string' || !mobileScenario.reportIds.includes(clientUuid) ||
-            !(image instanceof File) || image.size === 0) {
+            form.get('scan_record_client_uuid') !== fixtureScanId(clientUuid) ||
+            form.get('captured_at') !== mobileScenario.referenceTime ||
+            !(image instanceof File) || image.type !== 'image/jpeg' || image.size === 0 || image.size > MAX_IMAGE_BYTES ||
+            [...form].some(([name, value]) => name !== 'image' && value instanceof File)) {
           throw new Error('The report is not one of the seeded validation reports with an image.');
         }
         const replayed = mobileScenario.receipts.has(clientUuid);
@@ -202,10 +211,7 @@ function createRequestHandler({
     }
 
     if (mobileScenario && pathname === '/api/v3/mobile/reports/statuses' && req.method === 'GET') {
-      if (!authorizedAccount(req)) {
-        sendJson(res, 401, { code: 'UNAUTHENTICATED', message: 'The validation session is not signed in.' });
-        return;
-      }
+      if (!allowMobileReporter(req, res)) return;
       sendJson(res, 200, emptyPage(mobileScenario.referenceTime));
       return;
     }
@@ -283,7 +289,7 @@ function createRequestHandler({
         ? body.password
         : '';
       const entry = ACCOUNT_BY_EMAIL.get(email);
-      if (!entry || password !== FAKE_PASSWORD) {
+      if (!entry || password !== FAKE_PASSWORD || (mobileScenario && entry.account !== FAKE_ACCOUNT)) {
         sendJson(res, 401, {
           code: 'INVALID_CREDENTIALS',
           message: 'The email or password is incorrect.',
@@ -313,6 +319,7 @@ function createRequestHandler({
     }
 
     if (pathname === LOGOUT_PATH && req.method === 'DELETE') {
+      if (mobileScenario && !allowMobileReporter(req, res)) return;
       sendJson(res, 200, { message: 'The validation session ended.' });
       return;
     }
@@ -355,7 +362,7 @@ function createRequestHandler({
       return;
     }
 
-    if (pathname === NOTIFICATIONS_READ_ALL_PATH && req.method === 'POST') {
+    if (!mobileScenario && pathname === NOTIFICATIONS_READ_ALL_PATH && req.method === 'POST') {
       if (!authorizedAccount(req)) {
         sendJson(res, 401, {
           code: 'UNAUTHENTICATED',

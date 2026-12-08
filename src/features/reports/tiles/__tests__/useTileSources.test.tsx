@@ -3,6 +3,7 @@ import { act, renderHook } from '@testing-library/react-native';
 import type { MapTile } from '@/features/reports/domain/manualMap';
 import { tileCache } from '@/features/reports/tiles';
 
+import { tileCacheKey } from '../tileCache';
 import { useTileSources } from '../useTileSources';
 
 const template = 'https://tiles.example.test/{z}/{x}/{y}.png';
@@ -12,6 +13,7 @@ describe('visible tile recovery (CAW-109)', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     jest.mocked(tileCache.resolve).mockReset();
+    jest.mocked(tileCache.subscribe).mockReset().mockImplementation(() => () => undefined);
     jest.mocked(tileCache.resolveFallback).mockReset().mockResolvedValue(null);
     jest.mocked(tileCache.lastFailure).mockReset().mockReturnValue('HTTP 503');
     jest.mocked(tileCache.retryDelay).mockReset().mockResolvedValue(60_000);
@@ -45,6 +47,30 @@ describe('visible tile recovery (CAW-109)', () => {
     expect(view.result.current.fallbacks.has(tiles[0].key)).toBe(true);
     const source = view.result.current.sources.get(tiles[0].key)!;
     await act(async () => view.result.current.reportTileDisplayed(tiles[0].key, source));
+    expect(view.result.current.fallbacks.has(tiles[0].key)).toBe(false);
+    await view.unmount();
+  });
+
+  it('keeps a saved fallback when an already displayed tile is replaced (CAW-109)', async () => {
+    let notify!: (key: string) => void;
+    let finishReplacement!: (value: { kind: 'cached'; uri: string }) => void;
+    jest.mocked(tileCache.subscribe).mockImplementation((listener) => { notify = listener; return () => undefined; });
+    jest.mocked(tileCache.resolve).mockResolvedValueOnce({ kind: 'cached', uri: 'file:///tiles/old.png' });
+    const tiles = [tile(1)];
+    const view = await renderHook(() => useTileSources(tiles, template, { isOnline: true }));
+    await act(async () => { await Promise.resolve(); });
+    const old = view.result.current.sources.get(tiles[0].key)!;
+    await act(async () => view.result.current.reportTileDisplayed(tiles[0].key, old));
+    const fallback = { kind: 'overzoom' as const, column: 0, row: 0, scale: 2, uri: 'file:///tiles/saved.png' };
+    jest.mocked(tileCache.resolveFallback).mockResolvedValue(fallback);
+    jest.mocked(tileCache.resolve).mockImplementationOnce(() => new Promise((resolve) => { finishReplacement = resolve; }));
+    const request = jest.mocked(tileCache.resolve).mock.calls[0][0];
+    await act(async () => { notify(tileCacheKey(request)); await Promise.resolve(); });
+    await act(async () => { finishReplacement({ kind: 'cached', uri: 'file:///tiles/new.png' }); await Promise.resolve(); });
+    expect(view.result.current.fallbacks.get(tiles[0].key)).toEqual(fallback);
+    const replacement = view.result.current.sources.get(tiles[0].key)!;
+    expect(replacement.uri).toBe('file:///tiles/new.png');
+    await act(async () => view.result.current.reportTileDisplayed(tiles[0].key, replacement));
     expect(view.result.current.fallbacks.has(tiles[0].key)).toBe(false);
     await view.unmount();
   });

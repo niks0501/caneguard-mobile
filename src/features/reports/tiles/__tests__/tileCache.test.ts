@@ -69,7 +69,7 @@ function setup(responder: (url: string, init: RequestInit) => Promise<Response> 
   const store = new MemoryStore();
   const clock = { now: 1_700_000_000_000 };
   const fetchMock = jest.fn(async (url: string, init: RequestInit) => responder(url, init));
-  const sleep = jest.fn(async () => undefined);
+  const sleep = jest.fn(async (_ms: number) => undefined);
   const make = () =>
     new TileCache(store, { fetch: fetchMock as unknown as typeof fetch, identify, uniqueId, now: () => clock.now, sleep });
   return { clock, fetchMock, make, sleep, store, cache: make() };
@@ -152,6 +152,30 @@ describe('TileCache', () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect((calls[1].headers as Record<string, string>)['If-None-Match']).toBe('"abc"');
     expect([...store.files.keys()]).toEqual([file]);
+  });
+
+  it('does not retry a sleeping 503 request during a parallel 429 hold (CAW-109)', async () => {
+    jest.useFakeTimers();
+    try {
+      const { cache, clock, fetchMock, sleep } = setup((_url, init) =>
+        (init.headers as Record<string, string>).Authorization === 'Bearer secret-token'
+          ? response(503)
+          : response(429, '', { 'retry-after': '120' }),
+      );
+      sleep.mockImplementation((delay) => new Promise((resolve) => setTimeout(resolve, delay)));
+      const old = cache.resolve(request(), true);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(sleep).toHaveBeenCalledWith(1_000);
+      const renewed = request(1, { headers: { Authorization: 'Bearer renewed-token' } });
+      expect(await cache.resolve(renewed, true)).toBeNull();
+      clock.now += 1_000;
+      await jest.advanceTimersByTimeAsync(1_000);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(await old).toBeNull();
+      expect(await cache.retryDelay(request())).toBe(119_000);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('retries twice with backoff on server errors, then gives up without retrying 4xx', async () => {

@@ -396,6 +396,10 @@ export class TileCache {
     };
 
     for (let attempt = 0; ; attempt += 1) {
+      if (attempt > 0 && (this.transientHold.get(key) ?? 0) > this.deps.now()) {
+        const current = this.validEntry(key);
+        return current ? this.cachedResult(current) : null;
+      }
       let statusRecorded = false;
       try {
         const response = await this.fetchWithTimeout(request, previous?.etag);
@@ -412,7 +416,10 @@ export class TileCache {
             ? this.deps.now() + seconds * 1000
             : retryAfter === null ? NaN : Date.parse(retryAfter);
           this.recordFailure(identity, request, `HTTP ${response.status}`, true, Number.isFinite(retryAt) ? retryAt : 0);
-          if (response.status === 429 || retryAt > this.deps.now()) return previous ? this.cachedResult(previous) : null;
+          if (response.status === 429 || retryAt > this.deps.now()) {
+            this.transientHold.set(key, Math.max(this.transientHold.get(key) ?? 0, this.deps.now() + TILE_RECHECK_COOLDOWN_MS, Number.isFinite(retryAt) ? retryAt : 0));
+            return previous ? this.cachedResult(previous) : null;
+          }
           statusRecorded = true;
           throw new Error(`Tile server error ${response.status}`);
         }

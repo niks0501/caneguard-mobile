@@ -81,8 +81,10 @@ export function useTileSources(
 
   const load = useCallback(
     async (key: string, request: TileRequest, signal?: AbortSignal) => {
+      let resolvedFallback: TileFallback | null = null;
       void tileCache.resolveFallback(request).then((fallback) => {
         if (signal?.aborted || !fallback) return;
+        resolvedFallback = fallback;
         setState((current) => {
           if (current.fallbacks.has(key) || current.displayed.has(key)) return current;
           const fallbacks = new Map(current.fallbacks);
@@ -121,6 +123,7 @@ export function useTileSources(
           if (previous?.uri !== next.uri || JSON.stringify(previous.headers) !== JSON.stringify(next.headers)) {
             sources.set(key, next);
             displayed.delete(key);
+            if (resolvedFallback && !fallbacks.has(key)) fallbacks.set(key, resolvedFallback);
           }
           missing.delete(key);
         } else if (!sources.has(key)) {

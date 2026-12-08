@@ -1,32 +1,12 @@
 #!/usr/bin/env node
 
-/**
- * One command for live (device) validation.
- *
- *   npm run live:up                  # check device, reuse dev client, start stub API + Metro, print READY
- *   npm run live:up -- --exit-after-ready   # same checks, then tear down (dry run / CI)
- *   npm run live:ad -- <args>        # run one agent-device command and log it verbatim
- *   npm run live:build               # local-only dev client rebuild (native delta only; never EAS)
- *
- * Order (every wait is bounded; a failure prints one fixing command and exits):
- *   1. adb devices: no ready native target -> record DEVICE_UNAVAILABLE, exit 3,
- *      and name the web fallback (npm run web:validate). That is inconclusive, not pass.
- *   2. expo fingerprint -> .apk-cache/<fingerprint>/<sha>.apk. The installed dev client is
- *      reused when its APK sha matches a cached build; a cached build is installed when it
- *      does not; no cached build means a native delta -> npm run live:build.
- *   3. stub API (:8210) and Metro (:8081), each waited on its health endpoint.
- *   4. adb reverse for both ports, verified against adb reverse --list.
- *   5. READY with the connection facts, then hold the servers until SIGINT/SIGTERM.
- *
- * Evidence lives at a fixed path per revision, .agent-device/test-artifacts/live/<rev>/
- * (screenshots/, db/, transcript.md, run.json, stub.log, metro.log); live/latest points at
- * the newest run. docs/qa/live-validation.md owns the runbook.
- */
+// Local Android preparation, driving and APK build. See docs/qa/live-validation.md.
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
+const os = require('node:os');
 const { spawn, spawnSync } = require('node:child_process');
 
 const {
@@ -34,12 +14,17 @@ const {
   DEFAULT_STUB_API_PORT,
   startStubServer,
 } = require('../validation/stub-api/server');
-const { resolveTodayKey } = require('../validation/stub-api/fixtures');
+const { MOBILE_SCENARIO, REFERENCE_TIME, REPORT_IDS } = require('../validation/stub-api/mobile-scenario');
+const { acquireDeviceLane } = require('./validation-device-lane');
+const { requireUnclaimedEmulator } = require('./validation-device-claims');
+const { buildValidationApk, nativeBuildInputs, signerDigest } = require('./validation-build');
+const { inspectApk, listVerifiedApks, projectCacheRoot } = require('./validation-apk-cache');
+const { VALIDATION_API, VALIDATION_PACKAGE: APP_PACKAGE } = require('./android-validation-identity');
+const { ownedDriverCloseArgs, scopedRequest, startRunDriver, requestRunDriver } = require('./validation-run-driver');
 
-const REPO_ROOT = path.join(__dirname, '..');
+const REPO_ROOT = fs.realpathSync(path.join(__dirname, '..'));
 const METRO_PORT = 8081;
 const METRO_HOST = '127.0.0.1';
-const APP_PACKAGE = process.env.AD_APP_PACKAGE || 'com.niks0501.caneguard';
 const ADB = process.env.LIVE_UP_ADB || 'adb';
 const DRIVER = 'agent-device';
 const EXIT = { OK: 0, FAILED: 1, DEVICE_UNAVAILABLE: 3, USAGE: 64 };
@@ -51,10 +36,12 @@ const EXIT = { OK: 0, FAILED: 1, DEVICE_UNAVAILABLE: 3, USAGE: 64 };
 const FINGERPRINT_SOURCE_SKIPS = 57347 | 1024 | 2048;
 const TIMEOUT_MS = {
   adb: 30_000,
+  boot: 60_000,
   fingerprint: 180_000,
   install: 180_000,
   stubHealth: 10_000,
   metroHealth: 120_000,
+  androidBundle: 240_000,
   build: 40 * 60_000,
   driver: 120_000,
 };
@@ -84,10 +71,12 @@ function readyDevices(devices) {
   return devices.filter((device) => device.state === 'device');
 }
 
-/** Picks ANDROID_SERIAL when it is ready, otherwise the first ready target. */
 function pickDevice(devices, preferredSerial) {
-  const ready = readyDevices(devices);
-  return ready.find((device) => device.serial === preferredSerial) ?? ready[0] ?? null;
+  const ready = readyDevices(devices).filter((device) => /^emulator-\d+$/.test(device.serial));
+  if (preferredSerial) {
+    return ready.find((device) => device.serial === preferredSerial) ?? null;
+  }
+  return ready.length === 1 ? ready[0] : null;
 }
 
 /**
@@ -116,6 +105,28 @@ function decideClientAction({ installedSha, cached }) {
   };
 }
 
+function describeDeviceSelectionFailure(devices, preferredSerial) {
+  if (preferredSerial) {
+    if (!/^emulator-\d+$/.test(preferredSerial)) return 'The requested serial is not an Android emulator.';
+    const requested = devices.find((device) => device.serial === preferredSerial);
+    return requested ? 'Requested emulator is ' + requested.state + '.' : 'Requested emulator is not listed.';
+  }
+  const emulators = devices.filter((device) => /^emulator-\d+$/.test(device.serial));
+  const ready = readyDevices(emulators);
+  if (ready.length > 1) return 'More than one emulator is ready; select a serial explicitly.';
+  if (!emulators.length) return 'No emulator is listed.';
+  return 'No emulator is ready: ' + emulators.map((device) => device.serial + ':' + device.state).join(', ') + '.';
+}
+
+function processStartTime(pid) {
+  const stat = fs.readFileSync('/proc/' + pid + '/stat', 'utf8');
+  const close = stat.lastIndexOf(')');
+  if (close < 0) throw new Error('The supervisor process identity is unavailable.');
+  const startTime = stat.slice(close + 1).trim().split(/\s+/)[19];
+  if (!/^\d+$/.test(startTime ?? '')) throw new Error('The supervisor process identity is incomplete.');
+  return startTime;
+}
+
 function revisionStamp(cwd = REPO_ROOT) {
   const git = (args) => spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
   const sha = git(['rev-parse', 'HEAD']).stdout?.trim() || 'unknown';
@@ -125,7 +136,8 @@ function revisionStamp(cwd = REPO_ROOT) {
 }
 
 /** Fixed evidence layout for one revision. */
-function evidencePaths(revision, root = path.join(REPO_ROOT, '.agent-device', 'test-artifacts', 'live')) {
+function evidencePaths(revision, root = process.env.CANEGUARD_LIVE_EVIDENCE_DIR || path.join(REPO_ROOT, '.agent-device', 'test-artifacts', 'live')) {
+  root = path.resolve(root);
   const dir = path.join(root, revision.dirty ? revision.short + '-dirty' : revision.short);
   return {
     root,
@@ -140,14 +152,26 @@ function evidencePaths(revision, root = path.join(REPO_ROOT, '.agent-device', 't
   };
 }
 
-/** The app talks to the stub; an inherited API base URL is overridden on purpose. */
-function buildMetroEnv({ apiBaseUrl, today, baseEnv = process.env }) {
+function buildValidationEnv({ apiBaseUrl, today, baseEnv = process.env }) {
+  const url = new URL(apiBaseUrl);
+  if (apiBaseUrl !== VALIDATION_API) {
+    throw new Error('Android validation requires an explicit loopback HTTP API origin.');
+  }
+  const env = {};
+  for (const key of ['PATH', 'HOME', 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'TMPDIR', 'LANG', 'AGENT_DEVICE_HOME', 'AGENT_DEVICE_CLAIMS_DIR']) {
+    if (baseEnv[key]) env[key] = baseEnv[key];
+  }
   return {
-    ...baseEnv,
+    ...env,
     CI: '1',
+    NODE_ENV: 'development',
+    CANEGUARD_ANDROID_VALIDATION: '1',
     CANEGUARD_WEB_VALIDATE_TODAY: today,
+    EXPO_NO_DOTENV: '1',
     EXPO_NO_TELEMETRY: '1',
-    EXPO_PUBLIC_API_BASE_URL: apiBaseUrl,
+    EXPO_PUBLIC_API_BASE_URL: url.origin,
+    EXPO_PUBLIC_ANDROID_VALIDATION: '1',
+    EXPO_PUBLIC_VALIDATION_WORKTREE_MARKER: 'caneguard-validation-' + crypto.createHash('sha256').update(fs.realpathSync(REPO_ROOT)).digest('hex'),
   };
 }
 
@@ -164,16 +188,17 @@ function sleep(ms) {
 }
 
 /** Polls check() until it returns truthy or the timeout elapses. Never unbounded. */
-async function waitFor(check, { timeoutMs, intervalMs = 500 }) {
+async function waitFor(check, { timeoutMs, intervalMs = 500, interrupted = () => false }) {
   const deadline = Date.now() + timeoutMs;
   let last;
-  while (Date.now() < deadline) {
+  while (Date.now() < deadline && !interrupted()) {
     try {
       last = await check();
       if (last) {
         return last;
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof LiveUpError) throw error;
       last = null;
     }
     await sleep(intervalMs);
@@ -189,7 +214,7 @@ function httpGet(url, timeoutMs = 3000) {
       res.on('data', (chunk) => {
         body += chunk.slice(0, 200);
       });
-      res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, body, headers: res.headers }));
     });
     req.on('timeout', () => {
       req.destroy();
@@ -199,25 +224,40 @@ function httpGet(url, timeoutMs = 3000) {
   });
 }
 
-function sha256File(file) {
-  return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-}
-
-function listCachedApks(fingerprint, cacheRoot = path.join(REPO_ROOT, '.apk-cache')) {
-  const dir = path.join(cacheRoot, fingerprint);
-  if (!fs.existsSync(dir)) {
-    return [];
+async function prewarmAndroidBundle(metroUrl, marker, interruption) {
+  const origin = new URL(metroUrl);
+  const signal = AbortSignal.any([interruption, AbortSignal.timeout(TIMEOUT_MS.androidBundle)]);
+  const manifestResponse = await fetch(origin, {
+    headers: { 'expo-platform': 'android', accept: 'application/expo+json' },
+    redirect: 'error', signal,
+  });
+  if (!manifestResponse.ok) throw new Error('Metro did not return an Android development manifest.');
+  const manifest = await manifestResponse.json();
+  if (typeof manifest.launchAsset?.url !== 'string') throw new Error('The development manifest has no bundle URL.');
+  const bundleUrl = new URL(manifest.launchAsset.url, origin);
+  if (bundleUrl.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(bundleUrl.hostname) ||
+      bundleUrl.port !== origin.port || bundleUrl.username || bundleUrl.password ||
+      bundleUrl.searchParams.get('platform') !== 'android') {
+    throw new Error('The development manifest points outside the owned Android Metro origin.');
   }
-  return fs
-    .readdirSync(dir)
-    .filter((name) => name.endsWith('.apk'))
-    .map((name) => {
-      const file = path.join(dir, name);
-      return { file, sha: name.slice(0, -4), mtimeMs: fs.statSync(file).mtimeMs };
-    });
+  bundleUrl.hostname = origin.hostname;
+  const bundle = await fetch(bundleUrl, { redirect: 'error', signal });
+  if (!bundle.ok || !bundle.body) throw new Error('The Android bundle request failed.');
+  let bytes = 0;
+  let tail = '';
+  let found = false;
+  const decoder = new TextDecoder();
+  for await (const chunk of bundle.body) {
+    bytes += chunk.length;
+    if (bytes > 128 * 1024 * 1024) throw new Error('The Android bundle exceeded the size limit.');
+    const text = tail + decoder.decode(chunk, { stream: true });
+    found ||= text.includes(marker);
+    tail = text.slice(-marker.length);
+  }
+  if (!found) throw new Error('The Android bundle does not contain this worktree marker.');
+  return { url: bundleUrl.toString(), bytes };
 }
 
-/** Command transcript with the revision stamped; every external command is listed verbatim. */
 function createTranscript(paths, revision) {
   fs.mkdirSync(paths.screenshots, { recursive: true });
   fs.mkdirSync(paths.db, { recursive: true });
@@ -250,12 +290,31 @@ function createTranscript(paths, revision) {
 
 function writeManifest(paths, data) {
   fs.mkdirSync(paths.dir, { recursive: true });
-  fs.writeFileSync(paths.manifest, JSON.stringify(data, null, 2) + '\n');
+  writeJsonAtomic(paths.manifest, data);
   try {
-    fs.rmSync(paths.latest, { force: true, recursive: true });
+    const current = fs.lstatSync(paths.latest);
+    if (current.isSymbolicLink() && /^[0-9a-f]{12}(?:-dirty)?$/.test(fs.readlinkSync(paths.latest))) {
+      fs.unlinkSync(paths.latest);
+    } else {
+      return;
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') return;
+  }
+  try {
     fs.symlinkSync(path.basename(paths.dir), paths.latest);
   } catch {
-    // The symlink is a convenience; the fixed per-revision path is authoritative.
+    // The fixed per-revision path is authoritative if the convenience link cannot be created.
+  }
+}
+
+function writeJsonAtomic(file, value) {
+  const staging = file + '.' + crypto.randomUUID();
+  try {
+    fs.writeFileSync(staging, JSON.stringify(value, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+    fs.renameSync(staging, file);
+  } finally {
+    fs.rmSync(staging, { force: true });
   }
 }
 
@@ -273,6 +332,7 @@ function makeRunner(transcript) {
     transcript.log(formatCommand(command, args), exit);
     return {
       ok: result.status === 0,
+      status: result.status,
       missing: result.error && result.error.code === 'ENOENT',
       timedOut: Boolean(timedOut),
       stdout: result.stdout ?? '',
@@ -281,12 +341,12 @@ function makeRunner(transcript) {
   };
 }
 
-function generateFingerprint(run) {
-  const bin = path.join(REPO_ROOT, 'node_modules', '.bin', 'fingerprint');
+function generateFingerprint(run, env, cwd = REPO_ROOT) {
+  const bin = path.join(cwd, 'node_modules', '.bin', 'fingerprint');
   if (!fs.existsSync(bin)) {
     throw new LiveUpError('NO_DEPENDENCIES', 'node_modules is missing, so the expo fingerprint cannot be computed.', 'npm ci');
   }
-  const result = run(bin, ['fingerprint:generate', '--platform', 'android', '--source-skips', String(FINGERPRINT_SOURCE_SKIPS)], { timeoutMs: TIMEOUT_MS.fingerprint });
+  const result = run(bin, ['fingerprint:generate', '--platform', 'android', '--concurrent-io-limit', '2', '--source-skips', String(FINGERPRINT_SOURCE_SKIPS)], { cwd, env, timeoutMs: TIMEOUT_MS.fingerprint });
   const hash = (() => {
     try {
       return JSON.parse(result.stdout).hash;
@@ -300,43 +360,94 @@ function generateFingerprint(run) {
   return hash;
 }
 
-function installedApkSha(run, serial, paths) {
-  const pm = run(ADB, ['-s', serial, 'shell', 'pm', 'path', APP_PACKAGE]);
-  const remote = pm.stdout
-    .split('\n')
-    .map((line) => line.trim().replace(/^package:/, ''))
-    .find((line) => line.endsWith('base.apk'));
-  if (!remote) {
-    return null;
+function installedApkIdentity(run, serial) {
+  const pm = run(ADB, ['-s', serial, 'shell', 'pm', 'path', '--user', 'current', APP_PACKAGE]);
+  const reply = [pm.stdout, pm.stderr].filter(Boolean).join('\n').trim();
+  const packageMissing = [
+    '', 'Error: package ' + APP_PACKAGE + ' not found', 'Error: package ' + APP_PACKAGE + ' was not found',
+    'Error: package not found', 'Error: package not found: ' + APP_PACKAGE, 'Unknown package: ' + APP_PACKAGE,
+  ].includes(reply);
+  if (packageMissing && !pm.missing && !pm.timedOut) {
+    const packages = run(ADB, ['-s', serial, 'shell', 'pm', 'list', 'packages', '--user', 'current', APP_PACKAGE]);
+    const lines = packages.stdout.trim().split('\n').filter(Boolean);
+    if (packages.ok && !packages.stderr.trim() && lines.every((line) => /^package:[a-zA-Z0-9_.]+$/.test(line)) &&
+        !lines.includes('package:' + APP_PACKAGE)) return null;
   }
-  const local = path.join(paths.dir, 'installed-base.apk');
-  const pull = run(ADB, ['-s', serial, 'pull', remote, local], { timeoutMs: TIMEOUT_MS.install });
-  return pull.ok && fs.existsSync(local) ? sha256File(local) : null;
+  const match = /^package:(\/[^\s]+\/base\.apk)\s*$/.exec(pm.stdout);
+  if (!pm.ok || !match || pm.stderr.trim()) throw new Error('Could not inspect one base APK for the installed validation package.');
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'caneguard-installed-'));
+  try {
+    const local = path.join(scratch, 'base.apk');
+    const pull = run(ADB, ['-s', serial, 'pull', match[1], local], { timeoutMs: TIMEOUT_MS.install });
+    if (!pull.ok || !fs.existsSync(local)) throw new Error('Could not read the installed validation APK.');
+    return inspectApk(local);
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
-function verifyReverses(run, serial, ports) {
+function launchValidation(run, serial, { url, restart }) {
+  const shell = (...args) => run(ADB, ['-s', serial, 'shell', formatCommand(args[0], args.slice(1))]);
+  if (restart && !shell('am', 'force-stop', APP_PACKAGE).ok) throw new Error('Could not stop the validation package for reload.');
+  const opened = shell('am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', url, '-p', APP_PACKAGE);
+  if (!opened.ok || /(^|\n)Error:/i.test(opened.stdout + '\n' + opened.stderr) || !/^Status: ok$/m.test(opened.stdout)) {
+    throw new Error('Android did not confirm the package-scoped validation launch.');
+  }
+}
+
+function reverseMappings(run, serial) {
+  const result = run(ADB, ['-s', serial, 'reverse', '--list']);
+  if (!result.ok) throw new Error('Could not inspect the selected emulator reverse mappings.');
+  return result.stdout.split('\n').map((line) => line.trim().split(/\s+/))
+    .filter((parts) => parts.length === 3)
+    .map(([device, local, remote]) => ({ device, local, remote }));
+}
+
+function verifyReverses(run, serial, ports, owned, beforeCreate) {
+  const before = reverseMappings(run, serial);
   for (const port of ports) {
-    const result = run(ADB, ['-s', serial, 'reverse', 'tcp:' + port, 'tcp:' + port]);
-    if (!result.ok) {
-      throw new LiveUpError('REVERSE_FAILED', 'adb reverse tcp:' + port + ' failed: ' + result.stderr.trim(), 'adb -s ' + serial + ' reverse tcp:' + port + ' tcp:' + port);
+    const socket = 'tcp:' + port;
+    if (before.some((mapping) => mapping.local === socket)) {
+      throw new LiveUpError('REVERSE_BUSY', 'The emulator already has a mapping for ' + socket + '.', 'Coordinate the existing mapping with its owner.');
     }
+    beforeCreate(socket);
+    const result = run(ADB, ['-s', serial, 'reverse', '--no-rebind', socket, socket]);
+    if (!result.ok) throw new LiveUpError('REVERSE_FAILED', 'Could not create the owned mapping for ' + socket + '.', 'Inspect the selected emulator mappings.');
+    owned.push(socket);
   }
-  const list = run(ADB, ['-s', serial, 'reverse', '--list']).stdout;
-  const missing = ports.filter((port) => !list.includes('tcp:' + port));
-  if (missing.length > 0) {
-    throw new LiveUpError('REVERSE_MISSING', 'adb reverse --list lacks tcp:' + missing.join(', tcp:'), 'adb -s ' + serial + ' reverse --list');
+  const after = reverseMappings(run, serial);
+  if (owned.some((socket) => !after.some((mapping) => mapping.local === socket && mapping.remote === socket))) {
+    throw new LiveUpError('REVERSE_MISSING', 'An owned emulator mapping did not match its requested port.', 'Inspect the selected emulator mappings.');
   }
-  return list.trim();
+  return after;
 }
 
-function killGroup(child) {
-  if (child && child.pid && child.exitCode === null) {
-    try {
-      process.kill(-child.pid, 'SIGTERM');
-    } catch {
-      // already gone
-    }
+function removeOwnedReverses(run, serial, owned) {
+  if (!serial || !owned.length) return [];
+  const current = reverseMappings(run, serial);
+  const pending = [];
+  for (const socket of owned) {
+    const mapping = current.find((entry) => entry.local === socket);
+    if (!mapping) continue;
+    if (mapping.remote !== socket || !run(ADB, ['-s', serial, 'reverse', '--remove', socket]).ok) pending.push(socket);
   }
+  return pending;
+}
+
+async function stopOwnedMetro(child) {
+  if (!child || !child.pid || child.exitCode !== null || child.signalCode !== null || child.startError) return;
+  const exited = new Promise((resolve) => child.once('exit', () => resolve(true)));
+  try {
+    process.kill(-child.pid, 'SIGTERM');
+  } catch (error) {
+    if (error.code === 'ESRCH') return;
+    throw error;
+  }
+  let timer;
+  const deadline = new Promise((resolve) => { timer = setTimeout(() => resolve(false), 5000); });
+  const stopped = await Promise.race([exited, deadline]);
+  clearTimeout(timer);
+  if (!stopped) throw new Error('The owned Metro process did not exit.');
 }
 
 function startMetro(env, logFile) {
@@ -345,12 +456,18 @@ function startMetro(env, logFile) {
     throw new LiveUpError('NO_DEPENDENCIES', 'node_modules is missing, so Metro cannot start.', 'npm ci');
   }
   const out = fs.openSync(logFile, 'w');
-  return spawn(expo, ['start', '--dev-client', '--host', 'localhost', '--port', String(METRO_PORT)], {
-    cwd: REPO_ROOT,
-    detached: true,
-    env,
-    stdio: ['ignore', out, out],
-  });
+  try {
+    const child = spawn(expo, ['start', '--dev-client', '--host', 'localhost', '--port', String(METRO_PORT), '--max-workers', '2'], {
+      cwd: REPO_ROOT,
+      detached: true,
+      env,
+      stdio: ['ignore', out, out],
+    });
+    child.on('error', (error) => { child.startError = error; });
+    return child;
+  } finally {
+    fs.closeSync(out);
+  }
 }
 
 async function up(argv, deps = {}) {
@@ -367,37 +484,194 @@ async function up(argv, deps = {}) {
     startedAt: new Date().toISOString(),
     result: 'FAILED',
     evidence: path.relative(REPO_ROOT, paths.dir),
+    supervisorPid: process.pid,
+    supervisorStart: processStartTime(process.pid),
+    session: 'validation-' + crypto.randomUUID(),
+    worktree: REPO_ROOT,
+    package: APP_PACKAGE,
   };
-  const stubUrl = 'http://' + DEFAULT_STUB_API_HOST + ':' + DEFAULT_STUB_API_PORT;
+  manifest.stateDir = path.join(paths.dir, manifest.session);
+  const stubUrl = VALIDATION_API;
   const metroUrl = 'http://' + METRO_HOST + ':' + METRO_PORT;
   let stub;
   let metro;
+  let lane;
+  let serial;
+  let driverEnv;
+  let driverControl;
+  let journal;
+  let ownsJournal = false;
+  const checkpoint = () => {
+    if (ownsJournal) writeJsonAtomic(journal, { serial, session: manifest.session, driverAttempted: sessionAttempted,
+      metroAttempted: Boolean(metro), pendingCleanup: manifest.pendingCleanup, cleanupError: manifest.cleanupError });
+  };
+  let sessionAttempted = false;
+  let interrupted = false;
+  const controller = new AbortController();
+  let laneLost = false;
+  const signals = ['SIGINT', 'SIGTERM', 'SIGTSTP', 'SIGHUP'];
+  const onSignal = () => { interrupted = true; controller.abort(); };
+  const checkInterrupted = () => {
+    if (interrupted) throw new LiveUpError('INTERRUPTED', 'Validation preparation was interrupted.', 'Restart preparation after owned resources are released.');
+  };
+  for (const signal of signals) process.on(signal, onSignal);
+  const ownedReverses = [];
   const teardown = async () => {
-    killGroup(metro);
+    if (!lane) return;
+    manifest.result = 'STOPPING';
+    if (driverControl) {
+      try {
+        await driverControl.close();
+      } catch {
+        manifest.cleanupError = 'The owned driver listener did not close cleanly.';
+      }
+    }
+    if (sessionAttempted) {
+      const [closeArgs, stopArgs] = ownedDriverCloseArgs({ serial, session: manifest.session, stateDir: manifest.stateDir });
+      const close = run(DRIVER, closeArgs, { timeoutMs: TIMEOUT_MS.driver, env: driverEnv });
+      const stop = run(DRIVER, stopArgs, { timeoutMs: TIMEOUT_MS.driver, env: driverEnv });
+      if (!close.ok || !stop.ok) manifest.cleanupError = 'The owned driver session or daemon did not close cleanly.';
+      sessionAttempted = !close.ok || !stop.ok;
+    }
+    try {
+      if (!lane.held()) throw new Error('The validation lane was lost.');
+      const pending = removeOwnedReverses(run, serial, ownedReverses);
+      if (ownedReverses.length && manifest.pendingCleanup?.serial === serial) {
+        const uncertain = manifest.pendingCleanup.mappings.filter((socket) => !ownedReverses.includes(socket));
+        const mappings = [...new Set([...uncertain, ...pending])];
+        if (mappings.length) manifest.pendingCleanup = { serial, mappings };
+        else delete manifest.pendingCleanup;
+      }
+    } catch {
+      // Keep every journaled socket if the emulator disappears, including a
+      // mapping that may have been created before adb's result arrived.
+    }
+    try {
+      await stopOwnedMetro(metro);
+      metro = undefined;
+    } catch {
+      manifest.cleanupError = 'The owned Metro process did not close cleanly.';
+    }
     if (stub) {
-      await stub.close().catch(() => undefined);
+      try {
+        await stub.close();
+      } catch {
+        manifest.cleanupError = 'The owned stub server could not be closed.';
+      }
+    }
+    try {
+      if (ownsJournal) {
+        if (manifest.pendingCleanup || manifest.cleanupError) checkpoint();
+        else fs.rmSync(journal, { force: true });
+        ownsJournal = false;
+      }
+      manifest.result = manifest.pendingCleanup || manifest.cleanupError ? 'CLEANUP_PENDING' : manifest.failureCode ? manifest.failureResult : 'STOPPED';
+      writeManifest(paths, manifest);
+    } finally {
+      const heldLane = lane;
+      lane = undefined;
+      if (heldLane.held()) await heldLane.release();
     }
   };
 
   try {
+    lane = await acquireDeviceLane();
+    const heldLane = lane;
+    void lane.lost.then(() => {
+      if (lane === heldLane) {
+        laneLost = true;
+        manifest.cleanupError = 'The validation lane ended before cleanup.';
+        onSignal();
+      }
+    });
+    checkInterrupted();
+    const cacheRoot = deps.cacheRoot ?? projectCacheRoot(REPO_ROOT);
+    fs.mkdirSync(cacheRoot, { recursive: true, mode: 0o700 });
+    const cacheStat = fs.lstatSync(cacheRoot);
+    if (!cacheStat.isDirectory() || (cacheStat.mode & 0o077)) throw new Error('The shared validation cache must be a private directory.');
+    journal = path.join(cacheRoot, 'device-cleanup.json');
+    let previousManifest;
+    try {
+      previousManifest = JSON.parse(fs.readFileSync(journal, 'utf8'));
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw new Error('The shared validation cleanup record cannot be read.');
+    }
+    if (previousManifest?.pendingCleanup) manifest.pendingCleanup = previousManifest.pendingCleanup;
+    if (previousManifest?.cleanupError) manifest.cleanupError = previousManifest.cleanupError;
+    if (previousManifest?.cleanupError || previousManifest?.driverAttempted || previousManifest?.metroAttempted) {
+      throw new LiveUpError('CLEANUP_PENDING', 'A previous run may still own a driver session or Metro process.', 'Coordinate cleanup with the resource owner before preparing a new run.');
+    }
     // 1. Device. No ready native target is a recorded outcome, not a pass.
     const devicesRun = run(ADB, ['devices', '-l']);
     if (devicesRun.missing) {
       throw new LiveUpError('ADB_MISSING', 'adb is not on PATH.', 'npm run web:validate  # fallback only; record device-unavailable, then install platform-tools for the phone route', EXIT.DEVICE_UNAVAILABLE);
     }
+    if (!devicesRun.ok) throw new LiveUpError('ADB_FAILED', 'ADB could not list available devices.', 'Coordinate with the emulator owner.');
     const devices = parseAdbDevices(devicesRun.stdout);
     const device = pickDevice(devices, process.env.ANDROID_SERIAL);
     if (!device) {
-      const seen = devices.length ? devices.map((d) => d.serial + ':' + d.state).join(', ') : 'none listed';
-      throw new LiveUpError('DEVICE_UNAVAILABLE', 'No ready native target (adb devices: ' + seen + ').', 'npm run web:validate', EXIT.DEVICE_UNAVAILABLE);
+      throw new LiveUpError('DEVICE_UNAVAILABLE', describeDeviceSelectionFailure(devices, process.env.ANDROID_SERIAL), 'npm run web:validate', EXIT.DEVICE_UNAVAILABLE);
     }
     manifest.device = device;
+    serial = device.serial;
+    driverEnv = buildValidationEnv({ apiBaseUrl: stubUrl, today: REFERENCE_TIME.slice(0, 10) });
+    try {
+      requireUnclaimedEmulator((command, args) => run(command, args, { env: driverEnv }), device.serial);
+    } catch (error) {
+      throw new LiveUpError('DEVICE_CLAIMED', error.message, 'Coordinate claim release with the device owner.');
+    }
+    if (previousManifest?.pendingCleanup) {
+      const pending = previousManifest.pendingCleanup;
+      if (pending.serial !== device.serial || !Array.isArray(pending.mappings)) {
+        throw new LiveUpError('CLEANUP_PENDING', 'A previous run has unresolved cleanup for a different or unknown emulator.', 'Coordinate cleanup with the emulator owner.');
+      }
+      const current = reverseMappings(run, device.serial);
+      if (current.some((mapping) => pending.mappings.includes(mapping.local))) {
+        throw new LiveUpError('CLEANUP_PENDING', 'A previous run left a mapping whose ownership cannot be confirmed.', 'Coordinate cleanup with the emulator owner.');
+      }
+      delete manifest.pendingCleanup;
+      fs.rmSync(journal);
+    }
+    ownsJournal = true;
+    const booted = await waitFor(() => {
+      const result = run(ADB, ['-s', device.serial, 'shell', 'getprop', 'sys.boot_completed']);
+      return result.ok && result.stdout.trim() === '1';
+    }, { timeoutMs: TIMEOUT_MS.boot, interrupted: () => interrupted });
+    checkInterrupted();
+    if (!booted) {
+      throw new LiveUpError('BOOT_TIMEOUT', 'The selected emulator did not report boot completion within the bound.', 'Coordinate with the emulator owner; do not restart it.', EXIT.DEVICE_UNAVAILABLE);
+    }
 
-    // 2. Dev client: reuse by expo fingerprint; rebuild only on native delta.
-    const fingerprint = generateFingerprint(run);
+    // 2. Verify the validation signer and cache before selecting an APK.
+    const validationEnv = driverEnv;
+    const fingerprint = generateFingerprint(run, validationEnv);
     manifest.fingerprint = fingerprint;
-    const cached = listCachedApks(fingerprint, deps.cacheRoot);
-    const decision = decideClientAction({ cached, installedSha: installedApkSha(run, device.serial, paths) });
+    const signerHome = path.join(cacheRoot, 'validation-debug-home');
+    const keystore = path.join(signerHome, '.android', 'debug.keystore');
+    const installed = installedApkIdentity(run, device.serial);
+    let cached = [];
+    if (fs.existsSync(keystore)) {
+      for (const component of [cacheRoot, signerHome, path.dirname(keystore)]) {
+        if (!fs.lstatSync(component).isDirectory()) throw new Error('The validation signer path must contain only directories.');
+      }
+      if (!fs.lstatSync(keystore).isFile()) throw new Error('The validation signer must be a regular file.');
+      const certSha256 = signerDigest(run, keystore, { ...validationEnv, HOME: signerHome, LC_ALL: 'C' });
+      if (installed && (installed.packageName !== VALIDATION_PACKAGE || installed.certSha256 !== certSha256 ||
+          installed.abis.length !== 1 || installed.abis[0] !== 'x86_64' || !installed.debuggable || !installed.updatesDisabled)) {
+        throw new LiveUpError('INSTALLED_IDENTITY_MISMATCH', 'The installed validation APK has an unexpected package, signer or ABI.', 'Coordinate the existing validation app with its owner; do not uninstall it.');
+      }
+      cached = listVerifiedApks(cacheRoot, {
+        packageName: VALIDATION_PACKAGE,
+        abi: 'x86_64',
+        fingerprint,
+        buildInputs: nativeBuildInputs(REPO_ROOT, 'x86_64'),
+        certSha256,
+      });
+    } else if (installed) {
+      throw new LiveUpError('SIGNER_UNAVAILABLE', 'The installed validation APK cannot be matched to the shared validation signer.', 'Coordinate the existing validation app with its owner; do not uninstall it.');
+    }
+    checkInterrupted();
+    const decision = decideClientAction({ cached, installedSha: installed?.sha256 ?? null });
     manifest.devClient = { action: decision.action, reason: decision.reason, apkSha: decision.apk?.sha ?? null };
     if (decision.action === 'build') {
       throw new LiveUpError('NATIVE_DELTA', decision.reason + '. Fingerprint ' + fingerprint + '.', 'npm run live:build');
@@ -405,17 +679,23 @@ async function up(argv, deps = {}) {
     if (decision.action === 'install-cached') {
       const install = run(ADB, ['-s', device.serial, 'install', '-r', decision.apk.file], { timeoutMs: TIMEOUT_MS.install });
       if (!install.ok) {
-        throw new LiveUpError('INSTALL_FAILED', 'adb install of the cached dev client failed: ' + install.stderr.trim().slice(0, 200), 'npm run live:build');
+        throw new LiveUpError('INSTALL_FAILED', 'Installing the verified validation APK failed: ' + install.stderr.trim().slice(0, 200), 'Inspect the validation package and signer; do not uninstall the ordinary app.');
+      }
+      const installedAfter = installedApkIdentity(run, device.serial);
+      if (!installedAfter || installedAfter.sha256 !== decision.apk.sha || installedAfter.packageName !== VALIDATION_PACKAGE) {
+        throw new LiveUpError('INSTALL_IDENTITY_MISMATCH', 'The installed validation APK does not match the verified cached bytes.', 'Stop and coordinate package inspection.');
       }
     }
 
+    checkInterrupted();
     // 3. Stub API and Metro on fixed ports, each waited on its health endpoint.
-    const today = resolveTodayKey();
+    const today = REFERENCE_TIME.slice(0, 10);
     try {
       stub = await startStubServer({
         host: DEFAULT_STUB_API_HOST,
         log: (line) => fs.appendFileSync(paths.stubLog, line + '\n'),
         port: DEFAULT_STUB_API_PORT,
+        scenario: MOBILE_SCENARIO,
         today,
       });
     } catch (error) {
@@ -424,33 +704,84 @@ async function up(argv, deps = {}) {
     if ((await httpGet(metroUrl + '/status')) !== null) {
       throw new LiveUpError('METRO_PORT', 'Something already answers on :' + METRO_PORT + '; a fixed-port Metro must be the one this command starts.', "ss -ltnp '( sport = :" + METRO_PORT + " )'");
     }
-    metro = startMetro(buildMetroEnv({ apiBaseUrl: stub.baseUrl, today }), paths.metroLog);
+    const metroEnv = { ...validationEnv, CANEGUARD_VALIDATION_METRO_RUN: manifest.session };
+    metro = startMetro(metroEnv, paths.metroLog);
+    checkpoint();
     transcript.log('expo start --dev-client --host localhost --port ' + METRO_PORT + ' (EXPO_PUBLIC_API_BASE_URL=' + stub.baseUrl + ')', 'started');
     const stubUp = await waitFor(async () => {
-      const res = await httpGet(stubUrl + '/');
-      return res && res.status < 500;
-    }, { timeoutMs: TIMEOUT_MS.stubHealth });
+      const res = await httpGet(stubUrl + '/__validation__/health');
+      try {
+        const body = JSON.parse(res?.body ?? '');
+        return res.status === 200 && body.service === 'caneguard-validation-stub' && body.scenario === MOBILE_SCENARIO && body.referenceTime === REFERENCE_TIME;
+      } catch {
+        return false;
+      }
+    }, { timeoutMs: TIMEOUT_MS.stubHealth, interrupted: () => interrupted });
+    checkInterrupted();
     if (!stubUp) {
       throw new LiveUpError('STUB_UNHEALTHY', 'The stub API did not answer on ' + stubUrl + ' within ' + TIMEOUT_MS.stubHealth + 'ms.', 'tail ' + paths.stubLog);
     }
     const metroUp = await waitFor(async () => {
-      if (metro.exitCode !== null) {
-        throw new LiveUpError('METRO_EXITED', 'Metro exited early (code ' + metro.exitCode + ').', 'tail -40 ' + paths.metroLog);
+      if (metro.startError || metro.exitCode !== null) {
+        throw new LiveUpError('METRO_EXITED', 'Metro exited or failed to start.', 'Inspect the owned Metro log.');
       }
       const res = await httpGet(metroUrl + '/status');
-      return res && res.body.includes('packager-status:running');
-    }, { timeoutMs: TIMEOUT_MS.metroHealth });
+      if (res?.status !== 200 || !res.body.includes('packager-status:running') ||
+          res.headers['x-react-native-project-root'] !== encodeURI(REPO_ROOT)) return false;
+      const owner = await httpGet(metroUrl + '/__caneguard_validation_metro');
+      return owner?.status === 200 && owner.body === manifest.session;
+    }, { timeoutMs: TIMEOUT_MS.metroHealth, interrupted: () => interrupted });
+    checkInterrupted();
     if (!metroUp) {
       throw new LiveUpError('METRO_UNHEALTHY', 'Metro did not report packager-status:running on ' + metroUrl + ' within ' + TIMEOUT_MS.metroHealth + 'ms.', 'tail -40 ' + paths.metroLog);
     }
 
     // 4. Reverses so the phone reaches both servers on 127.0.0.1.
-    manifest.reverse = verifyReverses(run, device.serial, [METRO_PORT, DEFAULT_STUB_API_PORT]);
+    manifest.reverse = verifyReverses(run, device.serial, [METRO_PORT, DEFAULT_STUB_API_PORT], ownedReverses, (socket) => {
+      manifest.pendingCleanup = { serial: device.serial, mappings: [...ownedReverses, socket] };
+      checkpoint();
+    });
+    try {
+      const bundleStarted = Date.now();
+      manifest.bundle = await prewarmAndroidBundle(metroUrl, validationEnv.EXPO_PUBLIC_VALIDATION_WORKTREE_MARKER, controller.signal);
+      manifest.bundle.durationMs = Date.now() - bundleStarted;
+      checkInterrupted();
+    } catch (error) {
+      throw new LiveUpError('ANDROID_BUNDLE_FAILED', error.message, 'Inspect the owned Metro log and Android manifest.');
+    }
 
-    // 5. READY.
+    // Check again immediately before opening; the emulator must remain under
+    // the external device coordinator as well as the harness lane.
+    requireUnclaimedEmulator((command, args) => run(command, args, { env: driverEnv }), serial);
+    fs.mkdirSync(manifest.stateDir, { mode: 0o700 });
+    sessionAttempted = true;
+    checkpoint();
+    const binding = { serial, session: manifest.session, stateDir: manifest.stateDir, metro: metroUrl };
+    const launchRequest = scopedRequest(['metro', 'reload'], binding, {});
+    const opened = run(DRIVER, ['open', APP_PACKAGE, '--foreground', '--platform', 'android', '--serial', serial, '--session', manifest.session, '--state-dir', manifest.stateDir, '--metro-host', METRO_HOST, '--metro-port', String(METRO_PORT)], { timeoutMs: TIMEOUT_MS.driver, env: driverEnv });
+    if (!opened.ok) throw new LiveUpError('DRIVER_OPEN_FAILED', 'The validation app session did not open.', 'Inspect the owned driver session and emulator state.');
+    checkInterrupted();
+    launchValidation(run, serial, launchRequest);
+    driverControl = await startRunDriver({ session: manifest.session, run: (args) => {
+      if (manifest.result !== 'READY' || interrupted || !lane?.held() || metro?.exitCode !== null || metro?.signalCode !== null) {
+        throw new Error('The validation supervisor is not accepting commands.');
+      }
+      const request = scopedRequest(args, binding, { root: REPO_ROOT, scenario: MOBILE_SCENARIO, reportIds: REPORT_IDS });
+      if (request.url) {
+        const start = Date.now();
+        launchValidation(run, serial, request);
+        return { code: 0, stdout: 'Validation package launched in ' + (Date.now() - start) + 'ms.\n' };
+      }
+      const result = run(DRIVER, request.args, { timeoutMs: TIMEOUT_MS.driver, env: driverEnv });
+      if (result.timedOut) setImmediate(onSignal);
+      return { code: result.ok ? 0 : (result.status || 1), stdout: result.stdout, stderr: result.stderr };
+    } });
+    checkInterrupted();
+    manifest.socketPath = driverControl.socketPath;
     manifest.result = 'READY';
     manifest.stub = stubUrl;
     manifest.metro = metroUrl;
+    manifest.fixtureScenario = MOBILE_SCENARIO;
     manifest.readyAt = new Date().toISOString();
     writeManifest(paths, manifest);
     transcript.note('READY at ' + manifest.readyAt + ' on ' + device.serial + '; all later commands are agent-device commands logged via npm run live:ad.');
@@ -462,36 +793,32 @@ async function up(argv, deps = {}) {
     console.log('  Metro       ' + metroUrl + '  (reversed; API base URL = stub)');
     console.log('  driver      ' + DRIVER + ' via: npm run live:ad -- <agent-device args>');
     console.log('  evidence    ' + path.relative(REPO_ROOT, paths.dir) + '/ (screenshots/, db/, transcript.md, run.json)');
-    console.log('  connect     adb -s ' + device.serial + " shell am start -a android.intent.action.VIEW -d 'exp://127.0.0.1:" + METRO_PORT + "'");
-
     if (exitAfterReady) {
       await teardown();
-      return EXIT.OK;
+      return manifest.pendingCleanup || manifest.cleanupError ? EXIT.FAILED : EXIT.OK;
     }
-    return await new Promise((resolve) => {
-      const stop = () => {
-        void teardown().then(() => resolve(EXIT.OK));
-      };
-      process.once('SIGINT', stop);
-      process.once('SIGTERM', stop);
+    const result = await new Promise((resolve) => {
+      controller.signal.addEventListener('abort', () => resolve(laneLost ? EXIT.FAILED : EXIT.OK), { once: true });
       metro.once('exit', () => {
         console.error('live:up: Metro exited; stopping.');
-        void teardown().then(() => resolve(EXIT.FAILED));
+        resolve(EXIT.FAILED);
       });
+      if (interrupted || metro.exitCode !== null || metro.signalCode !== null) resolve(EXIT.FAILED);
     });
-  } catch (error) {
     await teardown();
-    if (!(error instanceof LiveUpError)) {
-      throw error;
-    }
-    manifest.result = error.code === 'DEVICE_UNAVAILABLE' || error.code === 'ADB_MISSING' ? 'DEVICE_UNAVAILABLE' : 'FAILED';
+    return manifest.pendingCleanup || manifest.cleanupError ? EXIT.FAILED : result;
+  } catch (failure) {
+    const error = failure instanceof LiveUpError ? failure : new LiveUpError('PREPARATION_FAILED', failure.message, 'Inspect the validation run record.');
+    manifest.result = error.exitCode === EXIT.DEVICE_UNAVAILABLE ? 'DEVICE_UNAVAILABLE' : 'FAILED';
+    manifest.failureResult = manifest.result;
+    manifest.failureCode = error.code;
     manifest.reason = error.message;
     manifest.fix = error.fix;
-    if (manifest.result === 'DEVICE_UNAVAILABLE') {
+    if (manifest.failureResult === 'DEVICE_UNAVAILABLE') {
       manifest.verdict = 'inconclusive: no ready native target; web fallback (npm run web:validate) is device-unavailable, not pass';
       manifest.fallback = 'npm run web:validate';
     }
-    writeManifest(paths, manifest);
+    if (lane) await teardown();
     console.error('live:up ' + manifest.result + ': ' + error.message);
     if (manifest.verdict) {
       console.error('live:up ' + manifest.verdict);
@@ -499,71 +826,54 @@ async function up(argv, deps = {}) {
     console.error('live:up fix: ' + error.fix);
     console.error('live:up record: ' + path.relative(REPO_ROOT, paths.manifest));
     return error.exitCode;
+  } finally {
+    for (const signal of signals) process.removeListener(signal, onSignal);
   }
 }
 
-/** Runs one agent-device command and logs it verbatim into the revision's transcript. */
-function ad(args) {
-  if (args.length === 0) {
-    console.error('usage: npm run live:ad -- <agent-device args>   e.g. -- snapshot');
-    return EXIT.USAGE;
+async function ad(args) {
+  const root = evidencePaths(revisionStamp()).root;
+  try {
+    const latest = fs.readlinkSync(path.join(root, 'latest'));
+    if (!/^[0-9a-f]{12}(?:-dirty)?$/.test(latest)) throw new Error('Invalid run record link.');
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, latest, 'run.json'), 'utf8'));
+    if (manifest.result !== 'READY' || manifest.worktree !== REPO_ROOT || manifest.package !== APP_PACKAGE ||
+        !/^validation-[0-9a-f-]{36}$/.test(manifest.session ?? '') ||
+        !Number.isInteger(manifest.supervisorPid) || manifest.supervisorPid <= 0 ||
+        processStartTime(manifest.supervisorPid) !== manifest.supervisorStart) {
+      throw new Error('The current validation supervisor is not ready.');
+    }
+    const result = await requestRunDriver(manifest, args, TIMEOUT_MS.driver + TIMEOUT_MS.adb * 2);
+    if (result.stdout) process.stdout.write(result.stdout);
+    if (result.stderr) process.stderr.write(result.stderr);
+    return result.code;
+  } catch (error) {
+    console.error('live:ad requires the current ready validation supervisor: ' + error.message);
+    return EXIT.FAILED;
   }
-  const revision = revisionStamp();
-  const paths = evidencePaths(revision);
-  const transcript = createTranscript(paths, revision);
-  const result = spawnSync(DRIVER, args, { cwd: REPO_ROOT, stdio: 'inherit', timeout: TIMEOUT_MS.driver });
-  const timedOut = result.error && result.error.code === 'ETIMEDOUT';
-  transcript.log(formatCommand(DRIVER, args), timedOut ? 'timeout ' + TIMEOUT_MS.driver + 'ms' : result.status ?? 'error');
-  return timedOut || result.status === null ? EXIT.FAILED : result.status;
 }
 
-/** Local-only dev client rebuild for a native delta. Never EAS. */
 function build() {
   const revision = revisionStamp();
   const paths = evidencePaths(revision);
-  const transcript = createTranscript(paths, revision);
-  const run = makeRunner(transcript);
-  const fail = (message, fix) => {
-    console.error('live:build FAILED: ' + message);
-    console.error('live:build fix: ' + fix);
-    return EXIT.FAILED;
-  };
-  const devices = parseAdbDevices(run(ADB, ['devices', '-l']).stdout);
-  const device = pickDevice(devices, process.env.ANDROID_SERIAL);
-  if (!device) {
-    return fail('No ready native target to install onto.', 'npm run web:validate  # fallback only; device-unavailable');
-  }
-  let fingerprint;
+  const run = makeRunner(createTranscript(paths, revision));
   try {
-    fingerprint = generateFingerprint(run);
+    const env = buildValidationEnv({ apiBaseUrl: VALIDATION_API, today: REFERENCE_TIME.slice(0, 10) });
+    const result = buildValidationApk({
+      root: REPO_ROOT,
+      cacheRoot: projectCacheRoot(REPO_ROOT),
+      env,
+      run,
+      fingerprintFor: (cwd) => generateFingerprint(run, env, cwd),
+      revision: revision.sha,
+      timeoutMs: TIMEOUT_MS.build,
+    });
+    console.log('live:build OK fingerprint ' + result.metadata.fingerprint + ' apk sha ' + result.sha);
+    return EXIT.OK;
   } catch (error) {
-    return fail(error.message, error.fix);
+    console.error('live:build FAILED: ' + error.message);
+    return EXIT.FAILED;
   }
-  const androidDir = path.join(REPO_ROOT, 'android');
-  if (!fs.existsSync(androidDir)) {
-    const prebuild = run('npx', ['--no-install', 'expo', 'prebuild', '--platform', 'android', '--no-install'], { timeoutMs: TIMEOUT_MS.build });
-    if (!prebuild.ok) {
-      return fail('expo prebuild failed: ' + prebuild.stderr.slice(0, 300), 'npx --no-install expo prebuild --platform android --no-install');
-    }
-  }
-  const gradle = run('./gradlew', [':app:assembleDebug'], { cwd: androidDir, timeoutMs: TIMEOUT_MS.build });
-  if (!gradle.ok) {
-    return fail('./gradlew :app:assembleDebug failed: ' + (gradle.stderr || gradle.stdout).slice(-300), 'cd android && ./gradlew :app:assembleDebug  # needs the Android SDK and a JDK');
-  }
-  const built = path.join(androidDir, 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk');
-  if (!fs.existsSync(built)) {
-    return fail('The debug APK was not produced at ' + built + '.', 'cd android && ./gradlew :app:assembleDebug');
-  }
-  const sha = sha256File(built);
-  const dest = path.join(REPO_ROOT, '.apk-cache', fingerprint, sha + '.apk');
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
-  fs.copyFileSync(built, dest);
-  const install = run(ADB, ['-s', device.serial, 'install', '-r', dest], { timeoutMs: TIMEOUT_MS.install });
-  if (!install.ok) {
-    return fail('adb install -r failed: ' + install.stderr.trim().slice(0, 200), 'adb -s ' + device.serial + ' install -r ' + dest);
-  }
-  console.log('live:build OK fingerprint ' + fingerprint + ' apk sha ' + sha + ' -> ' + path.relative(REPO_ROOT, dest));
-  return EXIT.OK;
 }
 
 async function main(argv = process.argv.slice(2)) {
@@ -572,7 +882,16 @@ async function main(argv = process.argv.slice(2)) {
     return ad(rest);
   }
   if (command === 'build') {
-    return build();
+    const cacheRoot = projectCacheRoot(REPO_ROOT);
+    fs.mkdirSync(cacheRoot, { recursive: true, mode: 0o700 });
+    if (!fs.lstatSync(cacheRoot).isDirectory()) throw new Error('The validation cache root must not be a link.');
+    const buildLock = path.join(cacheRoot, 'validation-build.lock');
+    const lane = await acquireDeviceLane({ lockPath: buildLock });
+    try {
+      return build();
+    } finally {
+      await lane.release();
+    }
   }
   if (argv.includes('--help') || argv.includes('-h')) {
     console.log('npm run live:up [-- --exit-after-ready] | live:ad -- <agent-device args> | live:build. See docs/qa/live-validation.md.');
@@ -596,10 +915,13 @@ if (require.main === module) {
 module.exports = {
   EXIT,
   METRO_PORT,
-  buildMetroEnv,
+  buildValidationEnv,
   decideClientAction,
+  describeDeviceSelectionFailure,
   evidencePaths,
   formatCommand,
+  installedApkIdentity,
+  launchValidation,
   main,
   parseAdbDevices,
   pickDevice,

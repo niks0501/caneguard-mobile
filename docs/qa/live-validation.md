@@ -1,72 +1,89 @@
-# Live (device) validation
+# Android live validation
 
-`npm run live:up` is the single entry point for proving behaviour on a phone or
-emulator. Device proof means **agent-device** commands: it is the mandated
-live-validation driver. The web route (`npm run web:validate`, see
-[`web-validation.md`](web-validation.md)) stays the first proof and the only
-fallback; it cannot prove native behaviour.
+The Android validation harness uses a separate local debug app and a loopback stub.
+It does not prove ordinary release packaging, production services, or a web flow.
 
-## Run it
+## Prerequisites
+
+1. Coordinate exclusive use of the already-running Android emulator before using Gradle, ADB, or the device.
+2. Install the locked project dependencies and Android SDK build tools.
+3. Reserve sufficient CPU and memory for a build or a cold Metro bundle using the local scheduler.
+4. Set `ANDROID_HOME` when the SDK is not at `~/Android/Sdk`.
+5. If evidence must live outside the working copy, set `CANEGUARD_LIVE_EVIDENCE_DIR` to a private task evidence directory in every harness shell.
+
+Do not restart or repair the emulator, uninstall the ordinary app, or clear its data.
+A foreign or stale Agent Device claim blocks the run: report its owner and session to the device coordinator.
+The harness never explicitly releases that claim.
+The upstream Agent Device CLI can automatically reclaim a stale claim during open or daemon startup, so the separate status check cannot prevent a claim racing with acquisition.
+The device coordinator must serialize all emulator users across that interval; the harness lock only coordinates harness runs.
+
+## Prepare and drive the isolated app
 
 ```bash
-npm run live:up                 # holds stub API + Metro until Ctrl-C; run it in the background
-npm run live:up -- --exit-after-ready   # same checks, then tear down (dry run)
-npm run live:ad -- <agent-device args>  # run one driver command and log it verbatim
-npm run live:build              # local-only dev client rebuild, native delta only
+npm run live:build              # explicitly build a missing or changed native APK
+npm run live:up                 # hold the validation session, stub and Metro until stopped
+npm run live:ad -- snapshot -i  # inspect the bound validation session
+npm run live:ad -- metro reload # reload JavaScript from this supervisor's Metro
+npm run live:ad -- route storage-debug # open the validation fixture control
 ```
 
-`live:up` runs these steps in order. Every wait is bounded, and any failure
-prints one fixing command and a non-zero exit.
+`live:build` stages the clean committed tree and computes its Android fingerprint before generating the APK.
+The repository's Git common directory holds the private validation cache and signer, so linked worktrees share both without sharing Metro caches.
+The build records its source revision, source tree, native inputs and APK hash.
+It verifies the package, ABI, debug signer, debug flag and disabled Expo Updates before caching or reuse.
+It does not install an APK or start an emulator.
+Run it only when the cache is missing or native inputs changed, and only after the device coordinator releases the lane.
+Tracked changes and untracked inputs make the build fail closed.
 
-1. `adb devices -l`. No target in state `device` records **DEVICE_UNAVAILABLE**
-   (exit 3), names the fallback `npm run web:validate`, and starts nothing.
-   A web-only run is *device-unavailable, inconclusive*, never a pass.
-2. `expo fingerprint` (Android) selects `.apk-cache/<fingerprint>/<sha>.apk`.
-   The installed dev client's base APK is pulled and hashed:
-   - sha matches a cached build: **reuse**;
-   - differs or not installed, a cached build exists: `adb install -r` of that cached build;
-   - nothing cached for this fingerprint: native delta; the fix is `npm run live:build`
-     (`expo prebuild` if needed, then `./gradlew :app:assembleDebug`, then cache and install).
-   Never spend EAS for dev verification. The fingerprint ignores `package.json` scripts and
-   `.gitignore` so tooling edits do not read as native change.
-3. Stub API on `127.0.0.1:8210` (checked by an HTTP request, 10 s bound) and Metro on
-   `127.0.0.1:8081` with `EXPO_PUBLIC_API_BASE_URL` pointed at the stub
-   (`/status` must report `packager-status:running`, 120 s bound). A busy port fails fast.
-4. `adb reverse tcp:8081` and `tcp:8210`, then `adb reverse --list` must show both.
-5. Prints **READY** with revision, device, dev client action and fingerprint, URLs and the
-   evidence directory.
+`live:up` locks the harness lane, selects one boot-complete emulator and refuses existing foreign claims.
+It checks the validation APK against the cache and installed package, starts a local stub and isolated Metro, verifies the Android bundle, and opens a private Agent Device session.
+A matching installed APK requires neither an install nor a build.
+A verified cached APK can be installed only under the separate validation package identity.
+A mismatch, occupied port, ambiguous device, missing cache or unverified bundle stops the run.
 
-Then open the dev client with the `connect` command READY prints (or
-`scripts/ad-flow-env.sh connect-metro`) and sign in with the fake accounts from
-`web-validation.md`.
+The validation package is `com.niks0501.caneguard.validation`, with scheme `caneguard-validation` and Expo Updates disabled.
+The ordinary app remains a separate package.
+`live:ad` sends commands to the supervisor that owns the run.
+The supervisor supplies the exact serial, session, state directory and environment; command-line overrides are not accepted.
+The reload restarts only the validation package and explicitly opens its dev-client URL, rather than broadcasting through Metro.
+Stopping or suspending `live:up` stops accepting commands before it closes the owned session, daemon, servers and known mappings.
+The shared cleanup record blocks other worktrees if an interrupted run may still own a resource.
+On the same serial, a later run can confirm a pending reverse is absent but must leave an uncertain mapping untouched.
+Never claim a clean teardown when the run record reports a cleanup error.
 
-## Driver and run log
+## Local report scenario
 
-Drive the phone only with agent-device through `npm run live:ad -- …`
-(for example `-- open com.niks0501.caneguard --platform android`, `-- snapshot -i`,
-`-- click 'id="scan.choose-gallery"'`, `-- screenshot <path>`). The wrapper appends each
-command verbatim, with a UTC time and exit code, to the transcript, so the run log
-names the driver and lists every navigation and input command. Connectivity toggles
-(`adb shell svc wifi|data disable|enable`) and any other adb command used to set
-state are listed in the evidence record the same way.
+The stub's mobile scenario is opt-in and loopback-only.
+It provides a fake field reporter and five fixed report identities with stable local receipts.
+Sign in to the validation app with the fake account configured for the stub.
+When the emulator is offline, the developer-only Storage diagnostics screen exposes **Create validation reports** for that account and validation package only.
+The button creates finalized pending reports using the app's database and managed image storage.
+Confirm the five reports remain pending and that there are no receipts while offline.
+Reconnect and observe the app's normal sync and the stub's receipts.
+Read `/__validation__/receipts` with the fake reporter's bearer token; other accounts cannot inspect or create receipts.
+After recording the results, disconnect again and use **Remove validation reports** to remove only the fixture identities and their owned media.
+The control refuses unexpected related data or reports still syncing.
+Record the original connectivity state, restore it after the check, and do not change another device's network state.
+If interrupted, clean the same fixtures before seeding a fresh replay; do not clear app data to recover them.
 
-## Fixed evidence paths
+A screen or stub response alone does not prove the complete reconnect journey.
+Establish the journey interactively in Mode A before adding `.agent-device/flows/android-validation/reconnect.ad`.
+The focused Mode B entry point is `npm run live:ad -- replay reconnect` once that flow is checked in.
+It uses the active validation session and supplies `VALIDATION_PACKAGE`, `VALIDATION_SERIAL`, `VALIDATION_SCENARIO` and `VALIDATION_REPORT_IDS`.
+Do not use the general `e2e:flow` runner, which does not bind that validation session.
+The scoped flow may assert or navigate, but does not open or close the session, change connectivity, or replace another app's data.
+Stage and confirm connectivity with the emulator owner, and check the receipt result separately.
+After a divergence, resume once with **the reported step and plan digest** if the plan is unchanged and the state is understood.
+Report an unavailable device step as inconclusive.
 
-Per revision: `.agent-device/test-artifacts/live/<short-sha>[-dirty]/`, with
-`live/latest` pointing at the newest run. The directory is git-ignored; copy durable
-evidence to the review artifact store as `.agent-device/evidence/README.md` describes.
+## Evidence and interpretation
 
-| Path | Content |
-| --- | --- |
-| `transcript.md` | revision stamp, driver name, every command in order with time and exit |
-| `run.json` | result (`READY`, `DEVICE_UNAVAILABLE`, `FAILED`), device, fingerprint, APK sha, reversal list, fix command |
-| `screenshots/` | `agent-device screenshot` output, named `NN-step.png` |
-| `db/` | database copies pulled from the app (`adb exec-out run-as com.niks0501.caneguard cat databases/<db> > db/<name>.db`) |
-| `stub.log`, `metro.log` | stub requests and Metro output |
+By default, run records live under `.agent-device/test-artifacts/live/<revision>[-dirty]/` and `live/latest` points to the most recent record.
+`CANEGUARD_LIVE_EVIDENCE_DIR` moves this root to a private evidence directory.
+The record and transcript name the selected device, package, fingerprint, APK hash, bundle check, owned mappings and command outcomes.
+Keep screenshots and other proof with that run, and do not commit evidence or generated caches.
 
-## Rules that still apply
-
-- Web-first proof before any phone claim.
-- Missing phone, stale dev client or an unproven step is **inconclusive**, not pass.
-- Dev client reuse is fingerprint-gated; rebuild locally only on a native delta.
-- Record revision, fingerprint, APK sha and these evidence paths.
+Record cold preparation, each warm reload and scheduler queue time separately.
+Confirm from the run and build logs that warm JavaScript-only reloads ran no Gradle build and no install.
+An unavailable device, failed cleanup, stale claim, missing proof or incomplete journey is inconclusive, not a pass.
+The separate web validation route remains available for web behavior, but it cannot establish native Android behavior.

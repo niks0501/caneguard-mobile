@@ -14,6 +14,7 @@
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
+const { MOBILE_SCENARIO, REFERENCE_TIME, createMobileScenario, fixtureScanId } = require('./mobile-scenario');
 
 const {
   FAKE_ACCOUNT,
@@ -131,6 +132,14 @@ function authorizedAccount(req) {
   return ACCOUNT_BY_TOKEN.get(header.slice('Bearer '.length)) ?? null;
 }
 
+function allowMobileReporter(req, res) {
+  const account = authorizedAccount(req);
+  if (account === FAKE_ACCOUNT) return true;
+  if (account) sendJson(res, 403, { code: 'FORBIDDEN', message: 'Use the validation field reporter.' });
+  else sendJson(res, 401, { code: 'UNAUTHENTICATED', message: 'The validation session is not signed in.' });
+  return false;
+}
+
 function sendImage(res, body, contentType = 'image/jpeg') {
   setCorsHeaders(res);
   res.statusCode = 200;
@@ -145,6 +154,7 @@ function isRecord(value) {
 
 function createRequestHandler({
   log = () => {},
+  mobileScenario,
   seedImageAssets = new Map(),
   syncBefore,
   validationFiles = new Map(),
@@ -162,7 +172,51 @@ function createRequestHandler({
       return;
     }
 
-    if (pathname === VALIDATION_FILES_PATH && req.method === 'PUT') {
+    if (mobileScenario && pathname === '/__validation__/health' && req.method === 'GET') {
+      sendJson(res, 200, { service: 'caneguard-validation-stub', scenario: mobileScenario.id, referenceTime: mobileScenario.referenceTime });
+      return;
+    }
+
+    if (mobileScenario && pathname === '/__validation__/receipts' && req.method === 'GET') {
+      if (!allowMobileReporter(req, res)) return;
+      sendJson(res, 200, { receipts: [...mobileScenario.receipts.values()] });
+      return;
+    }
+
+    if (mobileScenario && pathname === '/api/v3/mobile/reports' && req.method === 'POST') {
+      if (!allowMobileReporter(req, res)) return;
+      try {
+        const contentType = req.headers['content-type'] ?? '';
+        if (!contentType.startsWith('multipart/form-data;')) throw new Error('Expected multipart form data.');
+        const body = await readBodyBuffer(req, MAX_IMAGE_BYTES + MAX_BODY_BYTES);
+        const form = await new Request('http://stub.local/', { method: 'POST', headers: { 'content-type': contentType }, body }).formData();
+        const clientUuid = form.get('client_uuid');
+        const image = form.get('image');
+        if (new Set([...form.keys()]).size !== [...form.keys()].length ||
+            typeof clientUuid !== 'string' || !mobileScenario.reportIds.includes(clientUuid) ||
+            form.get('scan_record_client_uuid') !== fixtureScanId(clientUuid) ||
+            form.get('captured_at') !== mobileScenario.referenceTime ||
+            !(image instanceof File) || image.type !== 'image/jpeg' || image.size === 0 || image.size > MAX_IMAGE_BYTES ||
+            [...form].some(([name, value]) => name !== 'image' && value instanceof File)) {
+          throw new Error('The report is not one of the seeded validation reports with an image.');
+        }
+        const replayed = mobileScenario.receipts.has(clientUuid);
+        const receipt = mobileScenario.receipts.get(clientUuid) ?? { client_uuid: clientUuid, uuid: clientUuid };
+        mobileScenario.receipts.set(clientUuid, receipt);
+        sendJson(res, replayed ? 200 : 201, { data: { identity: receipt }, meta: { replayed } });
+      } catch (error) {
+        sendJson(res, 400, { code: 'VALIDATION_ERROR', message: error.message });
+      }
+      return;
+    }
+
+    if (mobileScenario && pathname === '/api/v3/mobile/reports/statuses' && req.method === 'GET') {
+      if (!allowMobileReporter(req, res)) return;
+      sendJson(res, 200, emptyPage(mobileScenario.referenceTime));
+      return;
+    }
+
+    if (!mobileScenario && pathname === VALIDATION_FILES_PATH && req.method === 'PUT') {
       const requestedPath = requestUrl.searchParams.get('path') ?? '';
       if (!SCAN_IMAGE_PATH_PATTERN.test(requestedPath)) {
         sendJson(res, 400, {
@@ -235,7 +289,7 @@ function createRequestHandler({
         ? body.password
         : '';
       const entry = ACCOUNT_BY_EMAIL.get(email);
-      if (!entry || password !== FAKE_PASSWORD) {
+      if (!entry || password !== FAKE_PASSWORD || (mobileScenario && entry.account !== FAKE_ACCOUNT)) {
         sendJson(res, 401, {
           code: 'INVALID_CREDENTIALS',
           message: 'The email or password is incorrect.',
@@ -265,6 +319,7 @@ function createRequestHandler({
     }
 
     if (pathname === LOGOUT_PATH && req.method === 'DELETE') {
+      if (mobileScenario && !allowMobileReporter(req, res)) return;
       sendJson(res, 200, { message: 'The validation session ended.' });
       return;
     }
@@ -307,7 +362,7 @@ function createRequestHandler({
       return;
     }
 
-    if (pathname === NOTIFICATIONS_READ_ALL_PATH && req.method === 'POST') {
+    if (!mobileScenario && pathname === NOTIFICATIONS_READ_ALL_PATH && req.method === 'POST') {
       if (!authorizedAccount(req)) {
         sendJson(res, 401, {
           code: 'UNAUTHENTICATED',
@@ -322,7 +377,7 @@ function createRequestHandler({
     // The read-only walkthrough also asks for feeds this stub does not seed
     // (report statuses, reference data). A well-formed empty page keeps those
     // screens quiet instead of inventing records.
-    if (req.method === 'GET') {
+    if (req.method === 'GET' && !mobileScenario) {
       sendJson(res, 200, emptyPage(syncBefore));
       return;
     }
@@ -343,9 +398,15 @@ function startStubServer(options = {}) {
     host = DEFAULT_STUB_API_HOST,
     log = () => {},
     port = DEFAULT_STUB_API_PORT,
-    today = resolveTodayKey(),
+    scenario,
   } = options;
-  const syncBefore = new Date().toISOString();
+  if (scenario && (scenario !== MOBILE_SCENARIO || host !== DEFAULT_STUB_API_HOST ||
+      (options.today && options.today !== REFERENCE_TIME.slice(0, 10)))) {
+    throw new Error('The mobile scenario requires its known identifier, loopback host and reference date.');
+  }
+  const mobileScenario = scenario ? createMobileScenario() : undefined;
+  const today = options.today ?? (mobileScenario ? REFERENCE_TIME.slice(0, 10) : resolveTodayKey());
+  const syncBefore = mobileScenario?.referenceTime ?? new Date().toISOString();
   const visits = buildAssignments({ today });
   const seedImageAssets = new Map(
     buildScanRecords({ today }).map((record) => [
@@ -357,6 +418,7 @@ function startStubServer(options = {}) {
   const server = http.createServer(
     createRequestHandler({
       log,
+      mobileScenario,
       seedImageAssets,
       syncBefore,
       validationFiles,

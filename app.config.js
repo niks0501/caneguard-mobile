@@ -1,4 +1,5 @@
 const { validateQaEnvironment } = require('./scripts/qa-env');
+const { VALIDATION_API, VALIDATION_PACKAGE, VALIDATION_SCHEME, VALIDATION_SLUG } = require('./scripts/android-validation-identity');
 
 const AUTH_LINK_SCHEME = 'caneguardmobile';
 const AUTH_LINK_PATHS = ['/reset-password', '/verify-email'];
@@ -81,6 +82,29 @@ function readAppEnvironment() {
 }
 
 module.exports = ({ config }) => {
+  const isValidation = process.env.CANEGUARD_ANDROID_VALIDATION === '1';
+  if (isValidation) {
+    if (process.env.EAS_BUILD || process.env.EAS_BUILD_PROFILE || process.env.EAS_UPDATE ||
+        process.env.NODE_ENV === 'production' || process.env.EXPO_PUBLIC_QA_MODE === 'true') {
+      throw new Error('The Android validation variant is restricted to local debug builds.');
+    }
+    if (process.env.EXPO_NO_DOTENV !== '1' || process.env.EXPO_PUBLIC_API_BASE_URL !== VALIDATION_API) {
+      throw new Error('Use the Android validation launcher to set the local API and disable dotenv.');
+    }
+    const { eas: _eas, ...extra } = config.extra ?? {};
+    const { googleServicesFile: _googleServicesFile, ...android } = config.android ?? {};
+    const { ios: _ios, web: _web, ...base } = config;
+    return {
+      ...base,
+      platforms: ['android'],
+      name: 'CaneGuard Validation',
+      slug: VALIDATION_SLUG,
+      scheme: VALIDATION_SCHEME,
+      updates: { enabled: false },
+      extra: { ...extra, appEnvironment: 'development' },
+      android: { ...android, package: VALIDATION_PACKAGE, intentFilters: [] },
+    };
+  }
   const isQa =
     process.env.EXPO_PUBLIC_QA_MODE === 'true' ||
     process.env.EAS_BUILD_PROFILE === 'qa';

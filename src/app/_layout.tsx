@@ -34,6 +34,10 @@ import {
 import { startCrashReporting } from '@/features/observability/startCrashReporting';
 import { WebValidationSeed } from '../../validation/web-validation/WebValidationSeed';
 
+if (__DEV__ && process.env.EXPO_PUBLIC_VALIDATION_WORKTREE_MARKER) {
+  console.info('[android:validation]', process.env.EXPO_PUBLIC_VALIDATION_WORKTREE_MARKER);
+}
+
 // Crash and release-health reporting must be installed before the first screen
 // renders. It stays disabled unless the build supplied EXPO_PUBLIC_SENTRY_DSN.
 startCrashReporting();

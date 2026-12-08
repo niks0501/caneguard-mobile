@@ -95,6 +95,37 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 `package.json`; restore that file before committing. Mock locations come from
 the emulator console, for example `adb emu geo fix <longitude> <latitude>`.
 
+### Inspect a local validation APK without a device
+
+Use an existing Android SDK Build Tools installation and Java to inspect an APK file.
+Linux shells can find `adb` or `sdkmanager` on `PATH` without finding `aapt` or `apksigner`.
+Call both tools from the same SDK Build Tools directory instead of changing the shell profile or installing another SDK.
+
+1. Set `apk` to the local validation APK file and choose an installed Build Tools revision.
+   This example uses `36.0.0` and falls back to the usual Linux SDK directory when neither SDK variable is set.
+
+   ```bash
+   sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
+   build_tools="$sdk_root/build-tools/36.0.0"
+   ```
+
+2. Read the package and list the native ABIs.
+   Compare the `package:` name and the `native-code:` list to the expected validation package and ABI.
+
+   ```bash
+   "$build_tools/aapt" dump badging "$apk"
+   ```
+
+3. Verify the signature and compare the printed certificate SHA-256 digest with the expected disposable validation signer's public certificate digest.
+   Stop if verification fails or if the digest does not match.
+
+   ```bash
+   "$build_tools/apksigner" verify --verbose --print-certs "$apk"
+   ```
+
+These commands only read the APK.
+They do not use a keystore, run Gradle, or require `adb` or an emulator.
+
 ## Pre-flow environment helper
 
 The Maestro commands `addMedia` and `setPermissions` are not part of the

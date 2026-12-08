@@ -71,29 +71,21 @@ Windows host. The developer installs these once, in their home folder:
 - membership of the `kvm` group, so the emulator gets hardware acceleration.
 
 `adb` and the emulator talk to the local ADB server, so no reverse-proxy or
-Windows networking applies. The same rules hold: run `adb devices -l` first,
-use the listed `emulator-5554`, and do not wipe, recreate, or repair the AVD.
-Start the emulator headless only when the developer has approved device checks
-for the work, and stop it afterwards:
+Windows networking applies.
+Coordinate the exclusive device lane before running device commands.
+The emulator's owner manages its lifecycle: do not start, stop, restart, wipe,
+recreate, or repair it as part of validation.
+A missing, offline, or unready emulator is an inconclusive device result, not
+permission to use a physical phone or alter the emulator.
+Never uninstall the ordinary app or clear its data to resolve a debug signer
+mismatch.
 
-```bash
-emulator -avd <avd-name> -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
-adb wait-for-device && adb shell getprop sys.boot_completed   # prints 1 when ready
-adb emu kill                                                  # stop it
-```
-
-The development client is built locally for the emulator's ABI only, then
-installed:
-
-```bash
-npx expo prebuild -p android --no-install
-(cd android && ./gradlew :app:assembleDebug -PreactNativeArchitectures=x86_64)
-adb install -r android/app/build/outputs/apk/debug/app-debug.apk
-```
-
-`npx expo prebuild` rewrites the `android` and `ios` scripts in
-`package.json`; restore that file before committing. Mock locations come from
-the emulator console, for example `adb emu geo fix <longitude> <latitude>`.
+Use the isolated validation launcher described in
+[`docs/qa/live-validation.md`](../docs/qa/live-validation.md) for the local
+stub scenario.
+A launcher readiness result only means its preparation succeeded; it is not a
+passing Android flow.
+Web fallback remains separate evidence and cannot establish native behavior.
 
 ### Inspect a local validation APK without a device
 

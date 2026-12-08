@@ -51,6 +51,14 @@ E2E validation belongs to both the implementation phase and no-mistakes validati
 
 Required live checks are acceptance criteria, not optional follow-up: passing unit, type, and lint checks does not replace them. If a required browser/device flow cannot run, report the specific blocker and leave that acceptance unverified.
 
+## Android validation ownership
+
+- Coordinate the exclusive emulator lane before device commands or Android builds.
+- Never start, restart, stop, wipe, or repair the shared emulator, or use a physical phone as an automatic fallback.
+- Treat any foreign or stale Agent Device claim as a blocker: report its owner and session for coordination, and do not release it automatically.
+- Never uninstall the ordinary app or clear its data to resolve validation package or signing conflicts.
+- Launcher readiness is not an Android test pass, and web fallback is not native evidence.
+
 ## Phone UI patterns
 
 - Canonical user copy lives in `src/constants/copy.ts`; screens take those words from it rather than restating them.

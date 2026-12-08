@@ -81,6 +81,28 @@ function readAppEnvironment() {
 }
 
 module.exports = ({ config }) => {
+  const isValidation = process.env.CANEGUARD_ANDROID_VALIDATION === '1';
+  if (isValidation) {
+    if (process.env.EAS_BUILD || process.env.EAS_BUILD_PROFILE || process.env.EAS_UPDATE ||
+        process.env.NODE_ENV === 'production' || process.env.EXPO_PUBLIC_QA_MODE === 'true') {
+      throw new Error('The Android validation variant is restricted to local debug builds.');
+    }
+    const { eas: _eas, ...extra } = config.extra ?? {};
+    const { googleServicesFile: _googleServicesFile, ...android } = config.android ?? {};
+    return {
+      ...config,
+      name: 'CaneGuard Validation',
+      slug: 'caneguard-mobile-validation',
+      scheme: 'caneguard-validation',
+      updates: { enabled: false },
+      extra: { ...extra, appEnvironment: 'development' },
+      android: {
+        ...android,
+        package: 'com.niks0501.caneguard.validation',
+        intentFilters: [],
+      },
+    };
+  }
   const isQa =
     process.env.EXPO_PUBLIC_QA_MODE === 'true' ||
     process.env.EAS_BUILD_PROFILE === 'qa';

@@ -1,9 +1,10 @@
-/* global describe, expect, it */
+/* global afterEach, beforeEach, describe, expect, it, jest */
 
 const {
   EXIT,
   buildMetroEnv,
   decideClientAction,
+  describeDeviceSelectionFailure,
   evidencePaths,
   formatCommand,
   parseAdbDevices,
@@ -37,10 +38,16 @@ describe('live-up device selection', () => {
     expect(pickDevice(parseAdbDevices('List of devices attached\nabc offline\n'))).toBeNull();
   });
 
-  it('prefers ANDROID_SERIAL when it is ready, else the first ready target', () => {
-    const devices = parseAdbDevices('List of devices attached\na device\nb device\n');
-    expect(pickDevice(devices, 'b').serial).toBe('b');
-    expect(pickDevice(devices, 'missing').serial).toBe('a');
+  it('uses only the requested ready emulator and refuses ambiguous or missing targets', () => {
+    const devices = parseAdbDevices('List of devices attached\nemulator-5554 device\nemulator-5556 device\nR58M1234ABC device\n');
+    expect(pickDevice(devices, 'emulator-5556').serial).toBe('emulator-5556');
+    expect(pickDevice(devices, 'missing')).toBeNull();
+    expect(pickDevice(devices, 'R58M1234ABC')).toBeNull();
+    expect(pickDevice(devices)).toBeNull();
+    expect(pickDevice(devices.slice(0, 1)).serial).toBe('emulator-5554');
+    expect(describeDeviceSelectionFailure(devices)).toContain('More than one emulator');
+    expect(describeDeviceSelectionFailure(devices, 'R58M1234ABC')).toContain('not an Android emulator');
+    expect(describeDeviceSelectionFailure(parseAdbDevices('List of devices attached\nemulator-5554 offline\n'), 'emulator-5554')).toContain('offline');
   });
 });
 
@@ -105,16 +112,19 @@ describe('live-up evidence and environment', () => {
 });
 
 describe('live-up bounded waits', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => { jest.clearAllTimers(); jest.useRealTimers(); });
+
   it('returns the truthy value as soon as the check passes', async () => {
     let calls = 0;
-    const value = await waitFor(async () => (++calls >= 2 ? 'up' : null), { timeoutMs: 1000, intervalMs: 5 });
-    expect(value).toBe('up');
+    const result = waitFor(async () => (++calls >= 2 ? 'up' : null), { timeoutMs: 1000, intervalMs: 5 });
+    await jest.advanceTimersByTimeAsync(5);
+    await expect(result).resolves.toBe('up');
   });
 
   it('gives up with null at the timeout instead of hanging', async () => {
-    const started = Date.now();
-    const value = await waitFor(async () => false, { timeoutMs: 60, intervalMs: 10 });
-    expect(value).toBeNull();
-    expect(Date.now() - started).toBeLessThan(1000);
+    const result = waitFor(async () => false, { timeoutMs: 60, intervalMs: 10 });
+    await jest.advanceTimersByTimeAsync(60);
+    await expect(result).resolves.toBeNull();
   });
 });

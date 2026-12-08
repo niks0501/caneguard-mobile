@@ -1,3 +1,6 @@
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('path');
 
 const { getSentryExpoConfig } = require('@sentry/react-native/metro');
@@ -11,6 +14,19 @@ const {
 // uploaded source maps can symbolicate release builds. It needs no DSN and
 // changes nothing when crash reporting is disabled.
 const config = getSentryExpoConfig(__dirname);
+
+if (process.env.CANEGUARD_ANDROID_VALIDATION === '1') {
+  const { FileStore } = require('metro-cache');
+  const root = fs.realpathSync(__dirname);
+  const identity = crypto.createHash('sha256').update(root);
+  for (const file of ['package-lock.json', 'app.json', 'app.config.js', 'metro.config.js']) {
+    identity.update(fs.readFileSync(path.join(root, file)));
+  }
+  const cacheRoot = path.join(os.tmpdir(), 'caneguard-validation-metro', identity.digest('hex'));
+  config.cacheStores = [new FileStore({ root: path.join(cacheRoot, 'transform') })];
+  config.fileMapCacheDirectory = path.join(cacheRoot, 'file-map');
+  fs.mkdirSync(config.fileMapCacheDirectory, { recursive: true });
+}
 
 for (const extension of ['tflite', 'wasm']) {
   if (!config.resolver.assetExts.includes(extension)) {

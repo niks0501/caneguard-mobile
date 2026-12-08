@@ -20,6 +20,16 @@ export const NAMING = {
   plots: 'Plots',
 } as const;
 
+export const ANDROID_VALIDATION_SEED_COPY = {
+  title: 'Android validation fixtures',
+  description: 'Disconnect the emulator before creating five local reports.',
+  action: 'Create validation reports',
+  clean: 'Remove validation reports',
+  complete: 'Five validation reports are ready.',
+  cleaned: 'Validation reports were removed.',
+  failed: 'Validation reports could not be changed.',
+} as const;
+
 export const DECISION_SUPPORT_DISCLAIMER =
   'This result is for decision support only. It does not confirm a disease.';
 

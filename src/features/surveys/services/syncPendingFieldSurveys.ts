@@ -66,7 +66,7 @@ async function executeBatch(options: Options & { ownerIdentity: string }): Promi
       includeRetryableFailed: true,
     });
     if (!candidates.length) {
-      // A boundary still cooling down is not "empty": keep a retry scheduled so it, and any report held on it, resumes.
+      // Recent claims and cooling failures need another run without a network transition.
       haltReason = countCoolingRetryableFieldSurveys(options.database, options.ownerIdentity, failedBefore) > 0 ? 'transient-blocker' : 'empty';
       break;
     }

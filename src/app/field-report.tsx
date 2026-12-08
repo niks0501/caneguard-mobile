@@ -1089,14 +1089,16 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
       const outcome = await report.finalizeWithOutcome(values);
       if (outcome.status === 'finalized') {
         clearFormCheckpoint();
-        if (sync.isOnline === true) {
-          await sync.syncNow('after-save');
-          showToast('Report finalized', 'success');
-        } else {
-          showToast('Report finalized — will sync when online', 'success');
-        }
+        showToast('Report finalized — saved on this device', 'success');
         report.endSending();
-        await report.refresh();
+        if (sync.isOnline === true) {
+          void Promise.resolve().then(() => sync.syncNow('after-save')).catch(() => {
+            showToast('Report saved on this device — check its sending status', 'info');
+          });
+        }
+        await report.refresh().catch(() => {
+          showToast('Report saved on this device — reopen it to view its status', 'info');
+        });
         return 'finalized';
       }
       if (outcome.status === 'busy') {

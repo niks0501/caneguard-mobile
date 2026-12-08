@@ -188,6 +188,47 @@ describe('OnlineMapPicker', () => {
     expect(screen.getByTestId('manual-map.viewport')).not.toBeDisabled();
   });
 
+  it('keeps the map and pin usable online while some tiles are unavailable (CAW-109)', async () => {
+    const cache = mockTileCache();
+    cache.resolve.mockImplementation(async (request: any) =>
+      request.x % 2 === 0 ? { kind: 'cached', uri: `file:///tiles/${request.x}` } : null,
+    );
+    const onSelectionChange = jest.fn();
+    await renderWithGestures(
+      <OnlineMapPicker initialCenter={DEFAULT_MANUAL_MAP_CENTER} isOnline={true} onSelectionChange={onSelectionChange} />,
+    );
+    await act(async () => undefined);
+    expect(screen.getAllByTestId('manual-map.tile').length).toBeGreaterThan(0);
+    expect(screen.getByTestId('manual-map.viewport')).not.toBeDisabled();
+    expect(screen.getByLabelText('Pan north')).not.toBeDisabled();
+    await fireEvent.press(screen.getByTestId('manual-map.viewport'), {
+      nativeEvent: { locationX: 195, locationY: 180 },
+    });
+    expect(onSelectionChange).toHaveBeenCalledWith(expect.objectContaining({ latitude: expect.any(Number), longitude: expect.any(Number) }));
+    expect(screen.getByTestId('manual-map.pin')).toBeOnTheScreen();
+  });
+
+  it('retries visible unavailable tiles after their cooldown without reopening the map (CAW-109)', async () => {
+    jest.useFakeTimers();
+    try {
+      const cache = mockTileCache();
+      let available = false;
+      cache.resolve.mockImplementation(async (request: any) => available
+        ? { kind: 'cached', uri: `file:///tiles/${request.x}` }
+        : null);
+      await renderWithGestures(
+        <OnlineMapPicker initialCenter={DEFAULT_MANUAL_MAP_CENTER} isOnline={true} onSelectionChange={jest.fn()} />,
+      );
+      await act(async () => undefined);
+      expect(screen.queryAllByTestId('manual-map.tile')).toHaveLength(0);
+      available = true;
+      await act(async () => { await jest.advanceTimersByTimeAsync(60_000); });
+      expect(screen.getAllByTestId('manual-map.tile').length).toBeGreaterThan(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('stays interactive offline with nothing saved: non-blocking badge, pan, zoom and pin work', async () => {
     const onSelectionChange = jest.fn();
     await renderWithGestures(
@@ -368,7 +409,7 @@ describe('OnlineMapPicker', () => {
     });
   });
 
-  it('selects coordinates only after an online tile loads', async () => {
+  it('selects precise coordinates after online tiles load', async () => {
     const onSelectionChange = jest.fn();
     await renderWithGestures(
       <OnlineMapPicker
@@ -408,7 +449,7 @@ describe('OnlineMapPicker', () => {
     );
   });
 
-  it('keeps the picker disabled when any required map tile fails', async () => {
+  it('keeps the picker usable when an online tile fails (CAW-109)', async () => {
     const onSelectionChange = jest.fn();
     await renderWithGestures(
       <OnlineMapPicker
@@ -422,9 +463,12 @@ describe('OnlineMapPicker', () => {
     await act(async () => {
       screen.getAllByTestId('manual-map.tile')[0].props.onError();
     });
-    expect(screen.getByText(/online map could not load/)).toBeOnTheScreen();
-    expect(screen.getByTestId('manual-map.viewport')).toBeDisabled();
-    expect(onSelectionChange).not.toHaveBeenCalled();
+    expect(screen.queryByText(/online map could not load/)).toBeNull();
+    expect(screen.getByTestId('manual-map.viewport')).not.toBeDisabled();
+    await fireEvent.press(screen.getByTestId('manual-map.viewport'), {
+      nativeEvent: { locationX: 195, locationY: 180 },
+    });
+    expect(onSelectionChange).toHaveBeenCalled();
   });
 
   it('records the exact tapped viewport point when the tap lands on a tile', async () => {

@@ -117,10 +117,7 @@ export function OnlineMapPicker({
     height: MAP_HEIGHT,
     width: Math.max(240, Math.min(window.width - Spacing.xl * 2, 390)),
   });
-  const [tileLoadState, setTileLoadState] = useState<{
-    failed: string[];
-    loaded: string[];
-  }>({ failed: [], loaded: [] });
+  const [loadedTiles, setLoadedTiles] = useState<ReadonlySet<string>>(new Set());
   const viewportRef = useRef<HostInstance>(null);
   const mapTileUrlTemplate = getConfiguredMapTileUrlTemplate();
   const tiles = useMemo(
@@ -135,30 +132,12 @@ export function OnlineMapPicker({
     [center, mapTileUrlTemplate, viewport.height, viewport.width, zoom],
   );
   const mapTileSourceConfigured = Boolean(mapTileUrlTemplate);
-  const { diagnostic, fallbacks, missing, reportTileError, sources } = useTileSources(
+  const { fallbacks, missing, reportTileError, sources } = useTileSources(
     tiles,
     mapTileUrlTemplate,
     { authToken, isOnline },
   );
-  const visibleTileKeys = new Set(tiles.map(({ key }) => key));
-  const activeLoadState = {
-    failed: tileLoadState.failed.filter((key) => visibleTileKeys.has(key)),
-    loaded: tileLoadState.loaded.filter((key) => visibleTileKeys.has(key)),
-  };
   const online = isOnline === true;
-  // Online, every tile must load. Offline, saved tiles are enough: tiles that
-  // were never saved stay a neutral background and must not block the picker.
-  const mapLoaded =
-    tiles.length > 0 &&
-    (online
-      ? activeLoadState.loaded.length === tiles.length
-      : activeLoadState.loaded.length > 0 &&
-        activeLoadState.loaded.length + missing.size >= tiles.length);
-  const mapFailed =
-    mapTileSourceConfigured &&
-    online &&
-    tiles.length > 0 &&
-    (activeLoadState.failed.length > 0 || missing.size > 0);
   // Offline never blocks the map: saved areas show (other zooms stand in where
   // a tile itself was not saved), the rest stays neutral, and the pin works.
   const offlineNothingSaved =
@@ -168,7 +147,7 @@ export function OnlineMapPicker({
     fallbacks.size === 0;
   const offlinePartial =
     !online && missing.size > 0 && !offlineNothingSaved;
-  const interactive = mapTileSourceConfigured && (mapLoaded || !online);
+  const interactive = mapTileSourceConfigured;
   const [locating, setLocating] = useState(false);
   const [locateFailed, setLocateFailed] = useState(false);
   const mounted = useRef(true);
@@ -351,29 +330,11 @@ export function OnlineMapPicker({
                     // fallback must not grow expo-image's unbounded disk cache.
                     cachePolicy="memory"
                     contentFit="fill"
-                    onLoad={() =>
-                      setTileLoadState((current) => {
-                        return {
-                          ...current,
-                          failed: current.failed.filter(
-                            (key) => key !== tile.key,
-                          ),
-                          loaded: current.loaded.includes(tile.key)
-                            ? current.loaded
-                            : [...current.loaded, tile.key],
-                        };
-                      })
-                    }
+                    onLoad={() => setLoadedTiles((current) =>
+                      new Set([...current, tile.key].filter((key) => tiles.some((visible) => visible.key === key))),
+                    )}
                     onError={() => {
-                      setTileLoadState((current) => {
-                        return current.failed.includes(tile.key)
-                          ? current
-                          : {
-                              ...current,
-                              failed: [...current.failed, tile.key],
-                            };
-                      });
-                      // A corrupted cached file is discarded and downloaded again.
+                      setLoadedTiles((current) => new Set([...current].filter((key) => key !== tile.key)));
                       reportTileError(tile.key);
                     }}
                     style={[styles.tile, { left: tile.left, top: tile.top }]}
@@ -491,18 +452,6 @@ export function OnlineMapPicker({
               icon="shield"
               message="Manual map tiles are temporarily unavailable. Your Draft is unchanged."
             />
-          ) : !online ? null : mapFailed ? (
-            <MapOverlay
-              icon="alert-triangle"
-              message={`The online map could not load. Keep this report as a Draft and try again later.${diagnostic ? ` [dev: ${diagnostic}]` : ''}`}
-            />
-          ) : !mapLoaded ? (
-            <View style={styles.loadingOverlay}>
-              <ActivityIndicator color={theme.primary} />
-              <Text style={[styles.overlayText, { color: theme.text }]}>
-                Loading online map…
-              </Text>
-            </View>
           ) : null}
 
           {mapTileSourceConfigured ? (
@@ -576,7 +525,11 @@ export function OnlineMapPicker({
               ? MANUAL_MAP_COPY.offlineNothingSavedHint
               : offlinePartial
                 ? MANUAL_MAP_COPY.offlinePartial
-                : 'Tiles load for the visible online map. Use GPS location capture when offline.'}
+                : online && missing.size > 0
+                  ? MANUAL_MAP_COPY.partialRecovery
+                  : online && sources.size > 0 && !tiles.some((tile) => loadedTiles.has(tile.key))
+                    ? MANUAL_MAP_COPY.loading
+                    : 'Tiles load for the visible online map. Use GPS location capture when offline.'}
         </Text>
       ) : null}
       <Text

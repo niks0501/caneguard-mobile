@@ -85,7 +85,7 @@ async function executeBatch(options: {
       },
     );
     if (candidates.length === 0) {
-      // A visit still cooling down is not "empty": keep a retry scheduled so it resumes.
+      // Recent claims and cooling failures need another run without a network transition.
       haltReason = (await hasCoolingRetryableFieldValidationCompletion(options.database, options.ownerIdentity, failedBefore))
         ? 'transient-blocker'
         : 'empty';

@@ -7,7 +7,8 @@ import { ToastProvider } from '@/components/ui/Toast';
 describe('FieldReportScreen: submission, sync, review status and recovery', () => {
   beforeEach(resetFieldReportState);
 
-  it('starts foreground synchronization after successful local finalization', async () => {
+  it('acknowledges local finalization without waiting for foreground synchronization (CAW-109)', async () => {
+    mockSyncNow.mockReturnValueOnce(new Promise(() => undefined));
     const finalized = draft({
       authoringState: 'finalized',
       syncStatus: 'pending',

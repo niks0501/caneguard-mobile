@@ -212,12 +212,14 @@ export const FIELD_VALIDATION_UNAVAILABLE =
 /** Manual-map picker wording that is not shared with the survey map. */
 export const MANUAL_MAP_COPY = {
   locateFailed: 'Could not get your location. Check that Location is on and allowed, then try again.',
+  loading: 'Map tiles are loading. You can still place a pin.',
   offlineBadge: 'Offline',
   offlineNothingSaved: 'Offline: no saved map here',
   offlineNothingSavedHint:
     'Offline: no map is saved for this area. You can still pin a location, or pan to an area you saved earlier.',
   offlinePartial:
     'Offline: showing map areas saved on this phone. Blank areas are not saved. You can still pin a location.',
+  partialRecovery: 'Some map areas are unavailable. Saved areas remain visible and missing tiles will retry.',
 } as const;
 
 export const FIELD_SURVEY_COPY = {

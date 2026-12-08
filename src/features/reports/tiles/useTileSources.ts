@@ -4,7 +4,7 @@ import type { MapTile } from '@/features/reports/domain/manualMap';
 
 import { tileCache } from './index';
 import { tileCacheKey, type TileFallback, type TileRequest, type TileResult } from './tileCache';
-import { tileRequestHeaders, tileSourceId } from './tileCachePolicy';
+import { TILE_RECHECK_COOLDOWN_MS, tileRequestHeaders, tileSourceId } from './tileCachePolicy';
 
 export interface TileImageSource {
   headers?: Record<string, string>;
@@ -56,6 +56,10 @@ export function useTileSources(
   }>({ fallbacks: new Map(), missing: new Set(), reasons: new Map(), sources: new Map() });
   const online = isOnline === true;
   const requests = useRef(new Map<string, TileRequest>());
+  const missingRef = useRef(state.missing);
+  useEffect(() => {
+    missingRef.current = state.missing;
+  }, [state.missing]);
 
   const tilesSignature = tiles.map((tile) => tile.key).join('|');
   const resolvedRequests = useMemo(() => {
@@ -132,6 +136,21 @@ export function useTileSources(
     }
     return () => controller.abort();
   }, [load, resolvedRequests]);
+
+  useEffect(() => {
+    if (!online) return;
+    const controller = new AbortController();
+    const timer = setInterval(() => {
+      for (const key of missingRef.current) {
+        const request = requests.current.get(key);
+        if (request) void load(key, request, controller.signal);
+      }
+    }, TILE_RECHECK_COOLDOWN_MS);
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+    };
+  }, [load, online]);
 
   useEffect(
     () =>

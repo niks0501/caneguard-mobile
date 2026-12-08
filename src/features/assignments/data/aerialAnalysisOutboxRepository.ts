@@ -248,9 +248,14 @@ export async function hasCoolingRetryableAerialAnalysis(
     .where(
       and(
         eq(aerialAnalysisOutbox.ownerIdentity, requireOwnerIdentity(ownerIdentity)),
-        eq(aerialAnalysisOutbox.syncStatus, 'failed'),
-        inArray(aerialAnalysisOutbox.lastSyncErrorCode, AUTO_RETRYABLE_SYNC_ERROR_CODES),
-        gte(aerialAnalysisOutbox.lastSyncAttemptAt, failedBefore),
+        or(
+          eq(aerialAnalysisOutbox.syncStatus, 'syncing'),
+          and(
+            eq(aerialAnalysisOutbox.syncStatus, 'failed'),
+            inArray(aerialAnalysisOutbox.lastSyncErrorCode, AUTO_RETRYABLE_SYNC_ERROR_CODES),
+            gte(aerialAnalysisOutbox.lastSyncAttemptAt, failedBefore),
+          ),
+        ),
       ),
     )
     .limit(1)

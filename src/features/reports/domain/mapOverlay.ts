@@ -115,8 +115,8 @@ export interface MapGrid {
 /**
  * Surveyor grid in UTM: lines at whole multiples of the spacing in metres east and north, the grid
  * surveyors use. It depends only on the place, never on where the view is centred, so lines stay on
- * the same ground when you pan or zoom, with no band edges (it changes only at a 6 degree zone
- * border). Ends of each line are projected with the map's own projection, so they line up with
+ * the same ground when you pan or zoom, except at a 6 degree zone border or the equator's
+ * false-northing boundary. Ends of each line are projected with the map's own projection, so they line up with
  * tiles and boundaries; lines tilt slightly away from the zone's central meridian.
  */
 export function computeMapGrid(
@@ -130,8 +130,15 @@ export function computeMapGrid(
 
   const zone = utmZone(center.longitude);
   const south = center.latitude < 0;
-  const corners = [[0, 0], [width, 0], [0, height], [width, height]].map(([x, y]) =>
-    toUtm(coordinateAtViewportPoint(center, zoom, width, height, x, y), zone));
+  const corners = [[0, 0], [width, 0], [0, height], [width, height]].map(([x, y]) => {
+    const point = coordinateAtViewportPoint(center, zoom, width, height, x, y);
+    const projected = toUtm(point, zone);
+    // Use one hemisphere's false northing for the whole viewport across the equator.
+    return {
+      ...projected,
+      northing: projected.northing + (south ? 10_000_000 : 0) - (point.latitude < 0 ? 10_000_000 : 0),
+    };
+  });
   const minE = Math.min(...corners.map((corner) => corner.easting));
   const maxE = Math.max(...corners.map((corner) => corner.easting));
   const minN = Math.min(...corners.map((corner) => corner.northing));

@@ -41,7 +41,7 @@ export function findFieldSurveySyncCandidates(
   }
 }
 
-/** Retryable failed boundaries still inside their cooldown: not eligible yet, but a later retry will pick them up. */
+/** Boundaries waiting for their retry cooldown or an interrupted sending claim. */
 export function countCoolingRetryableFieldSurveys(database: CaneGuardDatabase, ownerIdentity: string, failedBefore: string): number {
   const owner = requireOwnerIdentity(ownerIdentity);
   try {
@@ -49,9 +49,14 @@ export function countCoolingRetryableFieldSurveys(database: CaneGuardDatabase, o
       .from(fieldSurveys)
       .where(and(
         eq(fieldSurveys.ownerIdentity, owner),
-        eq(fieldSurveys.status, 'failed'),
-        inArray(fieldSurveys.lastSyncErrorCode, AUTO_RETRYABLE_SYNC_ERROR_CODES),
-        gte(fieldSurveys.updatedAt, failedBefore),
+        or(
+          eq(fieldSurveys.status, 'syncing'),
+          and(
+            eq(fieldSurveys.status, 'failed'),
+            inArray(fieldSurveys.lastSyncErrorCode, AUTO_RETRYABLE_SYNC_ERROR_CODES),
+            gte(fieldSurveys.updatedAt, failedBefore),
+          ),
+        ),
       ))
       .all().length;
   } catch (error: unknown) {

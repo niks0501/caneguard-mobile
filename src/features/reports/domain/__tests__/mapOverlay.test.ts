@@ -104,6 +104,14 @@ describe('computeMapGrid', () => {
     // Neighbouring lines are the chosen number of metres apart on screen.
     expect(Math.abs(second.x1 - first.x1)).toBeCloseTo(grid.spacingMeters / metersPerPixel(CENTER.latitude, 18), 0);
   });
+  it.each([0, -0.001])('keeps the grid bounded when a viewport at latitude %d crosses the equator (CAW-109)', (latitude) => {
+    const grid = computeMapGrid({ latitude, longitude: 0 }, 15, 902, 872);
+    expect(grid.lines.length).toBeGreaterThan(0);
+    expect(grid.lines.length).toBeLessThan(100);
+    for (const line of grid.lines) {
+      expect([line.x1, line.y1, line.x2, line.y2].every((value) => Number.isFinite(value) && Math.abs(value) < 1_200)).toBe(true);
+    }
+  });
   it('draws nothing for an empty viewport', () => {
     expect(computeMapGrid(CENTER, 18, 0, 0).lines).toEqual([]);
   });

@@ -24,7 +24,7 @@ photo (camera or gallery) -> V2 letterbox + quality gate (unchanged)
 | Decision rule, fail-closed output reader, errors | `model/guardInference.ts` |
 | Loader: SHA-256 pin check, then tensor-metadata check (web always fails closed) | `model/guardArtifact.ts`, `useGuardModel.tsx`, `.web.tsx`, `validateGuardContract.ts` |
 | Exclusive native invocation (no overlap, outputs copied) | `model/exclusiveRun.ts` |
-| Direct-resize tensor: JPEG/PNG in-memory JS decode, EXIF orient, bilinear resize, opaque alpha only (602112 bytes); WebP uses the documented conversion path | `preprocessing/guardPreprocess.ts`, `decodePng.ts` |
+| Direct-resize tensor: Android native decode, orientation and resize for eligible photos; JavaScript fallback and WebP conversion for unsupported cases, opaque alpha only (602112 bytes) | `preprocessing/guardPreprocess.ts`, `nativeGuardPhoto.android.ts`, `decodePng.ts` |
 | Gate, run tokens, stale photo/owner protection | `analysis/useScanAnalysis.ts` |
 | Failure state; resumed drafts and records require the marker | `scanSessionReducer.ts`, `scanCheckState.ts`, `scanDraftCheckpoint.ts`, `recordValidation.ts` |
 | Copy / UI | `GUARD_COPY`, the per-state heading/status line in `SCAN_STATE_COPY`, and the locked-question line in `SCAN_CHECK_COPY`, all in `src/constants/copy.ts`; `src/app/symptom-checklist.tsx` renders the guarded question while checking and the decision card after rejection. The Scan tab shows `FARMER_COPY.scanScreen.photoNotUsable` instead of the error card when the photo is rejected or unusable; a guard fault or a picker/permission failure keeps the error card. Both the tab and `deriveScanCheckState`'s error branch read the one `isPhotoNotUsable` predicate in `scanCheckState.ts`, so the tab cannot drift from it (`src/app/(tabs)/scan.tsx` renders it) |
@@ -45,7 +45,7 @@ Every Guard rejection (p_sugarcane below 0.75, or any invalid output) blocks the
 
 ## Upload formats
 
-Guard preprocessing reads the same photos V2 accepts. JPEG and PNG (opaque only, with EXIF or PNG orientation applied) are decoded in memory. WebP has no in-memory decoder in the app, so it is converted to JPEG by the platform image manipulator (the same API the V2 path uses, no new dependency), and the scratch file that call writes is deleted immediately; transparent WebP and transparent PNG are refused as failed photo preparation (the `photo-unusable` state with a specific reason and retake-only actions), never as an accepted or rejected verdict.
+Guard preprocessing reads the same photos V2 accepts. On Android, eligible JPEG photos use native decoding, orientation and resizing; opaque PNG and WebP use that path on Android 12 and later. Unsupported Android versions, image color spaces and other platforms use the JavaScript path: JPEG and PNG are decoded in memory, while WebP is converted to JPEG by the platform image manipulator and its scratch file is deleted. Transparent WebP and transparent PNG are refused as failed photo preparation (the `photo-unusable` state with a specific reason and retake-only actions), never as an accepted or rejected verdict.
 
 ## Evidence
 
@@ -75,6 +75,6 @@ Revert this branch's commits. V2 files and weights were not modified.
 
 - No independent field validation; 36-image visual sample; internal-test false acceptance 6.75% (grass/weeds, banana, trees).
 - Image-level rights for the online-collected positive photographs are not individually established; the captain accepted this for the production release (`DATASET_LICENSES.md`), and public APK artifacts embed the model.
-- Guard preprocessing decodes source JPEG/PNG in JavaScript (no scratch file), applies EXIF orientation, then bilinearly stretches once to the Guard input. Photos above 24 MP, or past the bounded PNG/JPEG decoder memory and total working-set limits, are refused with a smaller-photo prompt; WebP uses full-resolution platform conversion without resizing. Large-photo preparation remains untimed on device.
+- Guard preprocessing uses native Android decoding and resizing for eligible photos, with a JavaScript fallback for unsupported cases. Photos above 24 MP, or past the bounded decoder memory and total working-set limits, are refused with a smaller-photo prompt. Fallback WebP uses full-resolution platform conversion without resizing.
 - Real-device Android inference and EXIF handling were exercised only by this promotion's pipeline device pass (gallery photos only; the test phone's viewfinder returned black frames), and bilinear parity against the host goldens was not checked on device. The recorded device evidence and remaining gaps live in `docs/RELEASE-EVIDENCE.md`.
 - The guard and V2 share one native-call queue, so scans are strictly serial.

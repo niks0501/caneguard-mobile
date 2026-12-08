@@ -2,22 +2,27 @@ package expo.modules.guardphoto
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Matrix
+import android.graphics.ImageDecoder
 import android.media.ExifInterface
 import android.net.Uri
+import android.os.Build
 import android.util.Base64
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.ByteArrayInputStream
+import java.nio.ByteBuffer
 
 class GuardPhotoModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("GuardPhoto")
 
     AsyncFunction("prepareImage") { uriString: String ->
-      val context = appContext.reactContext ?: throw IllegalStateException("Application context unavailable")
       try {
+        if (Build.VERSION.SDK_INT < 28) return@AsyncFunction mapOf("status" to "unsupported")
+        val context = appContext.reactContext ?: throw IllegalStateException("Application context unavailable")
         val uri = Uri.parse(uriString)
+        val declaredSize = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+        if (declaredSize > 128L * 1024 * 1024) return@AsyncFunction mapOf("status" to "too-large")
         val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
           val output = java.io.ByteArrayOutputStream()
           val buffer = ByteArray(64 * 1024)
@@ -52,8 +57,16 @@ class GuardPhotoModule : Module() {
         )
         val working = bytes.size.toLong() + 256L * 1024 * 1024 + pixels * 3 * if (orientation == 1) 1 else 2
         if (working > 512L * 1024 * 1024) return@AsyncFunction mapOf("status" to "too-large")
-        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-          ?: throw IllegalArgumentException("Unable to decode the photo")
+        var nonSrgb = false
+        val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+          decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+          decoder.setOnPartialImageListener { false }
+          nonSrgb = info.colorSpace?.isSrgb == false
+        }
+        if (nonSrgb || decoded.config != Bitmap.Config.ARGB_8888) {
+          decoded.recycle()
+          return@AsyncFunction mapOf("status" to "unsupported")
+        }
         if (png && decoded.hasAlpha()) {
           val row = IntArray(decoded.width)
           for (y in 0 until decoded.height) {
@@ -64,30 +77,25 @@ class GuardPhotoModule : Module() {
             }
           }
         }
-        val matrix = Matrix()
-        when (orientation) {
-          2 -> matrix.setScale(-1f, 1f)
-          3 -> matrix.setRotate(180f)
-          4 -> matrix.setScale(1f, -1f)
-          5 -> { matrix.setRotate(90f); matrix.postScale(-1f, 1f) }
-          6 -> matrix.setRotate(90f)
-          7 -> { matrix.setRotate(-90f); matrix.postScale(-1f, 1f) }
-          8 -> matrix.setRotate(-90f)
+        val resized = Bitmap.createScaledBitmap(decoded, 224, 224, true)
+        val pixelsBuffer = ByteBuffer.allocate(resized.byteCount)
+        resized.copyPixelsToBuffer(pixelsBuffer)
+        val rgba = pixelsBuffer.array()
+        val rgb = ByteArray(224 * 224 * 3)
+        for (y in 0 until 224) {
+          for (x in 0 until 224) {
+            val source = y * resized.rowBytes + x * 4
+            val target = (y * 224 + x) * 3
+            rgb[target] = rgba[source]
+            rgb[target + 1] = rgba[source + 1]
+            rgb[target + 2] = rgba[source + 2]
+          }
         }
-        val oriented = if (matrix.isIdentity) decoded else Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, false)
-        val resized = Bitmap.createScaledBitmap(oriented, 224, 224, true)
-        val colors = IntArray(224 * 224)
-        resized.getPixels(colors, 0, 224, 0, 0, 224, 224)
-        val rgb = ByteArray(colors.size * 3)
-        colors.forEachIndexed { index, color ->
-          rgb[index * 3] = (color shr 16).toByte()
-          rgb[index * 3 + 1] = (color shr 8).toByte()
-          rgb[index * 3 + 2] = color.toByte()
-        }
-        if (resized !== oriented) resized.recycle()
-        if (oriented !== decoded) oriented.recycle()
+        if (resized !== decoded) resized.recycle()
         decoded.recycle()
         mapOf("status" to "ok", "rgb" to Base64.encodeToString(rgb, Base64.NO_WRAP))
+      } catch (error: OutOfMemoryError) {
+        mapOf("status" to "too-large")
       } catch (error: Exception) {
         mapOf("status" to "invalid", "message" to (error.message ?: "Unable to decode the photo"))
       }

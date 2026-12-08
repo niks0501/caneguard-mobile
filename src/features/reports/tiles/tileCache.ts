@@ -109,7 +109,7 @@ export class TileCache {
   private index: Record<string, TileCacheEntry> = {};
   private readonly inflight = new Map<string, Job>();
   private readonly lastAttempt = new Map<string, number>();
-  private readonly failures = new Map<string, string>();
+  private readonly failures = new Map<string, { notBefore: number; reason: string; request: TileRequest; retryable: boolean }>();
   private readonly loggedFailures = new Set<string>();
   private lastFlush = 0;
   private readonly listeners = new Set<(key: string) => void>();
@@ -153,20 +153,23 @@ export class TileCache {
     if (entry) {
       entry.lastUsedAt = now;
       this.flushIfDue(now);
-      if (online && isTileExpired(entry, now) && this.mayAttempt(key, now)) {
+      if (online && isTileExpired(entry, now) && this.mayAttempt(request)) {
         void this.enqueue(request, true);
       }
       return { kind: 'cached', uri: this.store.uri(entry.file) };
     }
-    if (!online || !this.mayAttempt(key, now)) return null;
+    if (!online || !this.mayAttempt(request)) return null;
 
     if (signal?.aborted) return null;
     const job = this.enqueue(request, false);
     job.waiters += 1;
-    signal?.addEventListener('abort', () => {
-      job.waiters -= 1;
-    });
-    return job.promise;
+    const onAbort = () => { job.waiters -= 1; };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      return await job.promise;
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+    }
   }
 
   /**
@@ -232,7 +235,23 @@ export class TileCache {
    * a blank map can be diagnosed. Short text only: no URL, header or token.
    */
   lastFailure(request: Pick<TileRequest, 'sourceId' | 'x' | 'y' | 'z'>): string | undefined {
-    return this.failures.get(tileCacheKey(request));
+    return this.failures.get(tileCacheKey(request))?.reason;
+  }
+
+  retryDelay(request: TileRequest): number | null {
+    const key = tileCacheKey(request);
+    const failure = this.failures.get(key);
+    if (failure && !failure.retryable && this.sameRequest(failure.request, request)) return null;
+    const last = this.lastAttempt.get(key);
+    const now = this.deps.now();
+    const cooldown = last === undefined || now < last ? 0 : Math.max(0, last + TILE_RECHECK_COOLDOWN_MS - now);
+    return Math.max(cooldown, failure?.retryable ? failure.notBefore - now : 0);
+  }
+
+  private sameRequest(first: TileRequest, second: TileRequest): boolean {
+    const firstHeaders = Object.entries(first.headers).sort(([a], [b]) => a.localeCompare(b));
+    const secondHeaders = Object.entries(second.headers).sort(([a], [b]) => a.localeCompare(b));
+    return first.url === second.url && JSON.stringify(firstHeaders) === JSON.stringify(secondHeaders);
   }
 
   /** Drop a tile that failed to decode so the next request downloads it again. */
@@ -309,9 +328,10 @@ export class TileCache {
     this.store.removeTileFile(entry.file);
   }
 
-  private mayAttempt(key: string, now: number) {
-    const last = this.lastAttempt.get(key);
-    return last === undefined || now < last || now - last >= TILE_RECHECK_COOLDOWN_MS;
+  private mayAttempt(request: TileRequest) {
+    const failure = this.failures.get(tileCacheKey(request));
+    if (failure && !failure.retryable && !this.sameRequest(failure.request, request)) return true;
+    return this.retryDelay(request) === 0;
   }
 
   private enqueue(request: TileRequest, background: boolean): Job {
@@ -375,18 +395,24 @@ export class TileCache {
         if (response.status === 304 && previous) {
           return this.renew(key, previous, response.headers);
         }
-        if (response.status >= 500 || response.status === 408) {
-          this.recordFailure(key, request, `HTTP ${response.status}`);
+        if (response.status >= 500 || response.status === 408 || response.status === 429) {
+          const retryAfter = response.headers.get('retry-after');
+          const seconds = retryAfter === null ? NaN : Number(retryAfter);
+          const retryAt = Number.isFinite(seconds) && seconds >= 0
+            ? this.deps.now() + seconds * 1000
+            : retryAfter === null ? NaN : Date.parse(retryAfter);
+          this.recordFailure(key, request, `HTTP ${response.status}`, true, Number.isFinite(retryAt) ? retryAt : 0);
+          if (response.status === 429 || retryAt > this.deps.now()) return previous ? this.cachedResult(previous) : null;
           statusRecorded = true;
           throw new Error(`Tile server error ${response.status}`);
         }
         if (!response.ok) {
-          this.recordFailure(key, request, `HTTP ${response.status}`);
+          this.recordFailure(key, request, `HTTP ${response.status}`, false);
           return previous ? this.cachedResult(previous) : null;
         }
         const bytes = new Uint8Array(await response.arrayBuffer());
         if (!isValidTileImage(bytes)) {
-          this.recordFailure(key, request, 'response was not a map image');
+          this.recordFailure(key, request, 'response was not a map image', true);
           return previous ? this.cachedResult(previous) : null;
         }
         this.failures.delete(key);
@@ -397,7 +423,7 @@ export class TileCache {
       } catch (error) {
         if (!statusRecorded) {
           const aborted = (error as { name?: string } | null)?.name === 'AbortError';
-          this.recordFailure(key, request, aborted ? 'timeout' : 'network error');
+          this.recordFailure(key, request, aborted ? 'timeout' : 'network error', true);
         }
         const delay = TILE_RETRY_DELAYS_MS[attempt];
         if (delay === undefined) return previous ? this.cachedResult(previous) : null;
@@ -406,8 +432,8 @@ export class TileCache {
     }
   }
 
-  private recordFailure(key: string, request: TileRequest, reason: string) {
-    this.failures.set(key, reason);
+  private recordFailure(key: string, request: TileRequest, reason: string, retryable: boolean, notBefore = 0) {
+    this.failures.set(key, { notBefore, reason, request, retryable });
     let origin = 'tile server';
     try {
       origin = new URL(request.url).origin;
@@ -438,6 +464,7 @@ export class TileCache {
   }
 
   private renew(key: string, entry: TileCacheEntry, headers: Headers): TileResult {
+    this.failures.delete(key);
     const now = this.deps.now();
     const freshness = resolveTileFreshness(headers, now);
     entry.fetchedAt = now;

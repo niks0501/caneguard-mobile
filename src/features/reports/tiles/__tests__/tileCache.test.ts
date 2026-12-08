@@ -203,13 +203,58 @@ describe('TileCache', () => {
   });
 
   it('does not hammer a failing tile: one network attempt per cooldown window', async () => {
-    const { cache, clock, fetchMock } = setup(() => response(404));
+    const { cache, clock, fetchMock } = setup(() => response(503));
     await cache.resolve(request(), true);
     await cache.resolve(request(), true);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     clock.now += 61_000;
     await cache.resolve(request(), true);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+  });
+
+  it('retries recoverable failures at the cooldown measured from completion (CAW-109)', async () => {
+    const { cache, clock, fetchMock } = setup(() => { clock.now += 1_500; return response(503); });
+    await cache.resolve(request(), true);
+    expect(cache.retryDelay(request())).toBe(60_000);
+    clock.now += 59_999;
+    expect(cache.retryDelay(request())).toBe(1);
+    await cache.resolve(request(), true);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    clock.now += 1;
+    await cache.resolve(request(), true);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+  });
+
+  it('does not retry a terminal refusal until request credentials change (CAW-109)', async () => {
+    const { cache, clock, fetchMock } = setup(() => response(403));
+    await cache.resolve(request(), true);
+    expect(cache.retryDelay(request())).toBeNull();
+    clock.now += 120_000;
+    await cache.resolve(request(), true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await cache.resolve(request(1, { headers: { Authorization: 'Bearer renewed-token' } }), true);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('honors a rate-limit retry-after before retrying a visible tile (CAW-109)', async () => {
+    const { cache, clock, fetchMock } = setup(() => response(429, '', { 'retry-after': '120' }));
+    await cache.resolve(request(), true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(cache.retryDelay(request())).toBe(120_000);
+    clock.now += 119_999;
+    await cache.resolve(request(), true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    clock.now += 1;
+    await cache.resolve(request(), true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('removes the viewport abort listener once a tile request settles (CAW-109)', async () => {
+    const { cache } = setup(() => response(200));
+    const controller = new AbortController();
+    const remove = jest.spyOn(controller.signal, 'removeEventListener');
+    await cache.resolve(request(), true, controller.signal);
+    expect(remove).toHaveBeenCalledWith('abort', expect.any(Function));
   });
 
   it('never persists no-store tiles and serves them straight from the provider', async () => {

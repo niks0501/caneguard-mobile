@@ -26,11 +26,14 @@ describe('FieldReportScreen: submission, sync, review status and recovery', () =
       fireEvent.changeText(screen.getByTestId('field-report.affected-portion-input'), '30');
     });
     await goToStep(3);
+    mockRefresh.mockClear();
     await fireEvent.press(screen.getByLabelText('Finalize Field Report'));
     await fireEvent.press(screen.getByTestId('field-report.confirm-finalize'));
 
     expect(mockSyncNow).toHaveBeenCalledWith('after-save');
-    expect(mockRefresh).toHaveBeenCalled();
+    expect(mockRefresh).not.toHaveBeenCalled();
+    expect(screen.getByTestId('field-report.authoring-status')).toHaveTextContent(/Finalized · Waiting to send/);
+    expect(screen.queryByTestId('field-report.confirm-finalize-dialog')).not.toBeOnTheScreen();
   });
 
 
@@ -78,7 +81,7 @@ describe('FieldReportScreen: submission, sync, review status and recovery', () =
       }),
     );
     expect(mockSyncNow).not.toHaveBeenCalled();
-    expect(mockRefresh).toHaveBeenCalled();
+    expect(screen.getByTestId('field-report.authoring-status')).toHaveTextContent(/Finalized · Waiting to send/);
   });
 
 

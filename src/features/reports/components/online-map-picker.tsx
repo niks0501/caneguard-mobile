@@ -118,6 +118,7 @@ export function OnlineMapPicker({
     width: Math.max(240, Math.min(window.width - Spacing.xl * 2, 390)),
   });
   const [loadedTiles, setLoadedTiles] = useState<ReadonlySet<string>>(new Set());
+  const [loadedFallbacks, setLoadedFallbacks] = useState<ReadonlyMap<string, ReadonlySet<string>>>(new Map());
   const viewportRef = useRef<HostInstance>(null);
   const mapTileUrlTemplate = getConfiguredMapTileUrlTemplate();
   const tiles = useMemo(
@@ -148,6 +149,25 @@ export function OnlineMapPicker({
   const offlinePartial =
     !online && missing.size > 0 && !offlineNothingSaved;
   const interactive = mapTileSourceConfigured;
+  const inViewport = (left: number, top: number, size: number) =>
+    left + size > TILE_OVERSCAN && top + size > TILE_OVERSCAN &&
+    left < TILE_OVERSCAN + viewport.width && top < TILE_OVERSCAN + viewport.height;
+  const fallbackImageKey = (uri: string, column: number, row: number) => JSON.stringify([uri, column, row]);
+  const hasMapReference = tiles.some((tile) => {
+    if (sources.has(tile.key) && loadedTiles.has(tile.key) && inViewport(tile.left, tile.top, MAP_TILE_SIZE)) return true;
+    const fallback = fallbacks.get(tile.key);
+    const loaded = loadedFallbacks.get(tile.key);
+    if (!fallback || !loaded) return false;
+    if (fallback.kind === 'overzoom') {
+      return loaded.has(fallbackImageKey(fallback.uri, 0, 0)) && inViewport(tile.left, tile.top, MAP_TILE_SIZE);
+    }
+    const size = MAP_TILE_SIZE / fallback.grid;
+    return fallback.parts.some((part) =>
+      loaded.has(fallbackImageKey(part.uri, part.column, part.row)) &&
+      inViewport(tile.left + part.column * size, tile.top + part.row * size, size),
+    );
+  });
+  const canPlacePin = interactive && (!online || hasMapReference);
   const [locating, setLocating] = useState(false);
   const [locateFailed, setLocateFailed] = useState(false);
   const mounted = useRef(true);
@@ -189,7 +209,7 @@ export function OnlineMapPicker({
   }
 
   function onMapPress(event: NativeSyntheticEvent<NativeTouchEvent>) {
-    if (!interactive) return;
+    if (!canPlacePin) return;
     autoCentered.current = true;
     const viewportNode = viewportRef.current;
     // The jest test renderer's measureInWindow is a no-op that never calls
@@ -315,6 +335,20 @@ export function OnlineMapPicker({
                     key={tile.key}
                     testID="manual-map.tile-fallback"
                     fallback={fallback}
+                    onImageLoad={(uri, column, row) => setLoadedFallbacks((current) => {
+                      const imageKey = fallbackImageKey(uri, column, row);
+                      if (current.get(tile.key)?.has(imageKey)) return current;
+                      const next = new Map([...current].filter(([key]) => tiles.some((visible) => visible.key === key)));
+                      next.set(tile.key, new Set([...(next.get(tile.key) ?? []), imageKey]));
+                      return next;
+                    })}
+                    onImageError={(uri, column, row) => setLoadedFallbacks((current) => {
+                      const imageKey = fallbackImageKey(uri, column, row);
+                      if (!current.get(tile.key)?.has(imageKey)) return current;
+                      const next = new Map(current);
+                      next.set(tile.key, new Set([...(next.get(tile.key) ?? [])].filter((key) => key !== imageKey)));
+                      return next;
+                    })}
                     style={{ left: tile.left, top: tile.top }}
                   />
                 );
@@ -427,7 +461,7 @@ export function OnlineMapPicker({
             </Pressable>
           ) : null}
 
-          {mapTileSourceConfigured && !online ? (
+          {mapTileSourceConfigured && (!online || !hasMapReference) ? (
             <View
               testID="manual-map.offline-badge"
               pointerEvents="none"
@@ -438,11 +472,13 @@ export function OnlineMapPicker({
                   backgroundColor: theme.surfaceElevated,
                 },
               ]}>
-              <Feather name="wifi-off" size={12} color={theme.warning} />
+              <Feather name={online ? 'alert-circle' : 'wifi-off'} size={12} color={theme.warning} />
               <Text style={[styles.mapAttributionText, { color: theme.text }]}>
-                {offlineNothingSaved
-                  ? MANUAL_MAP_COPY.offlineNothingSaved
-                  : MANUAL_MAP_COPY.offlineBadge}
+                {online
+                  ? MANUAL_MAP_COPY.onlineNoReference
+                  : offlineNothingSaved
+                    ? MANUAL_MAP_COPY.offlineNothingSaved
+                    : MANUAL_MAP_COPY.offlineBadge}
               </Text>
             </View>
           ) : null}

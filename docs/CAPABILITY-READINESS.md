@@ -185,7 +185,7 @@ not proven by unit tests:
 | --- | --- |
 | Sign-in, sync, office review status | Reachable CaneGuard API and a verified account |
 | Registration, password recovery, email verification | API mail delivery plus a configured auth deep-link host; without the host, links cannot return to the app |
-| Manual map location | Online access through the configured privacy-preserving tile proxy (`EXPO_PUBLIC_MAP_TILE_PROXY_URL`); no offline map packages |
+| Manual map location | A configured privacy-preserving tile proxy (`EXPO_PUBLIC_MAP_TILE_PROXY_URL`); viewed tiles can be reused offline, and uncached offline areas use a coordinate grid. A completely blank online map cannot place a new pin. |
 | Protected unlock | Device with a lock screen (strong biometric, or PIN/pattern/password fallback); enabling it is an explicit user action |
 | Android interrupted picker recovery | Android platform only; best-effort marker, not full draft recovery |
 
@@ -213,7 +213,10 @@ not proven by unit tests:
   reason**. An unavailable location has null coordinates and no invented
   accuracy.
 - A manual map pin has no GPS accuracy. The earlier GPS attempt stays as
-  evidence on the report.
+  evidence on the report. Cached tiles and existing pins remain usable during partial recovery; uncached offline areas show a coordinate grid.
+- Finalization commits the report locally before foreground delivery completes.
+  A pending or failed delivery does not undo the saved report.
+  Android restart, physical GPS and office receipt and deduplication still require their separate release checks.
 - Correcting a saved draft location asks for an explicit replacement
   confirmation, while a closer-reading retry keeps GPS provenance and runs in one
   tap; finalized reports stay read-only.

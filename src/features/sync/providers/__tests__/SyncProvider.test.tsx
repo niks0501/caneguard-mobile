@@ -24,6 +24,7 @@ import {
   findLastSuccessfulFieldReportSyncAt,
   resetStaleSyncingFieldReports,
 } from '@/features/reports/data/fieldReportSyncRepository';
+import { syncPendingDetailResponses } from '@/features/reports/services/syncPendingDetailResponses';
 import { hasUnsentInspectorWork } from '@/features/sync/data/inspectorWorkWaiting';
 import type { SyncResult } from '@/features/sync/services/syncFieldReport';
 import { SyncError } from '@/features/sync/errors/syncErrors';
@@ -829,6 +830,41 @@ describe('SyncProvider foreground triggers', () => {
         expect.objectContaining({ source: 'manual' }),
       );
     } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('re-arms the production timer until interrupted outbox claims can be recovered (CAW-109)', async () => {
+    jest.useFakeTimers();
+    try {
+      const services = [
+        jest.mocked(syncPendingFieldSurveys),
+        jest.mocked(syncPendingFieldReports),
+        jest.mocked(syncPendingFieldValidationCompletions),
+        jest.mocked(syncPendingAerialAnalyses),
+        jest.mocked(syncPendingDetailResponses),
+      ];
+      const blocked = { attempted: 0, authRequired: false, failed: 0, haltReason: 'transient-blocker' as const, results: [], source: 'retry-timer' as const, synced: 0 };
+      const recovered = { ...blocked, attempted: 1, haltReason: 'empty' as const, synced: 1 };
+      for (const service of services) {
+        service.mockReset();
+        for (let i = 0; i < 5; i += 1) service.mockResolvedValueOnce(blocked);
+        service.mockResolvedValue(recovered);
+      }
+      await render(<SyncProvider><Text>Ready</Text></SyncProvider>);
+      await waitFor(() => expect(NetInfo.addEventListener).toHaveBeenCalled());
+      await act(async () => { networkListener(ONLINE); await Promise.resolve(); });
+      for (let i = 0; i < 5; i += 1) {
+        await act(async () => { await jest.advanceTimersByTimeAsync(60_001); });
+      }
+      for (const service of services) {
+        expect(service).toHaveBeenCalledTimes(6);
+        expect(service).toHaveBeenLastCalledWith(expect.objectContaining({ source: 'retry-timer' }));
+      }
+    } finally {
+      jest.mocked(syncPendingDetailResponses).mockReset().mockResolvedValue({
+        attempted: 0, authRequired: false, failed: 0, haltReason: 'empty', results: [], source: 'startup', synced: 0,
+      });
       jest.useRealTimers();
     }
   });

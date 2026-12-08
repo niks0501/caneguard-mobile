@@ -157,23 +157,26 @@ jest.mock('@/features/reports/hooks/useFieldReportDraft', () => {
       const [dialog, setDialog] = useState('closed');
       const [confirmNotice, setConfirmNotice] = useState(null);
       const [running, setRunning] = useState(false);
+      const [committedReport, setCommittedReport] = useState(null as FieldReport | null);
+      const data = committedReport ?? base.data;
       const phase = base.finalizing || running
         ? 'finalizing'
         : dialog === 'sending'
           ? 'sending'
           : dialog === 'confirming'
             ? 'confirming'
-            : base.loading && !base.data
+            : base.loading && !data
               ? 'loading'
-              : base.errorMessage && !base.data
+              : base.errorMessage && !data
                 ? 'load-failed'
-                : base.data?.authoringState === 'finalized'
+                : data?.authoringState === 'finalized'
                   ? 'complete'
-                  : base.data
+                  : data
                     ? 'draft'
                     : 'empty';
       return {
         ...base,
+        data,
         confirmNotice,
         dismissFinalizeConfirm: () => setDialog('closed'),
         endSending: () => setDialog((d: string) => (d === 'sending' ? 'closed' : d)),
@@ -186,6 +189,7 @@ jest.mock('@/features/reports/hooks/useFieldReportDraft', () => {
             setRunning(false);
           }
           if (outcome.status === 'finalized') {
+            setCommittedReport(outcome.report);
             setDialog('sending');
           } else if (outcome.status === 'busy') {
             setConfirmNotice({ kind: 'busy' });

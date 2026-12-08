@@ -4,7 +4,7 @@ import type { MapTile } from '@/features/reports/domain/manualMap';
 
 import { tileCache } from './index';
 import { tileCacheKey, type TileFallback, type TileRequest, type TileResult } from './tileCache';
-import { TILE_RECHECK_COOLDOWN_MS, tileRequestHeaders, tileSourceId } from './tileCachePolicy';
+import { tileRequestHeaders, tileSourceId } from './tileCachePolicy';
 
 export interface TileImageSource {
   headers?: Record<string, string>;
@@ -56,10 +56,7 @@ export function useTileSources(
   }>({ fallbacks: new Map(), missing: new Set(), reasons: new Map(), sources: new Map() });
   const online = isOnline === true;
   const requests = useRef(new Map<string, TileRequest>());
-  const missingRef = useRef(state.missing);
-  useEffect(() => {
-    missingRef.current = state.missing;
-  }, [state.missing]);
+  const refreshVisible = useRef<(key: string) => void>(() => undefined);
 
   const tilesSignature = tiles.map((tile) => tile.key).join('|');
   const resolvedRequests = useMemo(() => {
@@ -86,6 +83,7 @@ export function useTileSources(
       } catch {
         result = null;
       }
+      if (signal?.aborted) return false;
       let fallback: TileFallback | null = null;
       if (!result) {
         try {
@@ -94,7 +92,7 @@ export function useTileSources(
           fallback = null;
         }
       }
-      if (signal?.aborted) return;
+      if (signal?.aborted) return false;
       setState((current) => {
         // Prune to the tiles currently requested so state cannot grow while panning.
         const sources = new Map(
@@ -124,39 +122,43 @@ export function useTileSources(
         }
         return { fallbacks, missing, reasons, sources };
       });
+      return result === null;
     },
     [online],
   );
 
   useEffect(() => {
     const controller = new AbortController();
+    const timers = new Map<string, ReturnType<typeof setTimeout>>();
     requests.current = new Map(resolvedRequests.map(({ key, request }) => [key, request]));
-    for (const { key, request } of resolvedRequests) {
-      void load(key, request, controller.signal);
-    }
-    return () => controller.abort();
-  }, [load, resolvedRequests]);
-
-  useEffect(() => {
-    if (!online) return;
-    const controller = new AbortController();
-    const timer = setInterval(() => {
-      for (const key of missingRef.current) {
-        const request = requests.current.get(key);
-        if (request) void load(key, request, controller.signal);
-      }
-    }, TILE_RECHECK_COOLDOWN_MS);
-    return () => {
-      clearInterval(timer);
-      controller.abort();
+    const refresh = (key: string) => {
+      const request = requests.current.get(key);
+      if (!request || controller.signal.aborted) return;
+      const timer = timers.get(key);
+      if (timer !== undefined) clearTimeout(timer);
+      timers.delete(key);
+      void load(key, request, controller.signal).then((missing) => {
+        if (!missing || !online || controller.signal.aborted) return;
+        const delay = tileCache.retryDelay(request);
+        if (delay === null) return;
+        const wait = delay === 0 && !tileCache.lastFailure(request) ? 1_000 : Math.max(1, delay);
+        timers.set(key, setTimeout(() => refresh(key), Math.min(wait, 2_147_483_647)));
+      });
     };
-  }, [load, online]);
+    refreshVisible.current = refresh;
+    for (const { key } of resolvedRequests) refresh(key);
+    return () => {
+      controller.abort();
+      for (const timer of timers.values()) clearTimeout(timer);
+      refreshVisible.current = () => undefined;
+    };
+  }, [load, online, resolvedRequests]);
 
   useEffect(
     () =>
       tileCache.subscribe((cacheKey) => {
         for (const [key, request] of requests.current) {
-          if (tileCacheKey(request) === cacheKey) void load(key, request);
+          if (tileCacheKey(request) === cacheKey) refreshVisible.current(key);
         }
       }),
     [load],
@@ -172,10 +174,10 @@ export function useTileSources(
           sources.delete(key);
           return { fallbacks: current.fallbacks, missing: current.missing, reasons: current.reasons, sources };
         });
-        return load(key, request);
+        refreshVisible.current(key);
       });
     },
-    [load],
+    [],
   );
 
   // Only tiles currently on screen count; keeps state from growing while panning.

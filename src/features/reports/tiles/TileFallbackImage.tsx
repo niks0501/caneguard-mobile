@@ -12,10 +12,14 @@ import type { TileFallback } from './tileCache';
  */
 export function TileFallbackImage({
   fallback,
+  onImageError,
+  onImageLoad,
   style,
   testID,
 }: {
   fallback: TileFallback;
+  onImageError?: (uri: string, column: number, row: number) => void;
+  onImageLoad?: (uri: string, column: number, row: number) => void;
   style?: StyleProp<ViewStyle>;
   testID?: string;
 }) {
@@ -23,9 +27,12 @@ export function TileFallbackImage({
     <View testID={testID} pointerEvents="none" style={[styles.tile, style]}>
       {fallback.kind === 'overzoom' ? (
         <ExpoImage
+          testID={testID ? `${testID}.image` : undefined}
           source={{ uri: fallback.uri }}
           cachePolicy="memory"
           contentFit="fill"
+          onError={() => onImageError?.(fallback.uri, 0, 0)}
+          onLoad={() => onImageLoad?.(fallback.uri, 0, 0)}
           style={{
             height: MAP_TILE_SIZE * fallback.scale,
             left: -fallback.column * MAP_TILE_SIZE,
@@ -40,9 +47,12 @@ export function TileFallbackImage({
           return (
             <ExpoImage
               key={`${part.column}-${part.row}`}
+              testID={testID ? `${testID}.image` : undefined}
               source={{ uri: part.uri }}
               cachePolicy="memory"
               contentFit="fill"
+              onError={() => onImageError?.(part.uri, part.column, part.row)}
+              onLoad={() => onImageLoad?.(part.uri, part.column, part.row)}
               style={{
                 height: size,
                 left: part.column * size,

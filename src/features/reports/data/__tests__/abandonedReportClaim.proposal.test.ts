@@ -18,6 +18,8 @@ describe('abandoned sends (CAW-109)', () => {
     jest.useFakeTimers();
     jest.setSystemTime(new Date('2026-11-26T01:00:00.000Z'));
     const { database, native } = openFarmerTestDatabase();
+    let completeSend: (() => void) | undefined;
+    const running: Promise<unknown>[] = [];
     try {
       insertScan(database, { id: 'scan-live', owner: FARMER_A });
       database.insert(fieldReports).values({
@@ -27,7 +29,6 @@ describe('abandoned sends (CAW-109)', () => {
         updatedAt: '2026-11-26T01:00:00.000Z', syncStatus: 'pending',
       }).run();
       let signalStarted!: () => void;
-      let completeSend!: () => void;
       const started = new Promise<void>((resolve) => { signalStarted = resolve; });
       const finish = new Promise<void>((resolve) => { completeSend = resolve; });
       jest.mocked(syncFieldReport).mockImplementation(async ({ reportId, repository }) => {
@@ -39,15 +40,19 @@ describe('abandoned sends (CAW-109)', () => {
       });
       const options = { database, districtCode: 'D-01', source: 'retry-timer' as const, submitterIdentity: FARMER_A, token: 'test-token' };
       const first = syncPendingFieldReports(options);
+      running.push(first);
       await started;
       jest.setSystemTime(new Date('2026-11-26T01:06:00.000Z'));
       const second = syncPendingFieldReports(options);
+      running.push(second);
       expect(second).toBe(first);
       expect(database.select().from(fieldReports).where(eq(fieldReports.id, 'report-live')).get()?.syncStatus).toBe('syncing');
       expect(syncFieldReport).toHaveBeenCalledTimes(1);
-      completeSend();
+      completeSend?.();
       await expect(second).resolves.toMatchObject({ attempted: 1, synced: 1 });
     } finally {
+      completeSend?.();
+      await Promise.allSettled(running);
       jest.clearAllMocks();
       jest.useRealTimers();
       native.close();

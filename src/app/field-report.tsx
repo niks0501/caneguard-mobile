@@ -1096,9 +1096,6 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
             showToast('Report saved on this device — check its sending status', 'info');
           });
         }
-        await report.refresh().catch(() => {
-          showToast('Report saved on this device — reopen it to view its status', 'info');
-        });
         return 'finalized';
       }
       if (outcome.status === 'busy') {

@@ -19,12 +19,16 @@ function makeDeps(overrides: Partial<PushTapDeps> = {}): PushTapDeps {
     navigate: jest.fn(),
     notifyNotOnPhone: jest.fn(),
     refresh: jest.fn(async () => true),
+    refreshAdvisories: jest.fn(async () => undefined),
     resolveDestination: jest.fn(async () => ({ kind: 'assignment' as const, assignmentId: 'assignment-1' })),
     ...overrides,
   };
 }
 
 describe('parsePushPayload', () => {
+  it('recognizes the CAW-126 farmer broadcast payload', () => {
+    expect(parsePushPayload({ kind: 'single', type: 'farmer_broadcast', event_type: 'farmer_broadcast', notification_id: ID, category: 'advisory', broadcast_uuid: ID, action_id: 'read_advisory' })).toEqual({ kind: 'broadcast', notificationId: ID });
+  });
   it('keeps only the notification id of a single push', () => {
     expect(
       parsePushPayload({ kind: 'single', notification_id: ID, case_uuid: 'x', category: 'advisory' }),
@@ -100,6 +104,13 @@ describe('routePushTap', () => {
 });
 
 describe('routePushTap for a farmer', () => {
+  it('refreshes advisories and opens Home for the broadcast even when offline', async () => {
+    const deps = makeDeps({ audience: 'farmer', refreshAdvisories: jest.fn(async () => { throw new Error('offline'); }) });
+    await routePushTap({ kind: 'broadcast', notificationId: ID }, deps);
+    expect(deps.refreshAdvisories).toHaveBeenCalled();
+    expect(deps.navigate).toHaveBeenCalledWith({ pathname: '/home' });
+    expect(deps.findNotification).not.toHaveBeenCalled();
+  });
   it('opens the advice page and never resolves an inspector destination', async () => {
     const deps = makeDeps({ audience: 'farmer' });
     await expect(routePushTap({ kind: 'single', notificationId: ID }, deps)).resolves.toBe('item');

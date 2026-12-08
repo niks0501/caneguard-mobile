@@ -16,6 +16,7 @@ import { useToast } from '@/components/ui/Toast';
 import { PUSH_COPY } from '@/constants/copy';
 import { EMPTY_DATABASE, useCaneGuardDatabase } from '@/database/DatabaseProvider';
 import { useAuth } from '@/features/auth/hooks/useAuth';
+import { useFarmerCare } from '@/features/farmer-care/hooks/useFarmerCare';
 import { downloadVisitsOnce } from '@/features/mobile-data/services/downloadCoordinator';
 import { net } from '@/features/net/reconnectCoordinator';
 import { listCachedMobileNotifications } from '@/features/notifications/data/notificationCacheRepository';
@@ -76,6 +77,7 @@ export function PushProvider({ children }: PropsWithChildren) {
   const { session, status, user } = useAuth();
   const database = useCaneGuardDatabase();
   const inbox = useOfficeUpdatesInbox();
+  const { syncNow } = useFarmerCare();
   const { showToast } = useToast();
   const navigatorReady = Boolean(useRootNavigationState()?.key);
 
@@ -189,15 +191,7 @@ export function PushProvider({ children }: PropsWithChildren) {
     };
   }, [refreshPermission, status]);
 
-  // ---- received while the app is open ------------------------------------
-  useEffect(() => {
-    const subscription = Notifications.addNotificationReceivedListener(() => {
-      void inboxRef.current.refresh().catch(() => undefined);
-    });
-    return () => subscription.remove();
-  }, []);
-
-  // ---- taps -------------------------------------------------------------
+  // ---- taps and foreground broadcasts ------------------------------------
   const pending = useRef<{ at: number; payload: PushPayload }[]>([]);
   const handled = useRef(new Set<string>());
   const [pendingVersion, setPendingVersion] = useState(0);
@@ -211,6 +205,17 @@ export function PushProvider({ children }: PropsWithChildren) {
     if (!payload) return;
     pending.current.push({ at: Date.now(), payload });
     setPendingVersion((version) => version + 1);
+  }, []);
+
+  useEffect(() => {
+    const subscription = Notifications.addNotificationReceivedListener((notification) => {
+      void inboxRef.current.refresh().catch(() => undefined);
+      const payload = parsePushPayload(notification.request?.content?.data);
+      if (payload?.kind !== 'broadcast') return;
+      pending.current.push({ at: Date.now(), payload });
+      setPendingVersion((version) => version + 1);
+    });
+    return () => subscription.remove();
   }, []);
 
   useEffect(() => {
@@ -237,6 +242,7 @@ export function PushProvider({ children }: PropsWithChildren) {
         navigate: (href) => router.push(href as never),
         notifyNotOnPhone: () => showToast(notOnPhone, 'info'),
         refresh: () => inboxRef.current.refresh(),
+        refreshAdvisories: () => syncNow({ refreshAdvisories: true, forceAdvisories: true }),
         resolveDestination: (notification) =>
           resolveNotificationDestination(database, ownerUuid, notification, {
             fetchVisitsOnMiss: downloadVisitsOnce,
@@ -244,7 +250,7 @@ export function PushProvider({ children }: PropsWithChildren) {
       }).catch(() => undefined);
     }
     Notifications.clearLastNotificationResponse();
-  }, [database, isFarmer, notOnPhone, ownerUuid, pendingVersion, ready, showToast]);
+  }, [database, isFarmer, notOnPhone, ownerUuid, pendingVersion, ready, showToast, syncNow]);
 
   // ---- primer -----------------------------------------------------------
   const snoozePrimer = useCallback(async () => {

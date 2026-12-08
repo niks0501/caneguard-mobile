@@ -4,6 +4,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const CATEGORIES: readonly PushCategoryId[] = ['action_needed', 'advisory', 'update', 'reminder'];
 
 export type PushPayload =
+  | { kind: 'broadcast'; notificationId: string }
   | { kind: 'single'; notificationId: string }
   | { kind: 'group'; category: PushCategoryId | null }
   | { kind: 'summary'; category: PushCategoryId | null };
@@ -13,10 +14,8 @@ export function isPushCategory(value: unknown): value is PushCategoryId {
 }
 
 /**
- * Reads a push's `data` as untrusted input. Only the item id of a single push
- * and a category filter are kept; everything else (case ids, event types,
- * counts) is ignored because the app resolves the item through its own cache
- * or the server. Returns null when the data is not a recognised push.
+ * Reads untrusted push data. Broadcasts use the server's type discriminator;
+ * other single pushes retain only their notification ID.
  */
 export function parsePushPayload(data: unknown): PushPayload | null {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
@@ -26,7 +25,7 @@ export function parsePushPayload(data: unknown): PushPayload | null {
   switch (record.kind) {
     case 'single':
       return typeof record.notification_id === 'string' && UUID_PATTERN.test(record.notification_id)
-        ? { kind: 'single', notificationId: record.notification_id.toLowerCase() }
+        ? { kind: record.type === 'farmer_broadcast' ? 'broadcast' : 'single', notificationId: record.notification_id.toLowerCase() }
         : null;
     case 'group':
       return { kind: 'group', category };

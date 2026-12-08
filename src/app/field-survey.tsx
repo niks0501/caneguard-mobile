@@ -2028,12 +2028,13 @@ export default function FieldSurveyScreen() {
           {tiles.map((tile) => tileSources.has(tile.key) ? (
             <ExpoImage
               key={tile.key}
+              testID="field-survey.tile"
               pointerEvents="none"
               source={tileSources.get(tile.key)}
               cachePolicy="memory"
               transition={0}
               contentFit="fill"
-              onLoad={() => {
+              onDisplay={() => {
                 const source = tileSources.get(tile.key);
                 if (source) reportTileDisplayed(tile.key, source);
                 setTileFailures((current) => current.includes(tile.key) ? current.filter((key) => key !== tile.key) : current);

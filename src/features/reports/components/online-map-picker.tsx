@@ -78,7 +78,7 @@ function DisplayedTile({ source, left, top, onLoad, onError, onMount, onUnmount 
       source={source}
       cachePolicy="memory"
       contentFit="fill"
-      onLoad={() => onLoad(source, instance.current)}
+      onDisplay={() => onLoad(source, instance.current)}
       onError={() => onError(source, instance.current)}
       style={[styles.tile, { left, top }]}
     />

@@ -6,6 +6,8 @@ import { TILE_MIN_FREE_DISK_BYTES } from '../tileCachePolicy';
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, ...new Array(40).fill(1)]);
 const DAY = 24 * 60 * 60 * 1000;
 const GB = 1024 * 1024 * 1024;
+let fileSequence = 0;
+const uniqueId = () => (++fileSequence).toString(36);
 const identify = async (value: TileRequest) => createHash('sha256')
   .update(JSON.stringify([value.url, Object.entries(value.headers).sort(([a], [b]) => a.localeCompare(b))])).digest('hex');
 
@@ -69,7 +71,7 @@ function setup(responder: (url: string, init: RequestInit) => Promise<Response> 
   const fetchMock = jest.fn(async (url: string, init: RequestInit) => responder(url, init));
   const sleep = jest.fn(async () => undefined);
   const make = () =>
-    new TileCache(store, { fetch: fetchMock as unknown as typeof fetch, identify, now: () => clock.now, sleep });
+    new TileCache(store, { fetch: fetchMock as unknown as typeof fetch, identify, uniqueId, now: () => clock.now, sleep });
   return { clock, fetchMock, make, sleep, store, cache: make() };
 }
 
@@ -170,6 +172,7 @@ describe('TileCache', () => {
       fetch: (async (url: string) =>
         url.includes('/15/9/') ? response(403) : response(503)) as unknown as typeof fetch,
       identify,
+      uniqueId,
       log,
       now: () => 1_700_000_000_000,
       sleep: async () => undefined,
@@ -265,6 +268,77 @@ describe('TileCache', () => {
     expect(await next).toMatchObject({ kind: 'cached' });
   });
 
+  it('keeps the newer tile when an older credential request finishes last (CAW-109)', async () => {
+    let finishOld!: (value: Response) => void;
+    let finishNew!: (value: Response) => void;
+    const { cache, store } = setup((_url, init) => new Promise((resolve) => {
+      if ((init.headers as Record<string, string>).Authorization === 'Bearer secret-token') finishOld = resolve;
+      else finishNew = resolve;
+    }));
+    const old = cache.resolve(request(), true);
+    await new Promise((resolve) => setImmediate(resolve));
+    const renewed = request(1, { headers: { Authorization: 'Bearer renewed-token' } });
+    const next = cache.resolve(renewed, true);
+    await new Promise((resolve) => setImmediate(resolve));
+    const newerBytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, ...new Array(40).fill(3)]);
+    finishNew(response(200, newerBytes));
+    const expected = await next;
+    finishOld(response(200, PNG));
+    await old;
+    expect(await cache.resolve(request(), false)).toEqual(expected);
+    expect([...store.files.values()]).toEqual([newerBytes]);
+  });
+
+  it('keeps a newer replacement when an older same-time file write fails (CAW-109)', async () => {
+    const { cache, store } = setup(() => response(200));
+    const write = store.writeTileFile.bind(store);
+    let releaseOld!: () => void;
+    let oldWritten!: () => void;
+    const started = new Promise<void>((resolve) => { oldWritten = resolve; });
+    let writes = 0;
+    store.writeTileFile = async (file, bytes) => {
+      await write(file, bytes);
+      if (++writes === 1) {
+        oldWritten();
+        await new Promise<void>((resolve) => { releaseOld = resolve; });
+        throw new Error('interrupted write');
+      }
+    };
+    const old = cache.resolve(request(), true);
+    await started;
+    const newer = cache.resolve(request(1, { headers: { Authorization: 'Bearer renewed-token' } }), true);
+    await new Promise((resolve) => setImmediate(resolve));
+    releaseOld();
+    await old;
+    const saved = await newer;
+    expect(saved?.kind).toBe('cached');
+    expect(await cache.resolve(request(), false)).toEqual(saved);
+    expect([...store.files.values()]).toEqual([PNG]);
+  });
+
+  it('rechecks a queued renewed request after a shared rate limit starts (CAW-109)', async () => {
+    let refuseOld!: (value: Response) => void;
+    const releaseFillers: ((value: Response) => void)[] = [];
+    const { cache, fetchMock } = setup((url) => new Promise((resolve) => {
+      if (url.includes('/15/1/')) refuseOld = resolve;
+      else releaseFillers.push(resolve);
+    }));
+    const old = cache.resolve(request(), true);
+    const fillers = [cache.resolve(request(2), true), cache.resolve(request(3), true)];
+    await new Promise((resolve) => setImmediate(resolve));
+    const renewed = request(1, { headers: { Authorization: 'Bearer renewed-token' } });
+    const queued = cache.resolve(renewed, true);
+    await new Promise((resolve) => setImmediate(resolve));
+    refuseOld(response(429, '', { 'retry-after': '120' }));
+    await old;
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(await queued).toBeNull();
+    expect(await cache.retryDelay(renewed)).toBe(120_000);
+    releaseFillers.forEach((resolve) => resolve(response(200)));
+    await Promise.all(fillers);
+  });
+
   it('honors a rate-limit retry-after before retrying a visible tile (CAW-109)', async () => {
     const { cache, clock, fetchMock } = setup(() => response(429, '', { 'retry-after': '120' }));
     await cache.resolve(request(), true);
@@ -279,6 +353,19 @@ describe('TileCache', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     clock.now += 1;
     await cache.resolve(request(), true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('retains a terminal refusal when a stale image is discarded (CAW-109)', async () => {
+    let calls = 0;
+    const { cache, clock, fetchMock } = setup(() => ++calls === 1 ? response(200) : response(403));
+    const saved = await cache.resolve(request(), true);
+    clock.now += 8 * DAY;
+    await cache.resolve(request(), true);
+    await new Promise((resolve) => setImmediate(resolve));
+    await cache.discard(request(), saved!.uri);
+    expect(await cache.retryDelay(request())).toBeNull();
+    expect(await cache.resolve(request(), true)).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -335,6 +422,7 @@ describe('TileCache', () => {
       budgetBytes: 4096 * 2, // room for two tiles
       fetch: (async () => response(200)) as unknown as typeof fetch,
       identify,
+      uniqueId,
       now: () => clock.now,
       sleep: async () => undefined,
     });
@@ -400,7 +488,7 @@ describe('TileCache', () => {
     await cache.resolve(request(), true);
     await cache.discard(request());
     expect(store.files.size).toBe(0);
-    clock.now += 1;
+    clock.now += 60_000;
     await cache.resolve(request(), true);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(store.files.size).toBe(1);

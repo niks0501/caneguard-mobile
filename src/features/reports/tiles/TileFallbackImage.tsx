@@ -44,7 +44,7 @@ export function TileFallbackImage({
           cachePolicy="memory"
           contentFit="fill"
           onError={() => { if (active.current) onImageError?.(fallback.uri, 0, 0); }}
-          onLoad={() => { if (active.current) onImageLoad?.(fallback.uri, 0, 0); }}
+          onDisplay={() => { if (active.current) onImageLoad?.(fallback.uri, 0, 0); }}
           style={{
             height: MAP_TILE_SIZE * fallback.scale,
             left: -fallback.column * MAP_TILE_SIZE,
@@ -64,7 +64,7 @@ export function TileFallbackImage({
               cachePolicy="memory"
               contentFit="fill"
               onError={() => { if (active.current) onImageError?.(part.uri, part.column, part.row); }}
-              onLoad={() => { if (active.current) onImageLoad?.(part.uri, part.column, part.row); }}
+              onDisplay={() => { if (active.current) onImageLoad?.(part.uri, part.column, part.row); }}
               style={{
                 height: size,
                 left: part.column * size,

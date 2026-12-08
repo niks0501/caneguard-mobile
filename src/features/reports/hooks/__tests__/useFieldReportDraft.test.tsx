@@ -205,6 +205,23 @@ describe('useFieldReportDraft', () => {
     await waitFor(() => expect(result.current.data).toEqual(delivered));
   });
 
+  it('shows a finalized report as unavailable after confirmed local removal without recreating it (CAW-109)', async () => {
+    jest.mocked(useSyncRecordsRefresh).mockImplementation(
+      jest.requireActual('@/features/sync/hooks/useSyncRecordsRevision').useSyncRecordsRefresh,
+    );
+    const saved = createdReport(REPORT_A, SCAN_A, { authoringState: 'finalized', syncStatus: 'synced' });
+    mockFindFieldReportByScanRecordId.mockResolvedValueOnce(saved).mockResolvedValue(null);
+    const { result } = await renderHook(() => useFieldReportDraft(SCAN_A));
+    await waitFor(() => expect(result.current.data).toEqual(saved));
+    await act(async () => { emitSyncRecordsChanged(); });
+    await waitFor(() => expect(result.current.data).toBeNull());
+    expect(result.current.errorMessage).toMatch(/no longer available/);
+    await act(async () => { emitSyncRecordsChanged(); });
+    await act(async () => { await result.current.refresh(); });
+    expect(result.current.data).toBeNull();
+    expect(mockCreateOrGetFieldReportDraft).not.toHaveBeenCalled();
+  });
+
   it('does not reuse a Draft identity when the scan changes', async () => {
     mockRandomUUID.mockReset().mockReturnValueOnce(REPORT_A).mockReturnValueOnce(REPORT_B);
     const { rerender } = await renderHook(

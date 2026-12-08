@@ -103,7 +103,7 @@ describe('OnlineMapPicker', () => {
     });
     for (const tile of tiles) {
       await act(async () => {
-        tile.props.onLoad();
+        tile.props.onDisplay();
       });
     }
 
@@ -181,7 +181,7 @@ describe('OnlineMapPicker', () => {
     });
     for (const tile of tiles) {
       await act(async () => {
-        tile.props.onLoad();
+        tile.props.onDisplay();
       });
     }
 
@@ -200,7 +200,7 @@ describe('OnlineMapPicker', () => {
     await act(async () => undefined);
     const partialTiles = screen.getAllByTestId('manual-map.tile');
     expect(partialTiles.length).toBeGreaterThan(0);
-    await act(async () => partialTiles.forEach((tile) => tile.props.onLoad()));
+    await act(async () => partialTiles.forEach((tile) => tile.props.onDisplay()));
     expect(screen.getByTestId('manual-map.viewport')).not.toBeDisabled();
     expect(screen.getByLabelText('Pan north')).not.toBeDisabled();
     await fireEvent.press(screen.getByTestId('manual-map.viewport'), {
@@ -225,6 +225,25 @@ describe('OnlineMapPicker', () => {
     expect(onSelectionChange).not.toHaveBeenCalled();
   });
 
+  it('does not treat an image load as a displayed online map reference (CAW-109)', async () => {
+    const onSelectionChange = jest.fn();
+    await renderWithGestures(<OnlineMapPicker initialCenter={DEFAULT_MANUAL_MAP_CENTER} isOnline={true} onSelectionChange={onSelectionChange} />);
+    await act(async () => {
+      screen.getByTestId('manual-map.viewport').props.onLayout({ nativeEvent: { layout: { height: 360, width: 390, x: 0, y: 0 } } });
+    });
+    await act(async () => undefined);
+    const visible = screen.getAllByTestId('manual-map.tile').find((image) => {
+      const position = image.props.style[1];
+      return position.left + 256 > 256 && position.top + 256 > 256 && position.left < 646 && position.top < 616;
+    })!;
+    await fireEvent(visible, 'load', {});
+    await fireEvent.press(screen.getByTestId('manual-map.viewport'), { nativeEvent: { locationX: 195, locationY: 180 } });
+    expect(onSelectionChange).not.toHaveBeenCalled();
+    await act(async () => visible.props.onDisplay());
+    await fireEvent.press(screen.getByTestId('manual-map.viewport'), { nativeEvent: { locationX: 195, locationY: 180 } });
+    expect(onSelectionChange).toHaveBeenCalledTimes(1);
+  });
+
   it.each([false, true])('requires the current displayed image after a tile replacement (fullscreen: %s)', async (fullscreen) => {
     const cache = mockTileCache();
     let version = 1;
@@ -239,7 +258,7 @@ describe('OnlineMapPicker', () => {
       const position = image.props.style[1];
       return position.left + 256 > 256 && position.top + 256 > 256 && position.left < 646 && position.top < 616;
     })!;
-    const oldLoad = oldTile.props.onLoad;
+    const oldLoad = oldTile.props.onDisplay;
     const oldUri = oldTile.props.source.uri as string;
     await act(async () => oldLoad());
     await fireEvent.press(screen.getByTestId('manual-map.viewport'), { nativeEvent: { locationX: 195, locationY: 180 } });
@@ -253,7 +272,7 @@ describe('OnlineMapPicker', () => {
     expect(onSelectionChange).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('manual-map.pin')).toBeOnTheScreen();
     const replacement = screen.getAllByTestId('manual-map.tile').find((image) => image.props.source.uri === nextUri)!;
-    await act(async () => replacement.props.onLoad());
+    await act(async () => replacement.props.onDisplay());
     await fireEvent.press(screen.getByTestId('manual-map.viewport'), { nativeEvent: { locationX: 180, locationY: 160 } });
     expect(onSelectionChange).toHaveBeenCalledTimes(2);
   });
@@ -269,7 +288,7 @@ describe('OnlineMapPicker', () => {
       const position = image.props.style[1];
       return position.left + 256 > 256 && position.top + 256 > 256 && position.left < 646 && position.top < 616;
     })!;
-    const oldLoad = oldTile.props.onLoad;
+    const oldLoad = oldTile.props.onDisplay;
     const oldUri = oldTile.props.source.uri as string;
     await act(async () => oldLoad());
     for (let i = 0; i < 6; i += 1) await fireEvent.press(screen.getByLabelText('Pan east'));
@@ -280,7 +299,7 @@ describe('OnlineMapPicker', () => {
     await fireEvent.press(screen.getByTestId('manual-map.viewport'), { nativeEvent: { locationX: 195, locationY: 180 } });
     expect(onSelectionChange).not.toHaveBeenCalled();
     const current = screen.getAllByTestId('manual-map.tile').find((image) => image.props.source.uri === oldUri)!;
-    await act(async () => current.props.onLoad());
+    await act(async () => current.props.onDisplay());
     await fireEvent.press(screen.getByTestId('manual-map.viewport'), { nativeEvent: { locationX: 195, locationY: 180 } });
     expect(onSelectionChange).toHaveBeenCalledTimes(1);
   });
@@ -299,7 +318,7 @@ describe('OnlineMapPicker', () => {
       return position.left + 256 <= 256 || position.left >= 256 + 390 || position.top + 256 <= 256 || position.top >= 256 + 360;
     });
     expect(overscan.length).toBeGreaterThan(0);
-    await act(async () => overscan.forEach((tile) => tile.props.onLoad()));
+    await act(async () => overscan.forEach((tile) => tile.props.onDisplay()));
     await fireEvent.press(screen.getByTestId('manual-map.viewport'), { nativeEvent: { locationX: 195, locationY: 180 } });
     expect(onSelectionChange).not.toHaveBeenCalled();
     expect(screen.getByText(/Map unavailable here/)).toBeOnTheScreen();
@@ -325,7 +344,11 @@ describe('OnlineMapPicker', () => {
         return position.left + 256 > 256 && position.top + 256 > 256 && position.left < 646 && position.top < 616;
       });
       expect(visible).toBeDefined();
-      await act(async () => within(visible!).getByTestId('manual-map.tile-fallback.image').props.onLoad());
+      const fallbackImage = within(visible!).getByTestId('manual-map.tile-fallback.image');
+      await fireEvent(fallbackImage, 'load', {});
+      await fireEvent.press(screen.getByTestId('manual-map.viewport'), { nativeEvent: { locationX: 195, locationY: 180 } });
+      expect(onSelectionChange).not.toHaveBeenCalled();
+      await act(async () => fallbackImage.props.onDisplay());
       await fireEvent.press(screen.getByTestId('manual-map.viewport'), { nativeEvent: { locationX: 195, locationY: 180 } });
       expect(onSelectionChange).toHaveBeenCalledTimes(1);
     } finally {
@@ -482,7 +505,7 @@ describe('OnlineMapPicker', () => {
     const tiles = screen.getAllByTestId('manual-map.tile');
     expect(tiles[0].props.source.uri).toMatch(/^file:\/\/\/tiles\//);
     for (const tile of tiles) {
-      await act(async () => tile.props.onLoad());
+      await act(async () => tile.props.onDisplay());
     }
     expect(screen.queryByText(/Connect to the internet/)).toBeNull();
     expect(screen.getByText(/map areas saved on this phone/)).toBeOnTheScreen();
@@ -553,7 +576,7 @@ describe('OnlineMapPicker', () => {
     });
     for (const tile of screen.getAllByTestId('manual-map.tile')) {
       await act(async () => {
-        tile.props.onLoad();
+        tile.props.onDisplay();
       });
     }
     const loadedViewport = screen.getByTestId('manual-map.viewport');
@@ -588,7 +611,7 @@ describe('OnlineMapPicker', () => {
     const tiles = screen.getAllByTestId('manual-map.tile');
     await act(async () => {
       tiles[0].props.onError();
-      tiles.slice(1).forEach((tile) => tile.props.onLoad());
+      tiles.slice(1).forEach((tile) => tile.props.onDisplay());
     });
     expect(screen.queryByText(/online map could not load/)).toBeNull();
     expect(screen.getByTestId('manual-map.viewport')).not.toBeDisabled();
@@ -614,7 +637,7 @@ describe('OnlineMapPicker', () => {
       });
     });
     for (const tile of screen.getAllByTestId('manual-map.tile')) {
-      await act(async () => tile.props.onLoad());
+      await act(async () => tile.props.onDisplay());
     }
 
     // The root cause of the old tap offset: absolutely-positioned tile images
@@ -752,7 +775,7 @@ describe('OnlineMapPicker', () => {
       });
     });
     for (const tile of screen.getAllByTestId('manual-map.tile')) {
-      await act(async () => tile.props.onLoad());
+      await act(async () => tile.props.onDisplay());
     }
     await fireEvent(screen.getByTestId('manual-map.viewport'), 'press', {
       nativeEvent: { locationX: 300, locationY: 100 },
@@ -812,7 +835,7 @@ describe('OnlineMapPicker', () => {
       });
     });
     for (const tile of screen.getAllByTestId('manual-map.tile')) {
-      await act(async () => tile.props.onLoad());
+      await act(async () => tile.props.onDisplay());
     }
 
     const tapX = 300;
@@ -912,7 +935,7 @@ describe('OnlineMapPicker', () => {
     ).toHaveProperty('top', expect.any(Number));
 
     for (const tile of fullscreenTiles) {
-      await act(async () => tile.props.onLoad());
+      await act(async () => tile.props.onDisplay());
     }
 
     // A tap after the resize must resolve against the fullscreen viewport.
@@ -953,7 +976,7 @@ describe('OnlineMapPicker', () => {
     });
 
     for (const tile of screen.getAllByTestId('manual-map.tile')) {
-      await act(async () => tile.props.onLoad());
+      await act(async () => tile.props.onDisplay());
     }
     const initialTileUrls = new Set(
       screen

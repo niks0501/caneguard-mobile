@@ -12,6 +12,7 @@ export const tileCache = new TileCache(expoTileStore, {
     JSON.stringify([requestSalt, request.url, Object.entries(request.headers).sort(([a], [b]) => a.localeCompare(b))]),
   ),
   log: (message) => { if (__DEV__) console.warn(message); },
+  uniqueId: () => Crypto.randomUUID().replaceAll('-', ''),
   now: () => Date.now(),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 });

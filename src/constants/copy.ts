@@ -212,7 +212,7 @@ export const FIELD_VALIDATION_UNAVAILABLE =
 /** Manual-map picker wording that is not shared with the survey map. */
 export const MANUAL_MAP_COPY = {
   locateFailed: 'Could not get your location. Check that Location is on and allowed, then try again.',
-  loading: 'Map tiles are loading. You can still place a pin.',
+  loading: 'Map tiles are loading. Place a pin once a map area is visible.',
   offlineBadge: 'Offline',
   onlineNoReference: 'Map unavailable here. Pan to a saved area before placing a new pin.',
   offlineNothingSaved: 'Offline: no saved map here',

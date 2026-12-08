@@ -3,7 +3,7 @@ import { LocationAccuracy } from '@/features/reports/components/LocationAccuracy
 import { warmForegroundLocationClient } from '@/features/reports/services/warmLocation';
 import { Feather } from '@expo/vector-icons';
 import { Image as ExpoImage } from 'expo-image';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -38,6 +38,7 @@ import { useManualMapGestures } from '@/features/reports/components/use-manual-m
 import { captureGpsLocation } from '@/features/reports/services/captureGpsLocation';
 import { OfflineMapGridLayer } from '@/features/reports/components/OfflineMapGridLayer';
 import { TileFallbackImage } from '@/features/reports/tiles/TileFallbackImage';
+import type { TileImageSource } from '@/features/reports/tiles/useTileSources';
 import { useTileSources } from '@/features/reports/tiles/useTileSources';
 import { useTheme } from '@/hooks/use-theme';
 import { withCleanup, withFailureHandler } from '@/lib/withCleanup';
@@ -52,6 +53,37 @@ const TILE_OVERSCAN = MAP_TILE_SIZE;
 const FULLSCREEN_ACTIONS_OFFSET = 136;
 // Fullscreen control rail: 6 buttons of 48 + 5 gaps of 8, vertically centered.
 const FULLSCREEN_CONTROLS_OFFSET = 3 * 48 + 2.5 * 8;
+
+function DisplayedTile({ source, left, top, onLoad, onError, onMount, onUnmount }: {
+  source: TileImageSource;
+  left: number;
+  top: number;
+  onLoad: (source: TileImageSource, instance: symbol) => void;
+  onError: (source: TileImageSource, instance: symbol) => void;
+  onMount: (instance: symbol) => void;
+  onUnmount: (source: TileImageSource, instance: symbol) => void;
+}) {
+  const instance = useRef(Symbol('tile'));
+  const callbacks = useRef({ onMount, onUnmount });
+  useLayoutEffect(() => { callbacks.current = { onMount, onUnmount }; }, [onMount, onUnmount]);
+  useLayoutEffect(() => {
+    const id = instance.current;
+    callbacks.current.onMount(id);
+    return () => callbacks.current.onUnmount(source, id);
+  }, [source]);
+  return (
+    <ExpoImage
+      testID="manual-map.tile"
+      pointerEvents="none"
+      source={source}
+      cachePolicy="memory"
+      contentFit="fill"
+      onLoad={() => onLoad(source, instance.current)}
+      onError={() => onError(source, instance.current)}
+      style={[styles.tile, { left, top }]}
+    />
+  );
+}
 
 function clampZoom(zoom: number): number {
   return Math.min(MAX_MANUAL_MAP_ZOOM, Math.max(MIN_MANUAL_MAP_ZOOM, zoom));
@@ -117,7 +149,8 @@ export function OnlineMapPicker({
     height: MAP_HEIGHT,
     width: Math.max(240, Math.min(window.width - Spacing.xl * 2, 390)),
   });
-  const [loadedTiles, setLoadedTiles] = useState<ReadonlySet<string>>(new Set());
+  const [loadedTiles, setLoadedTiles] = useState<ReadonlyMap<string, TileImageSource>>(new Map());
+  const mountedTiles = useRef(new Map<string, symbol>());
   const [loadedFallbacks, setLoadedFallbacks] = useState<ReadonlyMap<string, ReadonlySet<string>>>(new Map());
   const viewportRef = useRef<HostInstance>(null);
   const mapTileUrlTemplate = getConfiguredMapTileUrlTemplate();
@@ -133,11 +166,13 @@ export function OnlineMapPicker({
     [center, mapTileUrlTemplate, viewport.height, viewport.width, zoom],
   );
   const mapTileSourceConfigured = Boolean(mapTileUrlTemplate);
-  const { fallbacks, missing, reportTileError, sources } = useTileSources(
+  const { fallbacks, missing, reportTileDisplayed, reportTileError, sources } = useTileSources(
     tiles,
     mapTileUrlTemplate,
     { authToken, isOnline },
   );
+  const currentTileSources = useRef(sources);
+  useLayoutEffect(() => { currentTileSources.current = sources; }, [sources]);
   const online = isOnline === true;
   // Offline never blocks the map: saved areas show (other zooms stand in where
   // a tile itself was not saved), the rest stays neutral, and the pin works.
@@ -154,7 +189,7 @@ export function OnlineMapPicker({
     left < TILE_OVERSCAN + viewport.width && top < TILE_OVERSCAN + viewport.height;
   const fallbackImageKey = (uri: string, column: number, row: number) => JSON.stringify([uri, column, row]);
   const hasMapReference = tiles.some((tile) => {
-    if (sources.has(tile.key) && loadedTiles.has(tile.key) && inViewport(tile.left, tile.top, MAP_TILE_SIZE)) return true;
+    if (sources.has(tile.key) && loadedTiles.get(tile.key) === sources.get(tile.key) && inViewport(tile.left, tile.top, MAP_TILE_SIZE)) return true;
     const fallback = fallbacks.get(tile.key);
     const loaded = loadedFallbacks.get(tile.key);
     if (!fallback || !loaded) return false;
@@ -327,12 +362,11 @@ export function OnlineMapPicker({
               layerStyle,
             ]}>
             {tiles.map((tile) => {
-              const source = sources.get(tile.key);
               const fallback = fallbacks.get(tile.key);
-              if (!source && fallback) {
+              if (fallback) {
                 return (
                   <TileFallbackImage
-                    key={tile.key}
+                    key={`${tile.key}:${JSON.stringify(fallback)}`}
                     testID="manual-map.tile-fallback"
                     fallback={fallback}
                     onImageLoad={(uri, column, row) => setLoadedFallbacks((current) => {
@@ -353,25 +387,38 @@ export function OnlineMapPicker({
                   />
                 );
               }
+              return null;
+            })}
+            {tiles.map((tile) => {
+              const source = sources.get(tile.key);
               if (!source) return null;
               return (
-                  <ExpoImage
+                  <DisplayedTile
                     key={tile.key}
-                    testID="manual-map.tile"
-                    pointerEvents="none"
                     source={source}
-                    // Local files are already our cache; a provider-direct
-                    // fallback must not grow expo-image's unbounded disk cache.
-                    cachePolicy="memory"
-                    contentFit="fill"
-                    onLoad={() => setLoadedTiles((current) =>
-                      new Set([...current, tile.key].filter((key) => tiles.some((visible) => visible.key === key))),
-                    )}
-                    onError={() => {
-                      setLoadedTiles((current) => new Set([...current].filter((key) => key !== tile.key)));
-                      reportTileError(tile.key);
+                    left={tile.left}
+                    top={tile.top}
+                    onMount={(instance) => { mountedTiles.current.set(tile.key, instance); }}
+                    onLoad={(shown, instance) => {
+                      if (mountedTiles.current.get(tile.key) !== instance || currentTileSources.current.get(tile.key) !== shown) return;
+                      setLoadedTiles((current) => new Map([...current, [tile.key, shown] as const].filter(([key]) => tiles.some((visible) => visible.key === key))));
+                      reportTileDisplayed(tile.key, shown);
                     }}
-                    style={[styles.tile, { left: tile.left, top: tile.top }]}
+                    onError={(failed, instance) => {
+                      if (mountedTiles.current.get(tile.key) !== instance || currentTileSources.current.get(tile.key) !== failed) return;
+                      setLoadedTiles((current) => new Map([...current].filter(([key, value]) => key !== tile.key || value !== failed)));
+                      reportTileError(tile.key, failed);
+                    }}
+                    onUnmount={(removed, instance) => {
+                      if (mountedTiles.current.get(tile.key) !== instance) return;
+                      mountedTiles.current.delete(tile.key);
+                      setLoadedTiles((current) => {
+                        if (current.get(tile.key) !== removed) return current;
+                        const next = new Map(current);
+                        next.delete(tile.key);
+                        return next;
+                      });
+                    }}
                   />
               );
             })}

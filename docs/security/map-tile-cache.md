@@ -27,7 +27,7 @@ not built.
 | Expired tiles | Shown offline; refreshed when online (conditional `If-None-Match`) |
 | Eviction | Unpinned tiles unused for 30 days, then least recently used |
 | Concurrent requests | 3; queued tiles that scroll out of view are never fetched |
-| Retries | 2 with 1 s / 2 s backoff on network errors and 5xx; none on 4xx |
+| Retries | 2 with 1 s / 2 s backoff on network errors, 408 and 5xx; 429 waits for its cooldown and any Retry-After; other 4xx stop until the request changes |
 | Re-check | One network attempt per tile per 60 s |
 | Disk guard | No write if less than 500 MB would stay free (the tile is still shown, uncached) |
 
@@ -67,8 +67,8 @@ in the cache.
 - Responses are validated (status, image signature, size ≤ 512 KB) before they
   are stored; a tile that later fails to decode is discarded and downloaded again.
 - A missing, corrupt or purged index/file is treated as a miss. Missing tiles
-  render as the neutral map background and never block drawing, pinning or
-  saving a draft.
+  render as the neutral map background and never block drawing or saving a draft.
+  A new online pin needs a displayed map reference; offline, the coordinate grid remains available.
 - `Cache-Control: no-store` tiles are shown from the provider and never stored.
   If a write fails (disk full) the tile is shown uncached.
 - Index entries hold only file name, size, timestamps and an optional ETag.

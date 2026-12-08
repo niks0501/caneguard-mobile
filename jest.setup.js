@@ -92,7 +92,7 @@ jest.mock('@/features/reports/tiles', () => ({
   tileCache: {
     discard: jest.fn(async () => undefined),
     lastFailure: jest.fn(() => undefined),
-    retryDelay: jest.fn(() => 60_000),
+    retryDelay: jest.fn(async () => 60_000),
     resolveFallback: jest.fn(async () => null),
     resolve: jest.fn(async (request, online) =>
       online ? { headers: request.headers, kind: 'remote', uri: request.url } : null,

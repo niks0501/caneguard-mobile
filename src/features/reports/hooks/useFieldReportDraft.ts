@@ -552,7 +552,19 @@ export function useFieldReportDraft(
     }, [refresh]),
   );
   useSyncRecordsRefresh(() => {
-    void refresh();
+    const snapshot = getFlow().data;
+    if (!snapshot || snapshot.authoringState !== 'finalized' || !user || !scanRecordId) {
+      void refresh();
+      return;
+    }
+    const generation = ++refreshGeneration.current;
+    void findFieldReportByScanRecordId(database, scanRecordId, user.uuid).then((updated) => {
+      const current = getFlow().data;
+      if (refreshGeneration.current === generation && isCurrentInput() && current?.id === snapshot.id && current.submitterIdentity === user.uuid &&
+          updated?.id === snapshot.id && updated.authoringState === 'finalized') {
+        send({ type: 'STATUS_UPDATED', data: updated });
+      }
+    }).catch(() => undefined);
   });
 
   const save = useCallback(

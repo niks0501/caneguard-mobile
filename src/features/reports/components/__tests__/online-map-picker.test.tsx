@@ -1,4 +1,4 @@
-import { act, fireEvent, renderHook, screen, within } from '@testing-library/react-native';
+import { act, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react-native';
 import { renderWithGestures } from '../../../../../test/render-with-gestures';
 import { StyleSheet } from 'react-native';
 import type {
@@ -223,6 +223,66 @@ describe('OnlineMapPicker', () => {
     if (!fullscreen) expect(screen.getByLabelText('Pan north')).not.toBeDisabled();
     await fireEvent.press(screen.getByTestId('manual-map.viewport'), { nativeEvent: { locationX: 195, locationY: 180 } });
     expect(onSelectionChange).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('requires the current displayed image after a tile replacement (fullscreen: %s)', async (fullscreen) => {
+    const cache = mockTileCache();
+    let version = 1;
+    cache.resolve.mockImplementation(async (request: { x: number; y: number }) => ({ kind: 'cached', uri: `file:///tiles/${version}/${request.x}/${request.y}` }));
+    const onSelectionChange = jest.fn();
+    await renderWithGestures(<OnlineMapPicker initialCenter={DEFAULT_MANUAL_MAP_CENTER} isOnline={true} fullscreen={fullscreen} onSelectionChange={onSelectionChange} />);
+    await act(async () => {
+      screen.getByTestId('manual-map.viewport').props.onLayout({ nativeEvent: { layout: { height: 360, width: 390, x: 0, y: 0 } } });
+    });
+    await act(async () => undefined);
+    const oldTile = screen.getAllByTestId('manual-map.tile').find((image) => {
+      const position = image.props.style[1];
+      return position.left + 256 > 256 && position.top + 256 > 256 && position.left < 646 && position.top < 616;
+    })!;
+    const oldLoad = oldTile.props.onLoad;
+    const oldUri = oldTile.props.source.uri as string;
+    await act(async () => oldLoad());
+    await fireEvent.press(screen.getByTestId('manual-map.viewport'), { nativeEvent: { locationX: 195, locationY: 180 } });
+    expect(onSelectionChange).toHaveBeenCalledTimes(1);
+    version = 2;
+    await act(async () => oldTile.props.onError());
+    const nextUri = oldUri.replace('/1/', '/2/');
+    await waitFor(() => expect(screen.getAllByTestId('manual-map.tile').some((image) => image.props.source.uri === nextUri)).toBe(true));
+    await act(async () => oldLoad());
+    await fireEvent.press(screen.getByTestId('manual-map.viewport'), { nativeEvent: { locationX: 180, locationY: 160 } });
+    expect(onSelectionChange).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('manual-map.pin')).toBeOnTheScreen();
+    const replacement = screen.getAllByTestId('manual-map.tile').find((image) => image.props.source.uri === nextUri)!;
+    await act(async () => replacement.props.onLoad());
+    await fireEvent.press(screen.getByTestId('manual-map.viewport'), { nativeEvent: { locationX: 180, locationY: 160 } });
+    expect(onSelectionChange).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not credit a late load from an unmounted tile after returning to it (CAW-109)', async () => {
+    const onSelectionChange = jest.fn();
+    await renderWithGestures(<OnlineMapPicker initialCenter={DEFAULT_MANUAL_MAP_CENTER} isOnline={true} onSelectionChange={onSelectionChange} />);
+    await act(async () => {
+      screen.getByTestId('manual-map.viewport').props.onLayout({ nativeEvent: { layout: { height: 360, width: 390, x: 0, y: 0 } } });
+    });
+    await act(async () => undefined);
+    const oldTile = screen.getAllByTestId('manual-map.tile').find((image) => {
+      const position = image.props.style[1];
+      return position.left + 256 > 256 && position.top + 256 > 256 && position.left < 646 && position.top < 616;
+    })!;
+    const oldLoad = oldTile.props.onLoad;
+    const oldUri = oldTile.props.source.uri as string;
+    await act(async () => oldLoad());
+    for (let i = 0; i < 6; i += 1) await fireEvent.press(screen.getByLabelText('Pan east'));
+    expect(screen.getAllByTestId('manual-map.tile').some((image) => image.props.source.uri === oldUri)).toBe(false);
+    for (let i = 0; i < 6; i += 1) await fireEvent.press(screen.getByLabelText('Pan west'));
+    await waitFor(() => expect(screen.getAllByTestId('manual-map.tile').some((image) => image.props.source.uri === oldUri)).toBe(true));
+    await act(async () => oldLoad());
+    await fireEvent.press(screen.getByTestId('manual-map.viewport'), { nativeEvent: { locationX: 195, locationY: 180 } });
+    expect(onSelectionChange).not.toHaveBeenCalled();
+    const current = screen.getAllByTestId('manual-map.tile').find((image) => image.props.source.uri === oldUri)!;
+    await act(async () => current.props.onLoad());
+    await fireEvent.press(screen.getByTestId('manual-map.viewport'), { nativeEvent: { locationX: 195, locationY: 180 } });
+    expect(onSelectionChange).toHaveBeenCalledTimes(1);
   });
 
   it('does not treat loaded overscan tiles outside the viewport as a map reference (CAW-109)', async () => {

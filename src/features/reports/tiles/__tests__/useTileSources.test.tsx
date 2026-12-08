@@ -14,7 +14,7 @@ describe('visible tile recovery (CAW-109)', () => {
     jest.mocked(tileCache.resolve).mockReset();
     jest.mocked(tileCache.resolveFallback).mockReset().mockResolvedValue(null);
     jest.mocked(tileCache.lastFailure).mockReset().mockReturnValue('HTTP 503');
-    jest.mocked(tileCache.retryDelay).mockReset().mockReturnValue(60_000);
+    jest.mocked(tileCache.retryDelay).mockReset().mockResolvedValue(60_000);
   });
 
   afterEach(() => {
@@ -33,10 +33,26 @@ describe('visible tile recovery (CAW-109)', () => {
     await view.unmount();
   });
 
+  it('shows saved fallback while the exact image is pending and until it displays (CAW-109)', async () => {
+    let finish!: (value: { kind: 'cached'; uri: string }) => void;
+    jest.mocked(tileCache.resolve).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    jest.mocked(tileCache.resolveFallback).mockResolvedValue({ kind: 'overzoom', column: 0, row: 0, scale: 2, uri: 'file:///tiles/saved.png' });
+    const tiles = [tile(1)];
+    const view = await renderHook(() => useTileSources(tiles, template, { isOnline: true }));
+    await act(async () => { await Promise.resolve(); });
+    expect(view.result.current.fallbacks.has(tiles[0].key)).toBe(true);
+    await act(async () => { finish({ kind: 'cached', uri: 'file:///tiles/exact.png' }); await Promise.resolve(); });
+    expect(view.result.current.fallbacks.has(tiles[0].key)).toBe(true);
+    const source = view.result.current.sources.get(tiles[0].key)!;
+    await act(async () => view.result.current.reportTileDisplayed(tiles[0].key, source));
+    expect(view.result.current.fallbacks.has(tiles[0].key)).toBe(false);
+    await view.unmount();
+  });
+
   it('does not schedule automatic retry for a terminal refusal', async () => {
     jest.mocked(tileCache.resolve).mockResolvedValue(null);
     jest.mocked(tileCache.lastFailure).mockReturnValue('HTTP 403');
-    jest.mocked(tileCache.retryDelay).mockReturnValue(null);
+    jest.mocked(tileCache.retryDelay).mockResolvedValue(null);
     const tiles = [tile(1)];
     const view = await renderHook(() => useTileSources(tiles, template, { isOnline: true }));
     await act(async () => { await jest.advanceTimersByTimeAsync(180_000); });
@@ -44,7 +60,7 @@ describe('visible tile recovery (CAW-109)', () => {
     await view.unmount();
   });
 
-  it('aborts old viewport requests before they can request fallbacks or retry', async () => {
+  it('aborts old viewport requests so they cannot retry after fallback lookup', async () => {
     let finishOld!: (value: null) => void;
     jest.mocked(tileCache.resolve).mockImplementation(() => new Promise((resolve) => { finishOld = resolve; }));
     const oldTiles = [tile(1)];
@@ -56,7 +72,7 @@ describe('visible tile recovery (CAW-109)', () => {
     expect(signal?.aborted).toBe(true);
     await act(async () => { finishFirst(null); await Promise.resolve(); });
     await act(async () => { await jest.advanceTimersByTimeAsync(180_000); });
-    expect(tileCache.resolveFallback).not.toHaveBeenCalled();
+    expect(tileCache.resolveFallback).toHaveBeenCalledTimes(2);
     expect(tileCache.resolve).toHaveBeenCalledTimes(2);
     await view.unmount();
   });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { MapTile } from '@/features/reports/domain/manualMap';
 
@@ -26,7 +26,8 @@ export interface TileSources {
   /** Tile keys that settled with no image: not cached and not loadable right now. */
   missing: ReadonlySet<string>;
   /** Call when an image failed to decode so the cache drops it and re-downloads. */
-  reportTileError: (tileKey: string) => void;
+  reportTileError: (tileKey: string, source: TileImageSource) => void;
+  reportTileDisplayed: (tileKey: string, source: TileImageSource) => void;
   /** Stable per-tile source, so a re-render never makes expo-image reload. */
   sources: ReadonlyMap<string, TileImageSource>;
 }
@@ -49,14 +50,17 @@ export function useTileSources(
   { authToken, isOnline }: { authToken?: string | null; isOnline: boolean | null },
 ): TileSources {
   const [state, setState] = useState<{
+    displayed: ReadonlySet<string>;
     fallbacks: ReadonlyMap<string, TileFallback>;
     missing: ReadonlySet<string>;
     reasons: ReadonlyMap<string, string>;
     sources: ReadonlyMap<string, TileImageSource>;
-  }>({ fallbacks: new Map(), missing: new Set(), reasons: new Map(), sources: new Map() });
+  }>({ displayed: new Set(), fallbacks: new Map(), missing: new Set(), reasons: new Map(), sources: new Map() });
   const online = isOnline === true;
   const requests = useRef(new Map<string, TileRequest>());
   const refreshVisible = useRef<(key: string) => void>(() => undefined);
+  const currentSources = useRef(state.sources);
+  useLayoutEffect(() => { currentSources.current = state.sources; }, [state.sources]);
 
   const tilesSignature = tiles.map((tile) => tile.key).join('|');
   const resolvedRequests = useMemo(() => {
@@ -77,6 +81,15 @@ export function useTileSources(
 
   const load = useCallback(
     async (key: string, request: TileRequest, signal?: AbortSignal) => {
+      void tileCache.resolveFallback(request).then((fallback) => {
+        if (signal?.aborted || !fallback) return;
+        setState((current) => {
+          if (current.fallbacks.has(key) || current.displayed.has(key)) return current;
+          const fallbacks = new Map(current.fallbacks);
+          fallbacks.set(key, fallback);
+          return { ...current, fallbacks };
+        });
+      }).catch(() => undefined);
       let result: TileResult | null = null;
       try {
         result = await tileCache.resolve(request, online, signal);
@@ -84,20 +97,12 @@ export function useTileSources(
         result = null;
       }
       if (signal?.aborted) return false;
-      let fallback: TileFallback | null = null;
-      if (!result) {
-        try {
-          fallback = await tileCache.resolveFallback(request);
-        } catch {
-          fallback = null;
-        }
-      }
-      if (signal?.aborted) return false;
       setState((current) => {
         // Prune to the tiles currently requested so state cannot grow while panning.
         const sources = new Map(
           [...current.sources].filter(([tileKey]) => requests.current.has(tileKey)),
         );
+        const displayed = new Set([...current.displayed].filter((tileKey) => requests.current.has(tileKey)));
         const missing = new Set(
           [...current.missing].filter((tileKey) => requests.current.has(tileKey)),
         );
@@ -107,20 +112,21 @@ export function useTileSources(
         const fallbacks = new Map(
           [...current.fallbacks].filter(([tileKey]) => requests.current.has(tileKey)),
         );
-        if (fallback && !sources.has(key)) fallbacks.set(key, fallback);
-        else fallbacks.delete(key);
         const reason = result ? undefined : tileCache.lastFailure(request);
         if (reason) reasons.set(key, reason);
         else reasons.delete(key);
         if (result) {
           const next = toSource(result);
           const previous = sources.get(key);
-          if (previous?.uri !== next.uri) sources.set(key, next);
+          if (previous?.uri !== next.uri || JSON.stringify(previous.headers) !== JSON.stringify(next.headers)) {
+            sources.set(key, next);
+            displayed.delete(key);
+          }
           missing.delete(key);
         } else if (!sources.has(key)) {
           missing.add(key);
         }
-        return { fallbacks, missing, reasons, sources };
+        return { displayed, fallbacks, missing, reasons, sources };
       });
       return result === null;
     },
@@ -131,16 +137,20 @@ export function useTileSources(
     const controller = new AbortController();
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
     requests.current = new Map(resolvedRequests.map(({ key, request }) => [key, request]));
+    setState((current) => {
+      const displayed = new Set([...current.displayed].filter((key) => requests.current.has(key)));
+      return displayed.size === current.displayed.size ? current : { ...current, displayed };
+    });
     const refresh = (key: string) => {
       const request = requests.current.get(key);
       if (!request || controller.signal.aborted) return;
       const timer = timers.get(key);
       if (timer !== undefined) clearTimeout(timer);
       timers.delete(key);
-      void load(key, request, controller.signal).then((missing) => {
+      void load(key, request, controller.signal).then(async (missing) => {
         if (!missing || !online || controller.signal.aborted) return;
-        const delay = tileCache.retryDelay(request);
-        if (delay === null) return;
+        const delay = await tileCache.retryDelay(request);
+        if (delay === null || controller.signal.aborted) return;
         const wait = delay === 0 && !tileCache.lastFailure(request) ? 1_000 : Math.max(1, delay);
         timers.set(key, setTimeout(() => refresh(key), Math.min(wait, 2_147_483_647)));
       });
@@ -165,20 +175,35 @@ export function useTileSources(
   );
 
   const reportTileError = useCallback(
-    (key: string) => {
+    (key: string, source: TileImageSource) => {
       const request = requests.current.get(key);
-      if (!request) return;
-      void tileCache.discard(request).then(() => {
+      if (!request || currentSources.current.get(key) !== source) return;
+      void tileCache.discard(request, source.uri).then(() => {
+        if (currentSources.current.get(key) !== source) return;
         setState((current) => {
+          if (current.sources.get(key) !== source) return current;
           const sources = new Map(current.sources);
           sources.delete(key);
-          return { fallbacks: current.fallbacks, missing: current.missing, reasons: current.reasons, sources };
+          const displayed = new Set(current.displayed);
+          displayed.delete(key);
+          return { ...current, displayed, sources };
         });
         refreshVisible.current(key);
       });
     },
     [],
   );
+
+  const reportTileDisplayed = useCallback((key: string, source: TileImageSource) => {
+    setState((current) => {
+      if (current.sources.get(key) !== source) return current;
+      const displayed = new Set(current.displayed);
+      displayed.add(key);
+      const fallbacks = new Map(current.fallbacks);
+      fallbacks.delete(key);
+      return { ...current, displayed, fallbacks };
+    });
+  }, []);
 
   // Only tiles currently on screen count; keeps state from growing while panning.
   const visible = new Set(tiles.map((tile) => tile.key));
@@ -188,9 +213,9 @@ export function useTileSources(
     [state.sources, tilesSignature],
   );
   const fallbacks = useMemo(
-    () => new Map([...state.fallbacks].filter(([key]) => visible.has(key) && !sources.has(key))),
+    () => new Map([...state.fallbacks].filter(([key]) => visible.has(key))),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- visible derives from tilesSignature
-    [state.fallbacks, sources, tilesSignature],
+    [state.fallbacks, tilesSignature],
   );
   const missing = useMemo(
     () => new Set([...state.missing].filter((key) => visible.has(key) && !sources.has(key))),
@@ -211,5 +236,5 @@ export function useTileSources(
         : null;
   }
 
-  return { diagnostic, fallbacks, missing, reportTileError, sources };
+  return { diagnostic, fallbacks, missing, reportTileDisplayed, reportTileError, sources };
 }

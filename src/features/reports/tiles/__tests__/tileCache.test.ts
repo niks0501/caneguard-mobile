@@ -1,9 +1,13 @@
+import { createHash } from 'node:crypto';
+
 import { TileCache, type TileRequest, type TileStore } from '../tileCache';
 import { TILE_MIN_FREE_DISK_BYTES } from '../tileCachePolicy';
 
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, ...new Array(40).fill(1)]);
 const DAY = 24 * 60 * 60 * 1000;
 const GB = 1024 * 1024 * 1024;
+const identify = async (value: TileRequest) => createHash('sha256')
+  .update(JSON.stringify([value.url, Object.entries(value.headers).sort(([a], [b]) => a.localeCompare(b))])).digest('hex');
 
 class MemoryStore implements TileStore {
   files = new Map<string, Uint8Array>();
@@ -65,7 +69,7 @@ function setup(responder: (url: string, init: RequestInit) => Promise<Response> 
   const fetchMock = jest.fn(async (url: string, init: RequestInit) => responder(url, init));
   const sleep = jest.fn(async () => undefined);
   const make = () =>
-    new TileCache(store, { fetch: fetchMock as unknown as typeof fetch, now: () => clock.now, sleep });
+    new TileCache(store, { fetch: fetchMock as unknown as typeof fetch, identify, now: () => clock.now, sleep });
   return { clock, fetchMock, make, sleep, store, cache: make() };
 }
 
@@ -165,6 +169,7 @@ describe('TileCache', () => {
     const cache = new TileCache(store, {
       fetch: (async (url: string) =>
         url.includes('/15/9/') ? response(403) : response(503)) as unknown as typeof fetch,
+      identify,
       log,
       now: () => 1_700_000_000_000,
       sleep: async () => undefined,
@@ -215,9 +220,9 @@ describe('TileCache', () => {
   it('retries recoverable failures at the cooldown measured from completion (CAW-109)', async () => {
     const { cache, clock, fetchMock } = setup(() => { clock.now += 1_500; return response(503); });
     await cache.resolve(request(), true);
-    expect(cache.retryDelay(request())).toBe(60_000);
+    expect(await cache.retryDelay(request())).toBe(60_000);
     clock.now += 59_999;
-    expect(cache.retryDelay(request())).toBe(1);
+    expect(await cache.retryDelay(request())).toBe(1);
     await cache.resolve(request(), true);
     expect(fetchMock).toHaveBeenCalledTimes(3);
     clock.now += 1;
@@ -228,7 +233,11 @@ describe('TileCache', () => {
   it('does not retry a terminal refusal until request credentials change (CAW-109)', async () => {
     const { cache, clock, fetchMock } = setup(() => response(403));
     await cache.resolve(request(), true);
-    expect(cache.retryDelay(request())).toBeNull();
+    expect(await cache.retryDelay(request())).toBeNull();
+    const failureTable = (cache as unknown as { failures: Map<string, unknown> }).failures;
+    const retained = JSON.stringify([...failureTable]);
+    expect(retained).not.toContain('secret-token');
+    expect(retained).not.toContain('api.example.test');
     clock.now += 120_000;
     await cache.resolve(request(), true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -236,16 +245,54 @@ describe('TileCache', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('starts renewed credentials without joining the previous pending refusal (CAW-109)', async () => {
+    let refuseOld!: (value: Response) => void;
+    let finishNew!: (value: Response) => void;
+    const { cache, fetchMock } = setup((_url, init) => new Promise((resolve) => {
+      if ((init.headers as Record<string, string>).Authorization === 'Bearer secret-token') refuseOld = resolve;
+      else finishNew = resolve;
+    }));
+    const old = cache.resolve(request(), true);
+    await new Promise((resolve) => setImmediate(resolve));
+    const renewed = request(1, { headers: { Authorization: 'Bearer renewed-token' } });
+    const next = cache.resolve(renewed, true);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    refuseOld(response(403));
+    await old;
+    expect(await cache.retryDelay(renewed)).toBe(0);
+    finishNew(response(200));
+    expect(await next).toMatchObject({ kind: 'cached' });
+  });
+
   it('honors a rate-limit retry-after before retrying a visible tile (CAW-109)', async () => {
     const { cache, clock, fetchMock } = setup(() => response(429, '', { 'retry-after': '120' }));
     await cache.resolve(request(), true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(cache.retryDelay(request())).toBe(120_000);
+    expect(await cache.retryDelay(request())).toBe(120_000);
+    const renewed = request(1, { headers: { Authorization: 'Bearer renewed-token' } });
+    expect(await cache.retryDelay(renewed)).toBe(120_000);
+    await cache.resolve(renewed, true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     clock.now += 119_999;
     await cache.resolve(request(), true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     clock.now += 1;
     await cache.resolve(request(), true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a rate-limit hold if a stale image is discarded (CAW-109)', async () => {
+    let calls = 0;
+    const { cache, clock, fetchMock } = setup(() => ++calls === 1 ? response(200) : response(429, '', { 'retry-after': '120' }));
+    const saved = await cache.resolve(request(), true);
+    clock.now += 8 * DAY;
+    await cache.resolve(request(), true);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await cache.discard(request(), saved!.uri);
+    expect(await cache.retryDelay(request())).toBe(120_000);
+    expect(await cache.resolve(request(), true)).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -287,6 +334,7 @@ describe('TileCache', () => {
     const cache = new TileCache(store, {
       budgetBytes: 4096 * 2, // room for two tiles
       fetch: (async () => response(200)) as unknown as typeof fetch,
+      identify,
       now: () => clock.now,
       sleep: async () => undefined,
     });
@@ -332,6 +380,19 @@ describe('TileCache', () => {
     const restarted = make();
     expect(await restarted.resolve(request(1), false)).toBeNull();
     expect(await restarted.resolve(request(2), false)).toBeNull();
+  });
+
+  it('does not discard a replacement when an older image reports an error (CAW-109)', async () => {
+    let version = 0;
+    const { cache, clock } = setup(() => response(200, Uint8Array.from([0x89, 0x50, 0x4e, 0x47, ...new Array(40 + version++).fill(2)])));
+    const original = await cache.resolve(request(), true);
+    clock.now += 8 * DAY;
+    await cache.resolve(request(), true);
+    await new Promise((resolve) => setImmediate(resolve));
+    const replacement = await cache.resolve(request(), false);
+    expect(replacement).not.toEqual(original);
+    await cache.discard(request(), original!.uri);
+    expect(await cache.resolve(request(), false)).toEqual(replacement);
   });
 
   it('discards a tile that fails to decode so it downloads again', async () => {

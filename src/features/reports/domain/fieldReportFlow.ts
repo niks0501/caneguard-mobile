@@ -58,6 +58,7 @@ export interface FieldReportFlowState {
 export type FieldReportFlowEvent =
   | { type: 'LOAD_STARTED' }
   | { type: 'LOADED'; data: FieldReport }
+  | { type: 'STATUS_UPDATED'; data: FieldReport }
   | { type: 'LOAD_FAILED'; message: string }
   | { type: 'SAVE_STARTED' }
   | { type: 'SAVE_SUCCEEDED'; data: FieldReport }
@@ -175,8 +176,8 @@ export const FIELD_REPORT_FLOW_TRANSITIONS: Record<
     FINALIZE_INVALID: 'confirming',
     FINALIZE_SUCCEEDED: 'sending',
   },
-  sending: { ...ALWAYS, SEND_ENDED: 'complete' },
-  complete: { ...ALWAYS, ...LOAD_EVENTS },
+  sending: { ...ALWAYS, SEND_ENDED: 'complete', STATUS_UPDATED: 'same' },
+  complete: { ...ALWAYS, ...LOAD_EVENTS, STATUS_UPDATED: 'same' },
 };
 
 export function createFieldReportFlowState(
@@ -233,6 +234,7 @@ function applyEvent(
         submissionIssues: [],
       };
     case 'LOADED':
+    case 'STATUS_UPDATED':
       return { data: event.data, errorMessage: null, submissionIssues: [] };
     case 'LOAD_FAILED':
       return { data: null, errorMessage: event.message };

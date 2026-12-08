@@ -28,8 +28,6 @@ import { ApiHttpError } from '@/features/shared/api/apiClient';
 import { useSyncRecordsRevision } from '@/features/sync/hooks/useSyncRecordsRevision';
 import { emitSyncRecordsChanged } from '@/features/sync/services/syncEvents';
 
-/** Guidance is downloaded at most this often on its own; opening Home never hammers the office. */
-export const ADVISORY_REFRESH_INTERVAL_MS = 10 * 60_000;
 const selectionVersions = new Map<string, number>();
 const selectionWrites = new Map<string, Promise<void>>();
 const profileWrites = new Map<string, Promise<void>>();
@@ -101,7 +99,7 @@ export function useFarmerCare() {
       let spinnerStarted = false;
       try {
         // A barangay chosen offline goes first, so the next guidance download is for the right place.
-        const pushedPendingBarangay = await pushPendingHomeBarangay(ownerIdentity, token) === 'saved';
+        await pushPendingHomeBarangay(ownerIdentity, token);
         const scope = await enqueueOwnerWork(selectionWrites, ownerIdentity, async () => ({
           selection: await readHomeBarangay(ownerIdentity),
           version: selectionVersion(ownerIdentity),
@@ -109,17 +107,13 @@ export function useFarmerCare() {
         const canApplyAdvisories = (homeBarangay: string | null | undefined) =>
           selectionVersion(ownerIdentity) === scope.version &&
           (!scope.selection.pushPending || homeBarangay === scope.selection.barangay);
-        const refreshAdvisories =
-          options.refreshAdvisories === true &&
-          (options.forceAdvisories === true ||
-            pushedPendingBarangay ||
-            Date.now() - (lastAdvisoryRefreshAt.get(ownerIdentity) ?? 0) >= ADVISORY_REFRESH_INTERVAL_MS);
+        const refreshAdvisories = options.refreshAdvisories === true;
         if (shouldStartSpinner && refreshAdvisories) {
           spinnerStarted = true;
           setRefreshingAdvisories(true);
         }
         const result = await syncFarmerCare({ database, ownerIdentity, token, refreshAdvisories, canApplyAdvisories });
-        // Stamp the 10-minute cooldown only when guidance actually downloaded.
+        // Record freshness only when guidance actually downloaded.
         if (refreshAdvisories && result.advisoriesRefreshed) {
           await enqueueOwnerWork(selectionWrites, ownerIdentity, async () => {
             if (!canApplyAdvisories(result.homeBarangay)) return;

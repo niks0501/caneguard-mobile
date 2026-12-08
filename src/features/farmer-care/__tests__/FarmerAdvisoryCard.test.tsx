@@ -94,10 +94,10 @@ describe('FarmerAdvisoryCard', () => {
     expect(router.push).toHaveBeenCalledWith('/settings');
   });
 
-  it('stays out of the way when there is nothing to say', async () => {
+  it('lets a farmer refresh when there are no advisories yet', async () => {
     await render(<FarmerAdvisoryCard />);
-    expect(screen.queryByTestId('farmer-care.advisories')).toBeNull();
-    expect(screen.queryByTestId('farmer-care.advisories.set-barangay')).toBeNull();
+    await fireEvent.press(screen.getByTestId('farmer-care.advisories.refresh'));
+    expect(mockSyncNow).toHaveBeenCalledWith({ refreshAdvisories: true, forceAdvisories: true });
   });
 
   it('shows nothing until the barangay has loaded', async () => {

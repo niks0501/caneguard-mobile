@@ -203,6 +203,28 @@ export function OnlineMapPicker({
     );
   });
   const canPlacePin = interactive && (!online || hasMapReference);
+  const hasReferenceAt = (x: number, y: number) => {
+    if (x < 0 || y < 0 || x >= viewport.width || y >= viewport.height) return false;
+    const px = x + TILE_OVERSCAN;
+    const py = y + TILE_OVERSCAN;
+    const contains = (left: number, top: number, size: number) =>
+      px >= left && px < left + size && py >= top && py < top + size;
+    return tiles.some((tile) => {
+      if (!contains(tile.left, tile.top, MAP_TILE_SIZE)) return false;
+      const fallback = fallbacks.get(tile.key);
+      if (fallback) {
+        const loaded = loadedFallbacks.get(tile.key);
+        if (!loaded) return false;
+        if (fallback.kind === 'overzoom') return loaded.has(fallbackImageKey(fallback.uri, 0, 0));
+        const size = MAP_TILE_SIZE / fallback.grid;
+        return fallback.parts.some((part) =>
+          loaded.has(fallbackImageKey(part.uri, part.column, part.row)) &&
+          contains(tile.left + part.column * size, tile.top + part.row * size, size),
+        );
+      }
+      return sources.has(tile.key) && loadedTiles.get(tile.key) === sources.get(tile.key);
+    });
+  };
   const [locating, setLocating] = useState(false);
   const [locateFailed, setLocateFailed] = useState(false);
   const mounted = useRef(true);
@@ -231,6 +253,7 @@ export function OnlineMapPicker({
     event: NativeSyntheticEvent<NativeTouchEvent>,
   ) {
     const point = viewportPointFromPressEvent(event, null);
+    if (online && !hasReferenceAt(point.x, point.y)) return;
     updateSelection(
       coordinateAtViewportPoint(
         center,
@@ -271,6 +294,8 @@ export function OnlineMapPicker({
             : { height, width },
         );
         const point = viewportPointFromPressEvent(event, { x, y });
+        // Tile geometry belongs to the previous render until the resize commits.
+        if (online && (width !== viewport.width || height !== viewport.height || !hasReferenceAt(point.x, point.y))) return;
         updateSelection(
           coordinateAtViewportPoint(
             center,

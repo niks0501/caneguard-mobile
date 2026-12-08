@@ -203,10 +203,36 @@ describe('OnlineMapPicker', () => {
     await act(async () => partialTiles.forEach((tile) => tile.props.onDisplay()));
     expect(screen.getByTestId('manual-map.viewport')).not.toBeDisabled();
     expect(screen.getByLabelText('Pan north')).not.toBeDisabled();
+    const position = partialTiles.find((tile) => {
+      const p = tile.props.style[1];
+      return p.left < 646 && p.left + 256 > 256 && p.top < 616 && p.top + 256 > 256;
+    })!.props.style[1];
     await fireEvent.press(screen.getByTestId('manual-map.viewport'), {
-      nativeEvent: { locationX: 195, locationY: 180 },
+      nativeEvent: { locationX: Math.max(0, position.left - 256) + 1, locationY: Math.max(0, position.top - 256) + 1 },
     });
     expect(onSelectionChange).toHaveBeenCalledWith(expect.objectContaining({ latitude: expect.any(Number), longitude: expect.any(Number) }));
+    expect(screen.getByTestId('manual-map.pin')).toBeOnTheScreen();
+  });
+
+  // CAW-109: one displayed tile must not make a blank area safe for a new pin.
+  it.each([false, true])('rejects a blank-area pin while preserving a valid pin (fullscreen: %s)', async (fullscreen) => {
+    const onSelectionChange = jest.fn();
+    await renderWithGestures(<OnlineMapPicker initialCenter={DEFAULT_MANUAL_MAP_CENTER} isOnline={true} fullscreen={fullscreen} onSelectionChange={onSelectionChange} />);
+    await act(async () => {
+      screen.getByTestId('manual-map.viewport').props.onLayout({ nativeEvent: { layout: { height: 360, width: 390, x: 0, y: 0 } } });
+    });
+    await act(async () => undefined);
+    const centerTile = screen.getAllByTestId('manual-map.tile').find((image) => {
+      const p = image.props.style[1];
+      return p.left <= 451 && p.left + 256 > 451 && p.top <= 436 && p.top + 256 > 436;
+    })!;
+    await act(async () => centerTile.props.onDisplay());
+    await fireEvent.press(screen.getByTestId('manual-map.viewport'), { nativeEvent: { locationX: 195, locationY: 180 } });
+    expect(onSelectionChange).toHaveBeenCalledTimes(1);
+    const position = centerTile.props.style[1];
+    const blankX = position.left - 256 > 0 ? 0 : 389;
+    await fireEvent.press(screen.getByTestId('manual-map.viewport'), { nativeEvent: { locationX: blankX, locationY: 180 } });
+    expect(onSelectionChange).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('manual-map.pin')).toBeOnTheScreen();
   });
 
@@ -234,7 +260,7 @@ describe('OnlineMapPicker', () => {
     await act(async () => undefined);
     const visible = screen.getAllByTestId('manual-map.tile').find((image) => {
       const position = image.props.style[1];
-      return position.left + 256 > 256 && position.top + 256 > 256 && position.left < 646 && position.top < 616;
+      return position.left <= 451 && position.left + 256 > 451 && position.top <= 436 && position.top + 256 > 436;
     })!;
     await fireEvent(visible, 'load', {});
     await fireEvent.press(screen.getByTestId('manual-map.viewport'), { nativeEvent: { locationX: 195, locationY: 180 } });
@@ -256,7 +282,7 @@ describe('OnlineMapPicker', () => {
     await act(async () => undefined);
     const oldTile = screen.getAllByTestId('manual-map.tile').find((image) => {
       const position = image.props.style[1];
-      return position.left + 256 > 256 && position.top + 256 > 256 && position.left < 646 && position.top < 616;
+      return position.left <= 451 && position.left + 256 > 451 && position.top <= 436 && position.top + 256 > 436;
     })!;
     const oldLoad = oldTile.props.onDisplay;
     const oldUri = oldTile.props.source.uri as string;
@@ -286,7 +312,7 @@ describe('OnlineMapPicker', () => {
     await act(async () => undefined);
     const oldTile = screen.getAllByTestId('manual-map.tile').find((image) => {
       const position = image.props.style[1];
-      return position.left + 256 > 256 && position.top + 256 > 256 && position.left < 646 && position.top < 616;
+      return position.left <= 451 && position.left + 256 > 451 && position.top <= 436 && position.top + 256 > 436;
     })!;
     const oldLoad = oldTile.props.onDisplay;
     const oldUri = oldTile.props.source.uri as string;
@@ -341,7 +367,7 @@ describe('OnlineMapPicker', () => {
       expect(onSelectionChange).not.toHaveBeenCalled();
       const visible = screen.getAllByTestId('manual-map.tile-fallback').find((image) => {
         const position = image.props.style[1];
-        return position.left + 256 > 256 && position.top + 256 > 256 && position.left < 646 && position.top < 616;
+        return position.left <= 451 && position.left + 256 > 451 && position.top <= 436 && position.top + 256 > 436;
       });
       expect(visible).toBeDefined();
       const fallbackImage = within(visible!).getByTestId('manual-map.tile-fallback.image');

@@ -6,6 +6,10 @@ import {
   requestDownloadRun,
 } from '@/features/mobile-data/services/downloadCoordinator';
 
+jest.mock('react-native', () => ({
+  AppState: { currentState: 'active', addEventListener: jest.fn(() => ({ remove: jest.fn() })) },
+}));
+
 jest.mock('@react-native-community/netinfo', () => ({
   __esModule: true,
   default: { addEventListener: jest.fn(), fetch: jest.fn() },
@@ -81,6 +85,31 @@ describe('downloadCoordinator', () => {
     requestDownloadRun();
     await flush();
     expect(calls).toEqual(['visits', 'officeStatus', 'updates']);
+  });
+
+  // CAW-110: a 503 retries without another network transition and respects the server hold.
+  it('retries a transient feed after its cooldown', async () => {
+    jest.useFakeTimers();
+    try {
+      const feed = jest.fn().mockResolvedValueOnce({ retryAfterMs: 90_000 }).mockResolvedValue('ok');
+      cleanups.push(registerDownloadStep('visits', feed));
+      listener({ isConnected: true, isInternetReachable: true });
+      requestDownloadRun();
+      await flush();
+      expect(feed).toHaveBeenCalledTimes(1);
+      requestDownloadRun();
+      await flush();
+      expect(feed).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(89_999);
+      expect(feed).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1);
+      await flush();
+      expect(feed).toHaveBeenCalledTimes(2);
+    } finally {
+      cleanups.forEach((cleanup) => cleanup());
+      cleanups = [];
+      jest.useRealTimers();
+    }
   });
 
   // Intent: an update for an unknown case can fetch visits alone, once.

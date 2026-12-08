@@ -124,6 +124,34 @@ describe('ReconnectCoordinator (NET-1)', () => {
     expect(download).not.toHaveBeenCalled();
   });
 
+  // CAW-110: a transient account outage retries without another network event and stops on rejection.
+  it('retries an unreachable account while foregrounded and stops after rejection', async () => {
+    jest.useFakeTimers();
+    try {
+      const check = jest.fn<Promise<StepOutcome>, []>()
+        .mockResolvedValueOnce('office-unreachable')
+        .mockResolvedValueOnce('sign-in-again');
+      const send = jest.fn(async () => undefined);
+      coordinator.registerCheckAccount(check);
+      coordinator.registerSendSaved(send);
+      coordinator.acquire();
+      appListener('active');
+      await flush();
+      netListener(ONLINE);
+      await flush();
+      expect(check).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(60_000);
+      await flush();
+      expect(check).toHaveBeenCalledTimes(2);
+      expect(coordinator.phase).toBe('sign-in-again');
+      await jest.advanceTimersByTimeAsync(120_000);
+      expect(check).toHaveBeenCalledTimes(2);
+    } finally {
+      coordinator.reset();
+      jest.useRealTimers();
+    }
+  });
+
   // Proves: the 60 s retry timer and verification-effect resume paths run through the coordinator.
   it('retry-timer runs Check account (override) then Send saved', async () => {
     const order: string[] = [];

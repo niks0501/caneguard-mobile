@@ -95,6 +95,7 @@ export class ReconnectCoordinator {
   private running: Promise<void> | null = null;
   private queued: Queued | null = null;
   private teardown: (() => void) | null = null;
+  private accountRetry: ReturnType<typeof setTimeout> | null = null;
   private checkAccount: (() => Promise<StepOutcome>) | null = null;
   private sendSaved: SendSaved | null = null;
   private readonly downloads = new Set<() => Promise<unknown> | unknown>();
@@ -255,7 +256,13 @@ export class ReconnectCoordinator {
     };
   }
 
+  private clearAccountRetry(): void {
+    if (this.accountRetry !== null) clearTimeout(this.accountRetry);
+    this.accountRetry = null;
+  }
+
   private stop(): void {
+    this.clearAccountRetry();
     this.teardown?.();
     this.teardown = null;
     this.generation += 1;
@@ -296,6 +303,7 @@ export class ReconnectCoordinator {
     this.setOnline(online);
     this.previousOnline = online;
     if (!online) {
+      this.clearAccountRetry();
       this.finish();
       return;
     }
@@ -308,6 +316,7 @@ export class ReconnectCoordinator {
 
   private handleAppState(nextState: AppStateStatus): void {
     this.appState = nextState;
+    if (nextState !== 'active') this.clearAccountRetry();
     this.emit();
     if (nextState !== 'active') return;
     void NetInfo.fetch().then(
@@ -357,8 +366,15 @@ export class ReconnectCoordinator {
       this.setPhase('check-account');
       const outcome = await this.safe(checkOverride ?? this.checkAccount);
       if (!live()) return this.abandon(generation);
+      this.clearAccountRetry();
       if (outcome === 'sign-in-again') {
         return this.end('sign-in-again');
+      }
+      if (outcome === 'office-unreachable' && this.checkAccount && this.holders > 0 && this.online === true && this.appState === 'active') {
+        this.accountRetry = setTimeout(() => {
+          this.accountRetry = null;
+          if (this.holders > 0 && this.online === true && this.appState === 'active') void this.run('retry-timer');
+        }, 60_000);
       }
       if (outcome === 'recovered') {
         // The account just came back: held reports and boundaries wait on it.

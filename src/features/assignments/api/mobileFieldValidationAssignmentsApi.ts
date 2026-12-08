@@ -70,16 +70,19 @@ export type MobileFieldValidationAssignmentsErrorCode =
 export class MobileFieldValidationAssignmentsApiError extends Error {
   readonly code: MobileFieldValidationAssignmentsErrorCode;
   readonly status: number | null;
+  readonly retryAfterMs: number | null;
 
   constructor(
     code: MobileFieldValidationAssignmentsErrorCode,
     message: string,
     status: number | null = null,
+    retryAfterMs: number | null = null,
   ) {
     super(message);
     this.name = 'MobileFieldValidationAssignmentsApiError';
     this.code = code;
     this.status = status;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -790,7 +793,7 @@ function mapApiError(error: unknown): MobileFieldValidationAssignmentsApiError {
     if (error.status === 401) return new MobileFieldValidationAssignmentsApiError('AUTH_REQUIRED', 'The visit session expired.', error.status);
     if (error.status === 409 && isRecord(error.body) && error.body.code === 'SYNC_RESTART') return new MobileFieldValidationAssignmentsApiError('SYNC_RESTART', 'The visit set changed during the download.', error.status);
     if (error.status === 403 || error.status === 404) return new MobileFieldValidationAssignmentsApiError('CAPABILITY_UNAVAILABLE', 'Visits are unavailable on this server.', error.status);
-    return new MobileFieldValidationAssignmentsApiError('NETWORK', 'Visits could not be refreshed.', error.status);
+    return new MobileFieldValidationAssignmentsApiError('NETWORK', 'Visits could not be refreshed.', error.status, error.retryAfterMs);
   }
   if (isAbortError(error)) return new MobileFieldValidationAssignmentsApiError('TIMEOUT', 'The visit request timed out.');
   return new MobileFieldValidationAssignmentsApiError('NETWORK', 'Visits could not be refreshed.');

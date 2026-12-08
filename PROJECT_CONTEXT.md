@@ -128,12 +128,15 @@ In-progress Scan, Field Report, and Field validation form values are checkpointe
 A completed Scan Record may own zero or one separate Field Report. Field Reports
 can persist as incomplete local-only Drafts, and every entered field is
 checkpointed for its owner while the inspector works. Finalization requires
-either foreground-GPS or online-only manual-map coordinates, or a bounded
+either foreground-GPS or manual-map coordinates, or a bounded
 explicit unavailable-location reason with null coordinates, plus the strict
 submission gate over the referenced scan evidence and required report fields;
 barangay stays mandatory. Manual-map coordinates retain `manual_map` provenance
 and never receive fabricated GPS accuracy; earlier GPS-attempt evidence remains
-separate.
+separate. Viewed map tiles may be reused offline, and uncached offline areas use a coordinate grid.
+A blank online map does not accept a new pin; cached imagery and existing pins remain usable during partial recovery.
+Finalization commits locally before delivery finishes, so delivery failure does not erase the saved report.
+Android restart and office receipt and deduplication remain separate release checks.
 
 Until all requirements pass, an incomplete submission remains an editable Draft
 and returns actionable missing requirements. A report's attached boundary is

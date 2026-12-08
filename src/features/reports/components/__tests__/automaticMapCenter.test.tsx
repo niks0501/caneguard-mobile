@@ -11,6 +11,7 @@ jest.mock('@/features/reports/tiles/useTileSources', () => ({
     diagnostic: null,
     fallbacks: new Map(),
     missing: new Set(),
+    reportTileDisplayed: jest.fn(),
     reportTileError: jest.fn(),
     sources: new Map(tiles.map((tile) => [tile.key, { uri: `https://tiles.example/${tile.key}` }])),
   }),

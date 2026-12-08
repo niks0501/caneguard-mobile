@@ -383,9 +383,14 @@ export async function hasCoolingRetryableFieldReport(
       and(
         eq(fieldReports.submitterIdentity, submitterIdentity.trim()),
         eq(fieldReports.authoringState, 'finalized'),
-        eq(fieldReports.syncStatus, 'failed'),
-        inArray(fieldReports.lastSyncErrorCode, AUTO_RETRYABLE_SYNC_ERROR_CODES),
-        gte(fieldReports.lastSyncAttemptAt, failedBefore),
+        or(
+          eq(fieldReports.syncStatus, 'syncing'),
+          and(
+            eq(fieldReports.syncStatus, 'failed'),
+            inArray(fieldReports.lastSyncErrorCode, AUTO_RETRYABLE_SYNC_ERROR_CODES),
+            gte(fieldReports.lastSyncAttemptAt, failedBefore),
+          ),
+        ),
       ),
     )
     .limit(1)

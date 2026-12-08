@@ -691,7 +691,7 @@ export default function FieldSurveyScreen() {
     tileTemplate,
   ), [center, tileTemplate, viewport.height, viewport.width, zoom]);
   // Cached tiles show offline or when expired; stale ones refresh in the background when online.
-  const { diagnostic: tileDiagnostic, fallbacks: tileFallbacks, missing: missingTiles, reportTileError, sources: tileSources } = useTileSources(tiles, tileTemplate, {
+  const { diagnostic: tileDiagnostic, fallbacks: tileFallbacks, missing: missingTiles, reportTileDisplayed, reportTileError, sources: tileSources } = useTileSources(tiles, tileTemplate, {
     authToken: session?.token ?? null,
     isOnline,
   });
@@ -2017,7 +2017,7 @@ export default function FieldSurveyScreen() {
               style={[expanded ? styles.mapExpanded : styles.map, { backgroundColor: theme.surfaceMuted, borderColor: theme.border }]}
             >
           <Animated.View pointerEvents="box-none" style={[styles.mapLayer, { width: viewport.width + SURVEY_MAP_OVERSCAN * 2, height: viewport.height + SURVEY_MAP_OVERSCAN * 2 }, layerStyle]}>
-          {tiles.map((tile) => !tileSources.has(tile.key) && tileFallbacks.has(tile.key) ? (
+          {tiles.map((tile) => tileFallbacks.has(tile.key) ? (
             <TileFallbackImage
               key={tile.key}
               testID="field-survey.tile-fallback"
@@ -2028,15 +2028,21 @@ export default function FieldSurveyScreen() {
           {tiles.map((tile) => tileSources.has(tile.key) ? (
             <ExpoImage
               key={tile.key}
+              testID="field-survey.tile"
               pointerEvents="none"
               source={tileSources.get(tile.key)}
               cachePolicy="memory"
               transition={0}
               contentFit="fill"
-              onLoad={() => setTileFailures((current) => current.includes(tile.key) ? current.filter((key) => key !== tile.key) : current)}
+              onDisplay={() => {
+                const source = tileSources.get(tile.key);
+                if (source) reportTileDisplayed(tile.key, source);
+                setTileFailures((current) => current.includes(tile.key) ? current.filter((key) => key !== tile.key) : current);
+              }}
               onError={() => {
                 setTileFailures((current) => current.includes(tile.key) ? current : [...current, tile.key]);
-                reportTileError(tile.key);
+                const source = tileSources.get(tile.key);
+                if (source) reportTileError(tile.key, source);
               }}
               style={{ position: 'absolute', left: tile.left, top: tile.top, width: MAP_TILE_SIZE, height: MAP_TILE_SIZE }}
             />

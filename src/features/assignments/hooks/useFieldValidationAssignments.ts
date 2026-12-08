@@ -96,7 +96,7 @@ export function useFieldValidationAssignments(enabled = true) {
     [isSessionCurrent],
   );
 
-  const refreshOutcome = useCallback(async (options?: { force?: boolean }): Promise<RefreshOutcome> => {
+  const refreshOutcome = useCallback(async (options?: { force?: boolean; onTransient?: (retryAfterMs: number | null) => void }): Promise<RefreshOutcome> => {
     const requestedSession = session;
     const force = options?.force !== false;
     if (
@@ -226,6 +226,9 @@ export function useFieldValidationAssignments(enabled = true) {
         await markSessionExpired(requestedSession.token);
         return 'failed';
       }
+      if (error instanceof MobileFieldValidationAssignmentsApiError && error.status === 503) {
+        options?.onTransient?.(error.retryAfterMs);
+      }
       const capabilityUnavailable =
         error instanceof MobileFieldValidationAssignmentsApiError &&
         error.code === 'CAPABILITY_UNAVAILABLE';
@@ -251,7 +254,11 @@ export function useFieldValidationAssignments(enabled = true) {
   );
 
   useEffect(
-    () => registerDownloadStep('visits', () => refreshOutcome({ force: false })),
+    () => registerDownloadStep('visits', async () => {
+      let retry: { retryAfterMs: number | null } | null = null;
+      const outcome = await refreshOutcome({ force: false, onTransient: (retryAfterMs) => { retry = { retryAfterMs }; } });
+      return retry ?? outcome;
+    }),
     [refreshOutcome],
   );
 

@@ -1,4 +1,5 @@
 import NetInfo, { type NetInfoState } from '@react-native-community/netinfo';
+import { AppState } from 'react-native';
 
 /**
  * One ordered download run for the three office feeds.
@@ -17,7 +18,24 @@ export const DOWNLOAD_ORDER: readonly DownloadStep[] = [
   'updates',
 ];
 
+export type DownloadRetry = { retryAfterMs: number | null };
 type StepRunner = () => Promise<unknown>;
+const RETRY_DELAY_MS = 60_000;
+const retryHolds = new Map<StepRunner, number>();
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let appSubscription: { remove: () => void } | null = null;
+let appState = AppState.currentState;
+
+function scheduleRetry(): void {
+  if (retryTimer !== null) clearTimeout(retryTimer);
+  retryTimer = null;
+  if (previousOnline !== true || appState !== 'active' || retryHolds.size === 0) return;
+  const next = Math.min(...retryHolds.values());
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    requestDownloadRun();
+  }, Math.min(Math.max(0, next - Date.now()), 2_147_483_647));
+}
 
 const runners: Record<DownloadStep, Set<StepRunner>> = {
   visits: new Set(),
@@ -41,12 +59,20 @@ async function runSteps(steps: readonly DownloadStep[]): Promise<void> {
     // the run was requested still takes part, in its fixed place.
     for (const runner of [...runners[step]]) {
       try {
-        await runner();
+        const hold = retryHolds.get(runner);
+        if (hold !== undefined && hold > Date.now()) continue;
+        retryHolds.delete(runner);
+        const result = await runner();
+        if (result && typeof result === 'object' && 'retryAfterMs' in result && runners[step].has(runner)) {
+          const delay = (result as DownloadRetry).retryAfterMs;
+          retryHolds.set(runner, Date.now() + Math.max(RETRY_DELAY_MS, delay ?? 0));
+        }
       } catch {
         // A failed feed must not stop the feeds after it; each feed reports its own error.
       }
     }
   }
+  scheduleRetry();
 }
 
 function enqueue(job: () => Promise<void>): Promise<void> {
@@ -85,14 +111,21 @@ function ensureNetworkWatch(): void {
     const reconnected = previousOnline === false && online;
     previousOnline = online;
     if (reconnected) requestDownloadRun();
+    scheduleRetry();
   });
+  appState = AppState.currentState;
+  appSubscription = AppState.addEventListener('change', (state) => { appState = state; scheduleRetry(); });
 }
 
 function releaseNetworkWatchIfIdle(): void {
   if (DOWNLOAD_ORDER.some((step) => runners[step].size > 0)) return;
   unsubscribeNetwork?.();
   unsubscribeNetwork = null;
+  appSubscription?.remove();
+  appSubscription = null;
   previousOnline = null;
+  retryHolds.clear();
+  scheduleRetry();
 }
 
 /** Register a feed's refresh for its step. Returns the unregister function. */
@@ -104,6 +137,8 @@ export function registerDownloadStep(
   ensureNetworkWatch();
   return () => {
     runners[step].delete(runner);
+    retryHolds.delete(runner);
     releaseNetworkWatchIfIdle();
+    scheduleRetry();
   };
 }

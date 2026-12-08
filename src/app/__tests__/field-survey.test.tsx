@@ -1202,6 +1202,26 @@ describe('offline survey basemap', () => {
     }
   });
 
+  it('keeps saved imagery until the exact online tile displays, not merely loads (CAW-109)', async () => {
+    const cache = jest.requireMock('@/features/reports/tiles').tileCache as { resolveFallback: jest.Mock };
+    cache.resolveFallback.mockImplementation(async () => ({ column: 1, kind: 'overzoom', row: 0, scale: 2, uri: 'file:///tiles/parent.tile' }));
+    try {
+      mockListSurveys.mockReturnValue([draftRow()]);
+      await renderOpen();
+      await act(async () => { fireEvent(screen.getByTestId('field-survey.map'), 'layout', { nativeEvent: { layout: { width: 360, height: 380 } } }); });
+      await waitFor(() => expect(screen.getAllByTestId('field-survey.tile-fallback').length).toBeGreaterThan(0));
+      const count = screen.getAllByTestId('field-survey.tile-fallback').length;
+      const image = screen.getAllByTestId('field-survey.tile')[0];
+      expect(image).toBeDefined();
+      await fireEvent(image, 'load', {});
+      expect(screen.getAllByTestId('field-survey.tile-fallback')).toHaveLength(count);
+      await act(async () => image.props.onDisplay());
+      expect(screen.queryAllByTestId('field-survey.tile-fallback')).toHaveLength(count - 1);
+    } finally {
+      cache.resolveFallback.mockReset().mockResolvedValue(null);
+    }
+  });
+
   it('keeps the scale bar but not the grid while every tile is loaded online', async () => {
     mockListSurveys.mockReturnValue([draftRow()]);
     await renderOpen();

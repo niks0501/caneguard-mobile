@@ -20,6 +20,9 @@ import {
   useFieldReportForScan,
 } from '@/features/reports/hooks/useFieldReportDraft';
 import { captureGpsLocation } from '@/features/reports/services/captureGpsLocation';
+import { useSyncRecordsRefresh } from '@/features/sync/hooks/useSyncRecordsRevision';
+import { emitSyncRecordsChanged } from '@/features/sync/services/syncEvents';
+import { syncFieldReport } from '@/features/sync/services/syncFieldReport';
 import { warmAutomaticLocationClient, warmForegroundLocationClient, warmLocation } from '@/features/reports/services/warmLocation';
 
 const DATABASE = {};
@@ -158,6 +161,65 @@ describe('useFieldReportDraft', () => {
       capturedAt: '2026-08-10T01:02:00.000Z',
       canAskAgain: false, outcome: 'permission_denied',
     });
+  });
+
+  it('keeps a finalized report visible while sync status reads are pending or fail (CAW-109)', async () => {
+    jest.mocked(useSyncRecordsRefresh).mockImplementation(
+      jest.requireActual('@/features/sync/hooks/useSyncRecordsRevision').useSyncRecordsRefresh,
+    );
+    const saved = createdReport(REPORT_A, SCAN_A, { authoringState: 'finalized', syncStatus: 'pending' });
+    const draft = createdReport(REPORT_A, SCAN_A);
+    mockFindFieldReportByScanRecordId.mockResolvedValueOnce(draft);
+    mockFinalizeFieldReport.mockResolvedValue({ report: saved, status: 'finalized' });
+    const { result } = await renderHook(() => useFieldReportDraft(SCAN_A));
+    await waitFor(() => expect(result.current.data).toEqual(draft));
+    await act(async () => {
+      await result.current.finalizeWithOutcome({ affectedAreaHectares: 0.5, affectedPortionPercent: 30, barangay: 'Lumbangan', farmerOrFarmOwnerName: 'Maria Santos' });
+      result.current.endSending();
+    });
+    expect(result.current.data).toEqual(saved);
+    let failRead!: (error: Error) => void;
+    mockFindFieldReportByScanRecordId.mockImplementationOnce(() => new Promise((_resolve, reject) => { failRead = reject; }));
+    let releaseUpload!: (value: { remoteId: string }) => void;
+    let uploadStarted!: () => void;
+    const started = new Promise<void>((resolve) => { uploadStarted = resolve; });
+    const upload = jest.fn(() => new Promise<{ remoteId: string }>((resolve) => { releaseUpload = resolve; uploadStarted(); }));
+    const repository = {
+      findById: async () => ({ report: saved }),
+      markSyncing: async () => { emitSyncRecordsChanged(); return 1; },
+      markSynced: async () => undefined,
+    };
+    let send!: ReturnType<typeof syncFieldReport>;
+    await act(async () => {
+      send = syncFieldReport({ reportId: REPORT_A, repository: repository as never, token: 'test-token', mapMultipart: (() => ({})) as never, upload: upload as never });
+      await started;
+    });
+    expect(result.current.data).toEqual(saved);
+    await act(async () => { failRead(new Error('read unavailable')); await Promise.resolve(); });
+    expect(result.current.data).toEqual(saved);
+    expect(result.current.errorMessage).toBeNull();
+    await act(async () => { releaseUpload({ remoteId: 'office-case-1' }); await send; });
+    const delivered = { ...saved, syncStatus: 'synced' as const, remoteId: 'office-case-1' };
+    mockFindFieldReportByScanRecordId.mockResolvedValueOnce(delivered);
+    await act(async () => { emitSyncRecordsChanged(); });
+    await waitFor(() => expect(result.current.data).toEqual(delivered));
+  });
+
+  it('shows a finalized report as unavailable after confirmed local removal without recreating it (CAW-109)', async () => {
+    jest.mocked(useSyncRecordsRefresh).mockImplementation(
+      jest.requireActual('@/features/sync/hooks/useSyncRecordsRevision').useSyncRecordsRefresh,
+    );
+    const saved = createdReport(REPORT_A, SCAN_A, { authoringState: 'finalized', syncStatus: 'synced' });
+    mockFindFieldReportByScanRecordId.mockResolvedValueOnce(saved).mockResolvedValue(null);
+    const { result } = await renderHook(() => useFieldReportDraft(SCAN_A));
+    await waitFor(() => expect(result.current.data).toEqual(saved));
+    await act(async () => { emitSyncRecordsChanged(); });
+    await waitFor(() => expect(result.current.data).toBeNull());
+    expect(result.current.errorMessage).toMatch(/no longer available/);
+    await act(async () => { emitSyncRecordsChanged(); });
+    await act(async () => { await result.current.refresh(); });
+    expect(result.current.data).toBeNull();
+    expect(mockCreateOrGetFieldReportDraft).not.toHaveBeenCalled();
   });
 
   it('does not reuse a Draft identity when the scan changes', async () => {

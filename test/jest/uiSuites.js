@@ -59,6 +59,7 @@ module.exports = [
   'src/features/records/domain/__tests__/recordValidation.test.ts',
   'src/features/records/services/__tests__/deleteScanRecord.test.ts',
   'src/features/records/services/__tests__/saveCompletedScan.test.ts',
+  'src/features/reports/data/__tests__/abandonedReportClaim.proposal.test.ts',
   'src/features/reports/data/__tests__/fieldReportDetailReconciliation.test.ts',
   'src/features/reports/data/__tests__/fieldReportDetailRequests.test.ts',
   'src/features/reports/data/__tests__/fieldReportReviewRepository.test.ts',

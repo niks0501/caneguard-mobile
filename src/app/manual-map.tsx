@@ -129,7 +129,7 @@ export default function ManualMapScreen() {
                     location. Confirm only after checking the pin coordinates.
                     {isOnline === true
                       ? ''
-                      : ' Offline, only areas whose map tiles were saved earlier can be used.'}
+                      : ' Offline, saved map areas and the coordinate grid are available when the map is configured.'}
                   </Text>
                 ) : null}
                 <OnlineMapPicker

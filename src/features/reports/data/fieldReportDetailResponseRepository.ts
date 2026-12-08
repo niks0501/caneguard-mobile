@@ -286,9 +286,14 @@ export function createDetailResponseSyncRepository(
         .where(
           and(
             eq(table.ownerIdentity, owner),
-            eq(table.syncStatus, 'failed'),
-            inArray(table.lastSyncErrorCode, AUTO_RETRYABLE_SYNC_ERROR_CODES),
-            gte(table.lastSyncAttemptAt, failedBefore),
+            or(
+              eq(table.syncStatus, 'syncing'),
+              and(
+                eq(table.syncStatus, 'failed'),
+                inArray(table.lastSyncErrorCode, AUTO_RETRYABLE_SYNC_ERROR_CODES),
+                gte(table.lastSyncAttemptAt, failedBefore),
+              ),
+            ),
           ),
         )
         .limit(1)

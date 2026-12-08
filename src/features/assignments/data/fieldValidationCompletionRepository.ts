@@ -41,9 +41,14 @@ export async function hasCoolingRetryableFieldValidationCompletion(
     .from(fieldValidationCompletions)
     .where(and(
       eq(fieldValidationCompletions.ownerIdentity, requireOwner(ownerIdentity)),
-      eq(fieldValidationCompletions.syncStatus, 'failed'),
-      inArray(fieldValidationCompletions.lastSyncErrorCode, AUTO_RETRYABLE_SYNC_ERROR_CODES),
-      gte(fieldValidationCompletions.lastSyncAttemptAt, failedBefore),
+      or(
+        eq(fieldValidationCompletions.syncStatus, 'syncing'),
+        and(
+          eq(fieldValidationCompletions.syncStatus, 'failed'),
+          inArray(fieldValidationCompletions.lastSyncErrorCode, AUTO_RETRYABLE_SYNC_ERROR_CODES),
+          gte(fieldValidationCompletions.lastSyncAttemptAt, failedBefore),
+        ),
+      ),
     ))
     .limit(1)
     .get();

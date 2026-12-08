@@ -3,7 +3,7 @@ import { LocationAccuracy } from '@/features/reports/components/LocationAccuracy
 import { warmForegroundLocationClient } from '@/features/reports/services/warmLocation';
 import { Feather } from '@expo/vector-icons';
 import { Image as ExpoImage } from 'expo-image';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -38,6 +38,7 @@ import { useManualMapGestures } from '@/features/reports/components/use-manual-m
 import { captureGpsLocation } from '@/features/reports/services/captureGpsLocation';
 import { OfflineMapGridLayer } from '@/features/reports/components/OfflineMapGridLayer';
 import { TileFallbackImage } from '@/features/reports/tiles/TileFallbackImage';
+import type { TileImageSource } from '@/features/reports/tiles/useTileSources';
 import { useTileSources } from '@/features/reports/tiles/useTileSources';
 import { useTheme } from '@/hooks/use-theme';
 import { withCleanup, withFailureHandler } from '@/lib/withCleanup';
@@ -52,6 +53,37 @@ const TILE_OVERSCAN = MAP_TILE_SIZE;
 const FULLSCREEN_ACTIONS_OFFSET = 136;
 // Fullscreen control rail: 6 buttons of 48 + 5 gaps of 8, vertically centered.
 const FULLSCREEN_CONTROLS_OFFSET = 3 * 48 + 2.5 * 8;
+
+function DisplayedTile({ source, left, top, onLoad, onError, onMount, onUnmount }: {
+  source: TileImageSource;
+  left: number;
+  top: number;
+  onLoad: (source: TileImageSource, instance: symbol) => void;
+  onError: (source: TileImageSource, instance: symbol) => void;
+  onMount: (instance: symbol) => void;
+  onUnmount: (source: TileImageSource, instance: symbol) => void;
+}) {
+  const instance = useRef(Symbol('tile'));
+  const callbacks = useRef({ onMount, onUnmount });
+  useLayoutEffect(() => { callbacks.current = { onMount, onUnmount }; }, [onMount, onUnmount]);
+  useLayoutEffect(() => {
+    const id = instance.current;
+    callbacks.current.onMount(id);
+    return () => callbacks.current.onUnmount(source, id);
+  }, [source]);
+  return (
+    <ExpoImage
+      testID="manual-map.tile"
+      pointerEvents="none"
+      source={source}
+      cachePolicy="memory"
+      contentFit="fill"
+      onDisplay={() => onLoad(source, instance.current)}
+      onError={() => onError(source, instance.current)}
+      style={[styles.tile, { left, top }]}
+    />
+  );
+}
 
 function clampZoom(zoom: number): number {
   return Math.min(MAX_MANUAL_MAP_ZOOM, Math.max(MIN_MANUAL_MAP_ZOOM, zoom));
@@ -117,10 +149,9 @@ export function OnlineMapPicker({
     height: MAP_HEIGHT,
     width: Math.max(240, Math.min(window.width - Spacing.xl * 2, 390)),
   });
-  const [tileLoadState, setTileLoadState] = useState<{
-    failed: string[];
-    loaded: string[];
-  }>({ failed: [], loaded: [] });
+  const [loadedTiles, setLoadedTiles] = useState<ReadonlyMap<string, TileImageSource>>(new Map());
+  const mountedTiles = useRef(new Map<string, symbol>());
+  const [loadedFallbacks, setLoadedFallbacks] = useState<ReadonlyMap<string, ReadonlySet<string>>>(new Map());
   const viewportRef = useRef<HostInstance>(null);
   const mapTileUrlTemplate = getConfiguredMapTileUrlTemplate();
   const tiles = useMemo(
@@ -135,30 +166,14 @@ export function OnlineMapPicker({
     [center, mapTileUrlTemplate, viewport.height, viewport.width, zoom],
   );
   const mapTileSourceConfigured = Boolean(mapTileUrlTemplate);
-  const { diagnostic, fallbacks, missing, reportTileError, sources } = useTileSources(
+  const { fallbacks, missing, reportTileDisplayed, reportTileError, sources } = useTileSources(
     tiles,
     mapTileUrlTemplate,
     { authToken, isOnline },
   );
-  const visibleTileKeys = new Set(tiles.map(({ key }) => key));
-  const activeLoadState = {
-    failed: tileLoadState.failed.filter((key) => visibleTileKeys.has(key)),
-    loaded: tileLoadState.loaded.filter((key) => visibleTileKeys.has(key)),
-  };
+  const currentTileSources = useRef(sources);
+  useLayoutEffect(() => { currentTileSources.current = sources; }, [sources]);
   const online = isOnline === true;
-  // Online, every tile must load. Offline, saved tiles are enough: tiles that
-  // were never saved stay a neutral background and must not block the picker.
-  const mapLoaded =
-    tiles.length > 0 &&
-    (online
-      ? activeLoadState.loaded.length === tiles.length
-      : activeLoadState.loaded.length > 0 &&
-        activeLoadState.loaded.length + missing.size >= tiles.length);
-  const mapFailed =
-    mapTileSourceConfigured &&
-    online &&
-    tiles.length > 0 &&
-    (activeLoadState.failed.length > 0 || missing.size > 0);
   // Offline never blocks the map: saved areas show (other zooms stand in where
   // a tile itself was not saved), the rest stays neutral, and the pin works.
   const offlineNothingSaved =
@@ -168,7 +183,48 @@ export function OnlineMapPicker({
     fallbacks.size === 0;
   const offlinePartial =
     !online && missing.size > 0 && !offlineNothingSaved;
-  const interactive = mapTileSourceConfigured && (mapLoaded || !online);
+  const interactive = mapTileSourceConfigured;
+  const inViewport = (left: number, top: number, size: number) =>
+    left + size > TILE_OVERSCAN && top + size > TILE_OVERSCAN &&
+    left < TILE_OVERSCAN + viewport.width && top < TILE_OVERSCAN + viewport.height;
+  const fallbackImageKey = (uri: string, column: number, row: number) => JSON.stringify([uri, column, row]);
+  const hasMapReference = tiles.some((tile) => {
+    if (sources.has(tile.key) && loadedTiles.get(tile.key) === sources.get(tile.key) && inViewport(tile.left, tile.top, MAP_TILE_SIZE)) return true;
+    const fallback = fallbacks.get(tile.key);
+    const loaded = loadedFallbacks.get(tile.key);
+    if (!fallback || !loaded) return false;
+    if (fallback.kind === 'overzoom') {
+      return loaded.has(fallbackImageKey(fallback.uri, 0, 0)) && inViewport(tile.left, tile.top, MAP_TILE_SIZE);
+    }
+    const size = MAP_TILE_SIZE / fallback.grid;
+    return fallback.parts.some((part) =>
+      loaded.has(fallbackImageKey(part.uri, part.column, part.row)) &&
+      inViewport(tile.left + part.column * size, tile.top + part.row * size, size),
+    );
+  });
+  const canPlacePin = interactive && (!online || hasMapReference);
+  const hasReferenceAt = (x: number, y: number) => {
+    if (x < 0 || y < 0 || x >= viewport.width || y >= viewport.height) return false;
+    const px = x + TILE_OVERSCAN;
+    const py = y + TILE_OVERSCAN;
+    const contains = (left: number, top: number, size: number) =>
+      px >= left && px < left + size && py >= top && py < top + size;
+    return tiles.some((tile) => {
+      if (!contains(tile.left, tile.top, MAP_TILE_SIZE)) return false;
+      const fallback = fallbacks.get(tile.key);
+      if (fallback) {
+        const loaded = loadedFallbacks.get(tile.key);
+        if (!loaded) return false;
+        if (fallback.kind === 'overzoom') return loaded.has(fallbackImageKey(fallback.uri, 0, 0));
+        const size = MAP_TILE_SIZE / fallback.grid;
+        return fallback.parts.some((part) =>
+          loaded.has(fallbackImageKey(part.uri, part.column, part.row)) &&
+          contains(tile.left + part.column * size, tile.top + part.row * size, size),
+        );
+      }
+      return sources.has(tile.key) && loadedTiles.get(tile.key) === sources.get(tile.key);
+    });
+  };
   const [locating, setLocating] = useState(false);
   const [locateFailed, setLocateFailed] = useState(false);
   const mounted = useRef(true);
@@ -197,6 +253,7 @@ export function OnlineMapPicker({
     event: NativeSyntheticEvent<NativeTouchEvent>,
   ) {
     const point = viewportPointFromPressEvent(event, null);
+    if (online && !hasReferenceAt(point.x, point.y)) return;
     updateSelection(
       coordinateAtViewportPoint(
         center,
@@ -210,7 +267,7 @@ export function OnlineMapPicker({
   }
 
   function onMapPress(event: NativeSyntheticEvent<NativeTouchEvent>) {
-    if (!interactive) return;
+    if (!canPlacePin) return;
     autoCentered.current = true;
     const viewportNode = viewportRef.current;
     // The jest test renderer's measureInWindow is a no-op that never calls
@@ -237,6 +294,8 @@ export function OnlineMapPicker({
             : { height, width },
         );
         const point = viewportPointFromPressEvent(event, { x, y });
+        // Tile geometry belongs to the previous render until the resize commits.
+        if (online && (width !== viewport.width || height !== viewport.height || !hasReferenceAt(point.x, point.y))) return;
         updateSelection(
           coordinateAtViewportPoint(
             center,
@@ -328,55 +387,63 @@ export function OnlineMapPicker({
               layerStyle,
             ]}>
             {tiles.map((tile) => {
-              const source = sources.get(tile.key);
               const fallback = fallbacks.get(tile.key);
-              if (!source && fallback) {
+              if (fallback) {
                 return (
                   <TileFallbackImage
-                    key={tile.key}
+                    key={`${tile.key}:${JSON.stringify(fallback)}`}
                     testID="manual-map.tile-fallback"
                     fallback={fallback}
+                    onImageLoad={(uri, column, row) => setLoadedFallbacks((current) => {
+                      const imageKey = fallbackImageKey(uri, column, row);
+                      if (current.get(tile.key)?.has(imageKey)) return current;
+                      const next = new Map([...current].filter(([key]) => tiles.some((visible) => visible.key === key)));
+                      next.set(tile.key, new Set([...(next.get(tile.key) ?? []), imageKey]));
+                      return next;
+                    })}
+                    onImageError={(uri, column, row) => setLoadedFallbacks((current) => {
+                      const imageKey = fallbackImageKey(uri, column, row);
+                      if (!current.get(tile.key)?.has(imageKey)) return current;
+                      const next = new Map(current);
+                      next.set(tile.key, new Set([...(next.get(tile.key) ?? [])].filter((key) => key !== imageKey)));
+                      return next;
+                    })}
                     style={{ left: tile.left, top: tile.top }}
                   />
                 );
               }
+              return null;
+            })}
+            {tiles.map((tile) => {
+              const source = sources.get(tile.key);
               if (!source) return null;
               return (
-                  <ExpoImage
+                  <DisplayedTile
                     key={tile.key}
-                    testID="manual-map.tile"
-                    pointerEvents="none"
                     source={source}
-                    // Local files are already our cache; a provider-direct
-                    // fallback must not grow expo-image's unbounded disk cache.
-                    cachePolicy="memory"
-                    contentFit="fill"
-                    onLoad={() =>
-                      setTileLoadState((current) => {
-                        return {
-                          ...current,
-                          failed: current.failed.filter(
-                            (key) => key !== tile.key,
-                          ),
-                          loaded: current.loaded.includes(tile.key)
-                            ? current.loaded
-                            : [...current.loaded, tile.key],
-                        };
-                      })
-                    }
-                    onError={() => {
-                      setTileLoadState((current) => {
-                        return current.failed.includes(tile.key)
-                          ? current
-                          : {
-                              ...current,
-                              failed: [...current.failed, tile.key],
-                            };
-                      });
-                      // A corrupted cached file is discarded and downloaded again.
-                      reportTileError(tile.key);
+                    left={tile.left}
+                    top={tile.top}
+                    onMount={(instance) => { mountedTiles.current.set(tile.key, instance); }}
+                    onLoad={(shown, instance) => {
+                      if (mountedTiles.current.get(tile.key) !== instance || currentTileSources.current.get(tile.key) !== shown) return;
+                      setLoadedTiles((current) => new Map([...current, [tile.key, shown] as const].filter(([key]) => tiles.some((visible) => visible.key === key))));
+                      reportTileDisplayed(tile.key, shown);
                     }}
-                    style={[styles.tile, { left: tile.left, top: tile.top }]}
+                    onError={(failed, instance) => {
+                      if (mountedTiles.current.get(tile.key) !== instance || currentTileSources.current.get(tile.key) !== failed) return;
+                      setLoadedTiles((current) => new Map([...current].filter(([key, value]) => key !== tile.key || value !== failed)));
+                      reportTileError(tile.key, failed);
+                    }}
+                    onUnmount={(removed, instance) => {
+                      if (mountedTiles.current.get(tile.key) !== instance) return;
+                      mountedTiles.current.delete(tile.key);
+                      setLoadedTiles((current) => {
+                        if (current.get(tile.key) !== removed) return current;
+                        const next = new Map(current);
+                        next.delete(tile.key);
+                        return next;
+                      });
+                    }}
                   />
               );
             })}
@@ -466,7 +533,7 @@ export function OnlineMapPicker({
             </Pressable>
           ) : null}
 
-          {mapTileSourceConfigured && !online ? (
+          {mapTileSourceConfigured && (!online || !hasMapReference) ? (
             <View
               testID="manual-map.offline-badge"
               pointerEvents="none"
@@ -477,11 +544,13 @@ export function OnlineMapPicker({
                   backgroundColor: theme.surfaceElevated,
                 },
               ]}>
-              <Feather name="wifi-off" size={12} color={theme.warning} />
+              <Feather name={online ? 'alert-circle' : 'wifi-off'} size={12} color={theme.warning} />
               <Text style={[styles.mapAttributionText, { color: theme.text }]}>
-                {offlineNothingSaved
-                  ? MANUAL_MAP_COPY.offlineNothingSaved
-                  : MANUAL_MAP_COPY.offlineBadge}
+                {online
+                  ? MANUAL_MAP_COPY.onlineNoReference
+                  : offlineNothingSaved
+                    ? MANUAL_MAP_COPY.offlineNothingSaved
+                    : MANUAL_MAP_COPY.offlineBadge}
               </Text>
             </View>
           ) : null}
@@ -491,18 +560,6 @@ export function OnlineMapPicker({
               icon="shield"
               message="Manual map tiles are temporarily unavailable. Your Draft is unchanged."
             />
-          ) : !online ? null : mapFailed ? (
-            <MapOverlay
-              icon="alert-triangle"
-              message={`The online map could not load. Keep this report as a Draft and try again later.${diagnostic ? ` [dev: ${diagnostic}]` : ''}`}
-            />
-          ) : !mapLoaded ? (
-            <View style={styles.loadingOverlay}>
-              <ActivityIndicator color={theme.primary} />
-              <Text style={[styles.overlayText, { color: theme.text }]}>
-                Loading online map…
-              </Text>
-            </View>
           ) : null}
 
           {mapTileSourceConfigured ? (
@@ -576,7 +633,11 @@ export function OnlineMapPicker({
               ? MANUAL_MAP_COPY.offlineNothingSavedHint
               : offlinePartial
                 ? MANUAL_MAP_COPY.offlinePartial
-                : 'Tiles load for the visible online map. Use GPS location capture when offline.'}
+                : online && missing.size > 0
+                  ? MANUAL_MAP_COPY.partialRecovery
+                  : online && sources.size > 0 && !tiles.some((tile) => loadedTiles.has(tile.key))
+                    ? MANUAL_MAP_COPY.loading
+                    : 'Tiles load for the visible online map. Use GPS location capture when offline.'}
         </Text>
       ) : null}
       <Text

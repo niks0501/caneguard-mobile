@@ -98,7 +98,7 @@ async function loadMapTiles(width = 390, height = 360) {
     });
   });
   for (const tile of screen.getAllByTestId('manual-map.tile')) {
-    await act(async () => tile.props.onLoad());
+    await act(async () => tile.props.onDisplay());
   }
 }
 

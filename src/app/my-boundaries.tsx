@@ -23,6 +23,7 @@ import { summarizeOfficeDecision, type OfficeDecisionSummary } from '@/features/
 import { validateSurveyWaypoints, type SurveyWaypoint } from '@/features/surveys/domain/fieldSurvey';
 import { subscribeSyncRecords } from '@/features/sync/services/syncEvents';
 import { formatDateTime } from '@/lib/formatters';
+import { withSyncFailureHandler } from '@/lib/withCleanup';
 import { useTheme } from '@/hooks/use-theme';
 
 const VERDICT_PILL: Record<FieldSurveyOfficeVerdict, PillVariant> = {
@@ -121,11 +122,9 @@ export default function MyBoundariesScreen() {
     const target = pendingDelete;
     setPendingDelete(null);
     if (!target || !database || !ownerIdentity) return;
-    try {
+    withSyncFailureHandler(() => {
       setMessage(deleteOwnedFieldSurvey(database, target.clientUuid, ownerIdentity) ? null : FIELD_SURVEY_COPY.myBoundariesDeleteFailed);
-    } catch {
-      setMessage(FIELD_SURVEY_COPY.myBoundariesDeleteFailed);
-    }
+    }, () => setMessage(FIELD_SURVEY_COPY.myBoundariesDeleteFailed));
     load();
   }
 

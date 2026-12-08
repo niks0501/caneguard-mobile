@@ -40,6 +40,7 @@ import { OfflineMapGridLayer } from '@/features/reports/components/OfflineMapGri
 import { TileFallbackImage } from '@/features/reports/tiles/TileFallbackImage';
 import { useTileSources } from '@/features/reports/tiles/useTileSources';
 import { useTheme } from '@/hooks/use-theme';
+import { withCleanup, withFailureHandler } from '@/lib/withCleanup';
 
 const MAP_HEIGHT = 360;
 const PAN_DISTANCE = 120;
@@ -262,7 +263,7 @@ export function OnlineMapPicker({
     autoCentered.current = true;
     setLocating(true);
     setLocateFailed(false);
-    try {
+    await withCleanup(() => withFailureHandler(async () => {
       const result = await captureGpsLocation(warmForegroundLocationClient, undefined, { acceptAccuracyMeters: 10 });
       if (!mounted.current) return;
       if (result.outcome === 'resolved' || result.outcome === 'low_accuracy') {
@@ -270,11 +271,11 @@ export function OnlineMapPicker({
       } else {
         setLocateFailed(true);
       }
-    } catch {
+    }, () => {
       if (mounted.current) setLocateFailed(true);
-    } finally {
+    }), () => {
       if (mounted.current) setLocating(false);
-    }
+    });
   }
 
   function pan(deltaX: number, deltaY: number) {

@@ -31,6 +31,7 @@ import {
 } from '@/features/detection/preprocessing/preprocessImage';
 import type { DetectionResult } from '@/features/detection/types';
 import { useTheme } from '@/hooks/use-theme';
+import { withCleanup, withFailureHandler } from '@/lib/withCleanup';
 
 type Fixture = {
   id: 'healthy' | 'mosaic' | 'rust' | 'smut';
@@ -114,7 +115,7 @@ function ModelDebugScreen() {
     setActiveFixtureId(fixture.id);
     setLastError(null);
 
-    try {
+    await withCleanup(() => withFailureHandler(async () => {
       const resolvedAsset = NativeImage.resolveAssetSource(fixture.asset);
 
       if (!resolvedAsset?.uri) {
@@ -148,16 +149,14 @@ function ModelDebugScreen() {
         rawOutput,
         parity: compareV1QaOutput(fixture.id, rawOutput),
       });
-    } catch (error) {
+    }, (error) => {
       setDebugRun(null);
       setLastError(
         error instanceof Error
           ? `${error.name}: ${error.message}`
           : `Unknown error: ${String(error)}`,
       );
-    } finally {
-      setActiveFixtureId(null);
-    }
+    }), () => setActiveFixtureId(null));
   };
 
   const displayedError =

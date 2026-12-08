@@ -10,6 +10,18 @@ import { usePush } from '@/features/push/providers/PushProvider';
 import { useTheme } from '@/hooks/use-theme';
 import { useOptionalLanguage } from '@/providers/LanguagePreferenceProvider';
 
+async function requestWithBusyState(
+  requestPermission: () => Promise<unknown>,
+  setBusy: (busy: boolean) => void,
+) {
+  setBusy(true);
+  try {
+    await requestPermission();
+  } finally {
+    setBusy(false);
+  }
+}
+
 /**
  * Asks, in context, before the OS prompt. It shows only while the OS has not
  * been asked yet; "Not now" hides it for a week and the OS is never prompted
@@ -29,14 +41,7 @@ export function PushPrimerCard() {
 
   if (!primerVisible) return null;
 
-  const turnOn = async () => {
-    setBusy(true);
-    try {
-      await requestPermission();
-    } finally {
-      setBusy(false);
-    }
-  };
+  const turnOn = () => requestWithBusyState(requestPermission, setBusy);
 
   return (
     <View

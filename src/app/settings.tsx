@@ -22,6 +22,7 @@ import { canReadFarmerNotifications } from '@/features/auth/capabilities';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useSync } from '@/features/sync/hooks/useSync';
 import { useToast } from '@/components/ui/Toast';
+import { withCleanup, withFailureHandler, withSyncFailureHandler } from '@/lib/withCleanup';
 import { useTheme } from '@/hooks/use-theme';
 import { HomeBarangayRow } from '@/features/farmer-care/components/HomeBarangayRow';
 import { countUnsentFarmerInquiries } from '@/features/farmer-care/data/farmerCareRepository';
@@ -138,7 +139,7 @@ export default function SettingsScreen() {
       return;
     }
     setLoggingOut(true);
-    try {
+    await withCleanup(async () => {
       const { localClearFailed, remoteRevocationFailed } = await logout();
       if (localClearFailed) {
         showToast(isFarmer ? copy.logoutIncomplete : 'Logout incomplete', 'error');
@@ -159,19 +160,20 @@ export default function SettingsScreen() {
       } else {
         showToast(isFarmer ? copy.signedOut : 'Signed out', 'info');
       }
-    } finally {
+    }, () => {
       setLoggingOut(false);
       setShowLogoutConfirm(false);
-    }
+    });
   };
 
   const clearCachedData = async () => {
     if (!user || clearingCachedData) {
       return;
     }
+    const owner = user;
     setClearingCachedData(true);
-    try {
-      const result = await clearCachedOfficeDataForOwner(database, user.uuid);
+    await withCleanup(() => withFailureHandler(async () => {
+      const result = await clearCachedOfficeDataForOwner(database, owner.uuid);
       showToast(isFarmer ? copy.cachedCleared : 'Downloaded office data cleared', 'success');
       Alert.alert(
         isFarmer ? copy.cachedCleared : 'Downloaded office data cleared',
@@ -179,11 +181,9 @@ export default function SettingsScreen() {
           ? copy.cachedClearedMessage(result.deletedRows)
           : `${result.deletedRows} downloaded ${result.deletedRows === 1 ? 'item was' : 'items were'} removed. Saved scans, drafts, unsent reports, boundaries and completed visits were kept on this device.`,
       );
-    } catch {
+    }, () => {
       showToast(isFarmer ? copy.cachedClearFailed : 'Could not clear downloaded data', 'error');
-    } finally {
-      setClearingCachedData(false);
-    }
+    }), () => setClearingCachedData(false));
   };
 
   const describeRemovalPreview = (preview: LocalDataRemovalPreview): string => isFarmer
@@ -268,9 +268,10 @@ export default function SettingsScreen() {
     if (!user || clearingLocalData) {
       return;
     }
+    const owner = user;
     setClearingLocalData(true);
-    try {
-      const result = await clearLocalDataForOwner(database, user.uuid, {
+    await withCleanup(() => withFailureHandler(async () => {
+      const result = await clearLocalDataForOwner(database, owner.uuid, {
         expectedPreview,
       });
       if (result.imageCleanupErrors.length > 0) {
@@ -286,7 +287,7 @@ export default function SettingsScreen() {
           ? isFarmer ? copy.removedWithWarnings : 'Your local records were removed, but one or more saved images could not be deleted yet.'
           : isFarmer ? copy.removed : 'Saved scans, drafts, reports, boundaries, visits, and cached account data were removed from this device.',
       );
-    } catch (error: unknown) {
+    }, (error: unknown) => {
       showToast(isFarmer ? copy.removeLocalFailed : 'Could not remove local records', 'error');
       Alert.alert(
         isFarmer ? copy.removeLocalFailed : 'Could not remove local records',
@@ -296,9 +297,7 @@ export default function SettingsScreen() {
             ? error.message
             : 'CaneGuard could not remove all local records. Review the counts and try again.',
       );
-    } finally {
-      setClearingLocalData(false);
-    }
+    }), () => setClearingLocalData(false));
   };
 
   return (
@@ -465,11 +464,9 @@ export default function SettingsScreen() {
                   variant="text"
                   onPress={() => {
                     // Counted from the phone's own copy, so the warning is right even offline.
-                    try {
+                    withSyncFailureHandler(() => {
                       setUnsentRequests(isFarmer && user ? countUnsentFarmerInquiries(database, user.uuid) : 0);
-                    } catch {
-                      setUnsentRequests(0);
-                    }
+                    }, () => setUnsentRequests(0));
                     setShowLogoutConfirm(true);
                   }}
                   accessibilityLabel={isFarmer ? copy.logoutAccessibility : 'Log out of your account'}

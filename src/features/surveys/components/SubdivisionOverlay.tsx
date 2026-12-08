@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Circle, Polygon, Polyline } from 'react-native-svg';
@@ -8,6 +8,7 @@ import { Radius, Spacing, Typography } from '@/constants/theme';
 import type { MapCoordinate } from '@/features/reports/domain/manualMap';
 import type { SubdivisionPiece } from '@/features/surveys/domain/plotSubdivision';
 import { useTheme } from '@/hooks/use-theme';
+import { useStableDragCallbacks } from '@/features/surveys/components/useStableDragCallbacks';
 
 const CUT_HANDLE_SIZE = 44;
 
@@ -24,17 +25,14 @@ interface CutPointHandleProps {
 }
 
 function CutPointHandle(props: CutPointHandleProps) {
-  const latest = useRef(props);
-  useEffect(() => { latest.current = props; });
-  /* eslint-disable react-hooks/refs */
+  const { onBegin, onMove, onEnd } = useStableDragCallbacks(props);
   const gesture = useMemo(() => Gesture.Pan()
     .withTestId(`${props.testID}.drag`)
     .runOnJS(true)
     .minDistance(4)
-    .onBegin(() => latest.current.onDragBegin())
-    .onUpdate((event) => latest.current.onDragMove(event.translationX, event.translationY))
-    .onFinalize(() => latest.current.onDragEnd()), [props.testID]);
-  /* eslint-enable react-hooks/refs */
+    .onBegin(onBegin)
+    .onUpdate((event) => onMove(event.translationX, event.translationY))
+    .onFinalize(onEnd), [props.testID, onBegin, onMove, onEnd]);
 
   return (
     <GestureDetector gesture={gesture}>

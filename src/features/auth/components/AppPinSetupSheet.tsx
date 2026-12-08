@@ -5,6 +5,7 @@ import { StyleSheet, Text } from 'react-native';
 import { SheetScreen } from '@/components/ui/SheetScreen';
 import { TextField } from '@/components/ui/TextField';
 import { useToast } from '@/components/ui/Toast';
+import { withCleanup } from '@/lib/withCleanup';
 import { FARMER_COPY } from '@/constants/copy';
 import { Typography } from '@/constants/theme';
 import { farmerAuthErrorMessage } from '@/features/auth/authErrorCopy';
@@ -68,16 +69,14 @@ export function AppPinSetupSheet() {
     }
     setLocalError(null);
     setPending(true);
-    try {
+    await withCleanup(async () => {
       const saved = await setupAppPin(pin);
       if (saved) {
         showToast(pinCopy.savedToast, 'success');
         setClosed(true);
         router.back();
       }
-    } finally {
-      setPending(false);
-    }
+    }, () => setPending(false));
   };
 
   if (closed) {

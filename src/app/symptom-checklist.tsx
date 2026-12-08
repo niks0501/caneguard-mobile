@@ -37,6 +37,7 @@ import { getInferenceErrorMessage } from '@/features/detection/model/inferenceEr
 import { getQualityWarningMessage } from '@/features/detection/validation/assessImageQuality';
 import { returnToTab } from '@/features/navigation/returnToTab';
 import { useTheme } from '@/hooks/use-theme';
+import { withCleanup } from '@/lib/withCleanup';
 import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
 
 export default function SymptomChecklistScreen() {
@@ -128,7 +129,7 @@ export default function SymptomChecklistScreen() {
     const startingOwner = draft.ownerIdentity;
     setReplacing(true);
     setReplacementNotice(null);
-    try {
+    await withCleanup(async () => {
       const outcome = await pickScanImage(sourceType, {
         followUpOf: state.followUpOf ?? null,
       });
@@ -144,11 +145,11 @@ export default function SymptomChecklistScreen() {
       } else if (outcome.kind === 'error') {
         setReplacementNotice(outcome.message);
       }
-    } finally {
+    }, () => {
       if (isMounted.current) {
         setReplacing(false);
       }
-    }
+    });
   };
 
   // A rejected photo can never pass, so there is no draft to keep: Go to Home
@@ -384,7 +385,7 @@ export default function SymptomChecklistScreen() {
                   {isFarmer ? fc.notSugarcaneTip : GUARD_COPY.rejectedTip}
                 </Text>
                 <Text style={[styles.helperText, { color: theme.textSecondary }]}>
-                  {isFarmer ? fc.notSugarcaneHint : GUARD_COPY.useAnywayHint}
+                  {isFarmer ? fc.notSugarcaneHint : GUARD_COPY.proceedAnywayHint}
                 </Text>
                 <AppButton
                   testID="scan.use-anyway"
@@ -392,7 +393,7 @@ export default function SymptomChecklistScreen() {
                   onPress={() => dispatch({ type: 'OVERRIDE_GUARD' })}
                   leadingIcon="check"
                   accessibilityLabel={isFarmer ? fc.notSugarcaneUseAnyway : 'Use this photo anyway'}>
-                  {isFarmer ? fc.notSugarcaneUseAnyway : GUARD_COPY.useAnyway}
+                  {isFarmer ? fc.notSugarcaneUseAnyway : GUARD_COPY.proceedAnyway}
                 </AppButton>
                 <AppButton
                   testID="scan.retake-camera"
@@ -450,15 +451,15 @@ export default function SymptomChecklistScreen() {
                       {isFarmer ? fc.failedHint : SCAN_CHECK_COPY.failedHint}
                     </Text>
                     <Text style={[styles.helperText, { color: theme.textSecondary }]}>
-                      {isFarmer ? farmer.useAnywayHint : SCAN_CHECK_COPY.useAnywayHint}
+                      {isFarmer ? farmer.proceedAnywayHint : SCAN_CHECK_COPY.proceedAnywayHint}
                     </Text>
                     <AppButton
                       testID="scan.use-photo-anyway"
                       disabled={replacing || isChecking}
                       onPress={() => dispatch({ type: 'OVERRIDE_QUALITY' })}
                       leadingIcon="check"
-                      accessibilityLabel={isFarmer ? farmer.useAnyway : SCAN_CHECK_COPY.useAnyway}>
-                      {isFarmer ? farmer.useAnyway : SCAN_CHECK_COPY.useAnyway}
+                      accessibilityLabel={isFarmer ? farmer.proceedAnyway : SCAN_CHECK_COPY.proceedAnyway}>
+                      {isFarmer ? farmer.proceedAnyway : SCAN_CHECK_COPY.proceedAnyway}
                     </AppButton>
                   </>
                 )}

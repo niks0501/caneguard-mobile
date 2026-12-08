@@ -18,7 +18,7 @@ function createSQLiteMock(foreignKeys = 1) {
 }
 
 describe('database initialization', () => {
-  it('opens the stable database and enables foreign keys', () => {
+  it('opens the stable database with WAL and foreign keys, as required by the performance plan', () => {
     const sqlite = createSQLiteMock();
     mockOpenDatabaseSync.mockReturnValue(
       sqlite as unknown as ReturnType<typeof openDatabaseSync>,
@@ -27,6 +27,7 @@ describe('database initialization', () => {
     const resources = createCaneGuardDatabaseResources();
 
     expect(mockOpenDatabaseSync).toHaveBeenCalledWith('caneguard.db');
+    expect(sqlite.execSync).toHaveBeenCalledWith('PRAGMA journal_mode = WAL');
     expect(sqlite.execSync).toHaveBeenCalledWith('PRAGMA foreign_keys = ON');
     expect(resources.sqlite).toBe(sqlite);
   });

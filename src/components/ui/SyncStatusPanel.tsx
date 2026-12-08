@@ -19,6 +19,7 @@ import {
 } from '@/features/sync/utils/syncStatusCopy';
 import { useTheme } from '@/hooks/use-theme';
 import { formatDateTime } from '@/lib/formatters';
+import { withFailureHandler } from '@/lib/withCleanup';
 
 export function SyncStatusPanel({ showAction = true }: { showAction?: boolean } = {}) {
   const theme = useTheme();
@@ -51,8 +52,8 @@ export function SyncStatusPanel({ showAction = true }: { showAction?: boolean } 
     sync.pendingAnswersCount,
   );
 
-  const runSend = async (send: () => Promise<SyncBatchResult | null>) => {
-    try {
+  const runSend = (send: () => Promise<SyncBatchResult | null>) =>
+    withFailureHandler(async () => {
       const result = await send();
       const outcome = getBatchSendOutcome(
         result,
@@ -67,10 +68,9 @@ export function SyncStatusPanel({ showAction = true }: { showAction?: boolean } 
             ? 'info'
             : 'error',
       );
-    } catch {
+    }, () => {
       showToast('Could not send — will try again', 'error');
-    }
-  };
+    });
   const handleManualSync = () => runSend(() => sync.syncNow('manual'));
   const handleSendAllAgain = () => runSend(() => sync.sendAllAgain());
   const apiUnavailable = isServerUnavailable(sync.apiReachability, undefined, sync.isOnline);

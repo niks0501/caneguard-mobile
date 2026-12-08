@@ -18,6 +18,7 @@ import {
 } from '@/features/farmer-care/data/farmerCareRepository';
 import { useFarmerCare, useInquiryPhoto } from '@/features/farmer-care/hooks/useFarmerCare';
 import { useTheme } from '@/hooks/use-theme';
+import { withSyncCleanup } from '@/lib/withCleanup';
 import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
 
 /**
@@ -65,20 +66,20 @@ export function FarmerInquiryPhotoAttach({
     const add = async () => {
       setBusy(true);
       setSaveFailed(false);
-      try {
-        enqueueFarmerInquiryPhoto(database, {
-          id: randomUUID(),
-          ownerIdentity,
-          inquiryId: inquiry.id,
-          scanRecordId: scanId,
-          createdAt: new Date().toISOString(),
-        });
-        void syncNow();
-      } catch {
-        setSaveFailed(true);
-      } finally {
-        setBusy(false);
-      }
+      withSyncCleanup(() => {
+        try {
+          enqueueFarmerInquiryPhoto(database, {
+            id: randomUUID(),
+            ownerIdentity,
+            inquiryId: inquiry.id,
+            scanRecordId: scanId,
+            createdAt: new Date().toISOString(),
+          });
+          void syncNow();
+        } catch {
+          setSaveFailed(true);
+        }
+      }, () => setBusy(false));
     };
     return (
       <View style={styles.block} testID="farmer-care.photo">

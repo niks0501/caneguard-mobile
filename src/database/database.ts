@@ -4,6 +4,7 @@ import {
   type SQLiteDatabase,
 } from 'expo-sqlite';
 
+import { configureDatabaseJournal } from '@/database/journal';
 import { StorageError, toStorageError } from '@/database/errors';
 import * as schema from '@/database/schema';
 
@@ -25,6 +26,7 @@ export function createCaneGuardDatabaseResources(): CaneGuardDatabaseResources {
 
   try {
     sqlite = openDatabaseSync(CANEGUARD_DATABASE_FILENAME);
+    configureDatabaseJournal(sqlite);
     sqlite.execSync('PRAGMA foreign_keys = ON');
 
     const foreignKeyState = sqlite.getFirstSync<{ foreign_keys: number }>(

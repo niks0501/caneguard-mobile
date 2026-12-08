@@ -2,6 +2,7 @@ import * as Device from 'expo-device';
 import { unregisterPushForLogout } from '@/features/push/services/pushRegistration';
 import { AppState } from 'react-native';
 import type { PropsWithChildren } from 'react';
+import { withCleanup, withFailureHandler } from '@/lib/withCleanup';
 import {
   createContext,
   useCallback,
@@ -620,7 +621,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
 
     const holder: { current: Promise<SessionVerificationStatus> | null } = { current: null };
     const operation = (async (): Promise<SessionVerificationStatus> => {
-      try {
+      return withCleanup(() => withFailureHandler(async () => {
         const user = await verifyMobileSession(activeSession.token);
         const serverNowMs = readServerTimeSample();
         if (!isCurrent()) {
@@ -633,7 +634,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
         setErrorMessage(null);
         void refreshPersistedSessionSilently(verified);
         return 'verified';
-      } catch (error: unknown) {
+      }, async (error: unknown) => {
         if (!isCurrent()) {
           return sessionVerificationRef.current;
         }
@@ -664,11 +665,11 @@ export function AuthProvider({ children }: PropsWithChildren) {
         sessionVerificationRef.current = 'unavailable';
         setSessionVerification('unavailable');
         return 'unavailable';
-      } finally {
+      }), () => {
         if (verificationRetryRef.current === holder.current) {
           verificationRetryRef.current = null;
         }
-      }
+      });
     })();
 
     holder.current = operation;
@@ -898,7 +899,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       setErrorMessage(null);
       setSessionVerification('pending');
       let issuedSession: MobileSession | null = null;
-      try {
+      return withFailureHandler(async () => {
         const deviceId = await getOrCreateMobileDeviceId();
         issuedSession = await loginMobile({
           deviceId,
@@ -990,7 +991,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
         setStatus('authenticated');
         setSessionVerification(acceptance.verified ? 'verified' : 'unavailable');
         return true;
-      } catch (error: unknown) {
+      }, (error: unknown) => {
         if (issuedSession && isAuthoritativeSessionRejection(error)) {
           void logoutMobile(issuedSession.token).catch(() => undefined);
         }
@@ -1005,7 +1006,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
         setStatus('unauthenticated');
         setSessionVerification('idle');
         return false;
-      }
+      });
     },
     [acceptTokenSession, persistSession, setCurrentSession],
   );
@@ -1021,7 +1022,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       const generation = verificationGeneration.current;
       setBiometricLoading(true);
       setErrorMessage(null);
-      try {
+      return withCleanup(() => withFailureHandler(async () => {
         const mode = await readLockMode();
         if (mode !== 'device') {
           setErrorMessage('Protected unlock is not set up. Sign in with your password.');
@@ -1059,7 +1060,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
           storedResult.session,
           () => generation === verificationGeneration.current,
         );
-      } catch (error: unknown) {
+      }, async (error: unknown) => {
         if (isStoredSessionExpiredError(error)) {
           await clearMobileSession().catch(() => undefined);
           setBiometricEnabled(false);
@@ -1084,9 +1085,9 @@ export function AuthProvider({ children }: PropsWithChildren) {
           setErrorMessage('Device unlock is unavailable. Sign in with your password.');
         }
         return false;
-      } finally {
+      }), () => {
         setBiometricLoading(false);
-      }
+      });
     })();
 
     biometricUnlockRef.current = operation;
@@ -1118,7 +1119,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       const generation = verificationGeneration.current;
       setBiometricLoading(true);
       setErrorMessage(null);
-      try {
+      return withCleanup(() => withFailureHandler(async () => {
         const result = await verifyAppPin(pin);
         if (!result.success) {
           if (result.code === 'LOCKED_OUT') {
@@ -1155,7 +1156,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
           storedResult.session,
           () => generation === verificationGeneration.current,
         );
-      } catch (error: unknown) {
+      }, async (error: unknown) => {
         if (isStoredSessionExpiredError(error)) {
           await clearLocalSession('Your session expired. Sign in to resume pending uploads.');
           if (error.token) {
@@ -1165,9 +1166,9 @@ export function AuthProvider({ children }: PropsWithChildren) {
           setErrorMessage('Could not unlock with Quick PIN. Sign in with your password.');
         }
         return false;
-      } finally {
+      }), () => {
         setBiometricLoading(false);
-      }
+      });
     },
     [
       clearLocalSession,
@@ -1186,7 +1187,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       }
       setBiometricLoading(true);
       setErrorMessage(null);
-      try {
+      return withCleanup(() => withFailureHandler(async () => {
         await saveAppPin(pin, activeSession.user.uuid);
         await persistLockMode(activeSession, 'app-pin');
         setLocalLockMode('app-pin');
@@ -1196,16 +1197,16 @@ export function AuthProvider({ children }: PropsWithChildren) {
         setNeedsInitialPinSetup(false);
         setErrorMessage(null);
         return true;
-      } catch (error: unknown) {
+      }, async (error: unknown) => {
         setErrorMessage(
           error instanceof Error
             ? error.message
             : 'CaneGuard could not save your Quick PIN. Try again.',
         );
         return false;
-      } finally {
+      }), () => {
         setBiometricLoading(false);
-      }
+      });
     },
     [persistLockMode],
   );
@@ -1224,7 +1225,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       }
       setBiometricLoading(true);
       setErrorMessage(null);
-      try {
+      return withCleanup(() => withFailureHandler(async () => {
         const unlock = await authenticateWithDeviceCredential();
         if (!unlock.success) {
           setErrorMessage(unlock.message);
@@ -1241,14 +1242,14 @@ export function AuthProvider({ children }: PropsWithChildren) {
         setNeedsInitialPinSetup(false);
         setErrorMessage(null);
         return true;
-      } catch {
+      }, async () => {
         setErrorMessage(
           'Device unlock could not be enabled. Your password session is still active.',
         );
         return false;
-      } finally {
+      }), () => {
         setBiometricLoading(false);
-      }
+      });
     })();
 
     biometricEnableRef.current = operation;
@@ -1279,7 +1280,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
     }
     setBiometricLoading(true);
     setErrorMessage(null);
-    try {
+    return withCleanup(() => withFailureHandler(async () => {
       if (
         localLockModeRef.current === 'device' &&
         biometricCapabilityRef.current?.status === 'available'
@@ -1302,12 +1303,12 @@ export function AuthProvider({ children }: PropsWithChildren) {
       setNeedsInitialPinSetup(false);
       setErrorMessage(null);
       return true;
-    } catch {
+    }, async () => {
       setErrorMessage('CaneGuard could not update app lock right now. Try again.');
       return false;
-    } finally {
+    }), () => {
       setBiometricLoading(false);
-    }
+    });
   }, [persistLockMode]);
 
   const dismissInitialPinSetup = useCallback(() => {
@@ -1373,7 +1374,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
         setErrorMessage('Sign in again before disabling device unlock.');
         return false;
       }
-      try {
+      return withFailureHandler(async () => {
         await disableBiometricApi(activeSession.token, currentPassword);
         let remoteRevocationFailed = false;
         try {
@@ -1388,14 +1389,14 @@ export function AuthProvider({ children }: PropsWithChildren) {
           );
         }
         return cleared;
-      } catch (error: unknown) {
+      }, async (error: unknown) => {
         if (isAuthoritativeSessionRejection(error)) {
           await markSessionExpired();
         } else {
           setErrorMessage(getAuthErrorMessage(error));
         }
         return false;
-      }
+      });
     },
     [clearSessionAfterRemoteRevocation, markSessionExpired],
   );
@@ -1408,7 +1409,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
         setErrorMessage('Sign in again before enrolling this installation.');
         return false;
       }
-      try {
+      return withFailureHandler(async () => {
         const deviceId = await getOrCreateMobileDeviceId();
         const enrolledSession = await enrollMobileDeviceApi(activeSession.token, {
           currentPassword,
@@ -1417,30 +1418,30 @@ export function AuthProvider({ children }: PropsWithChildren) {
         });
         const acceptance = await acceptTokenSession(enrolledSession);
         const nextSession = acceptance.session;
-        try {
+        await withFailureHandler(async () => {
           await persistSession(nextSession, localLockModeRef.current);
           setHasPersistedSession(true);
-        } catch {
+        }, async () => {
           await clearLocalSession(null);
           void logoutMobile(nextSession.token).catch(() => undefined);
           throw new MobileAuthError(
             'INVALID_RESPONSE',
             'Secure session storage is unavailable. Device enrollment was cancelled.',
           );
-        }
+        });
         setCurrentSession(nextSession);
         setStatus('authenticated');
         setSessionVerification(acceptance.verified ? 'verified' : 'unavailable');
         setErrorMessage(null);
         return true;
-      } catch (error: unknown) {
+      }, async (error: unknown) => {
         if (isAuthoritativeSessionRejection(error)) {
           await markSessionExpired();
         } else {
           setErrorMessage(getAuthErrorMessage(error));
         }
         return false;
-      }
+      });
     },
     [
       acceptTokenSession,

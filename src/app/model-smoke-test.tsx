@@ -21,6 +21,7 @@ import {
 } from '@/features/detection/model/useCaneGuardModel';
 import { preprocessImage } from '@/features/detection/preprocessing/preprocessImage';
 import { useTheme } from '@/hooks/use-theme';
+import { withFailureHandler } from '@/lib/withCleanup';
 
 const V1_CONTRACT = MODEL_CONTRACTS.v1;
 const HEALTHY_FIXTURE = require('../../dev-assets/model-fixtures/v1-healthy.jpg') as number;
@@ -66,8 +67,7 @@ function DevelopmentModelSmokeTestScreen() {
 
     let cancelled = false;
 
-    const runHealthyFixture = async () => {
-      try {
+    const runHealthyFixture = () => withFailureHandler(async () => {
         const resolvedAsset = NativeImage.resolveAssetSource(HEALTHY_FIXTURE);
         if (!resolvedAsset?.uri) {
           throw new Error('The V1 healthy QA fixture did not resolve to a local URI.');
@@ -101,15 +101,14 @@ function DevelopmentModelSmokeTestScreen() {
           expectedTop1Class: parity.expectedTop1Class,
           scoreDeltas: parity.scoreDeltas,
         });
-      } catch (error) {
+      }, (error) => {
         if (!cancelled) {
           setVerification({
             state: 'error',
             message: error instanceof Error ? error.message : String(error),
           });
         }
-      }
-    };
+      });
 
     void runHealthyFixture();
 

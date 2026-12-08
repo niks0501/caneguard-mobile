@@ -19,6 +19,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { DisclosureSection } from '@/components/ui/DisclosureSection';
 import { Row } from '@/components/ui/Row';
 import { useToast } from '@/components/ui/Toast';
+import { withCleanup, withFailureHandler } from '@/lib/withCleanup';
 import { DECISION_SUPPORT_DISCLAIMER } from '@/constants/copy';
 import {
   getResultLabel,
@@ -122,10 +123,11 @@ export default function RecordDetailsScreen() {
     if (!fieldReport.data || retrying) {
       return;
     }
+    const selectedReport = fieldReport.data;
     setRetrying(true);
     setRetryError(null);
-    try {
-      const targetReportId = fieldReport.data.id;
+    await withCleanup(() => withFailureHandler(async () => {
+      const targetReportId = selectedReport.id;
       const result = await sync.retryReport(targetReportId);
       await fieldReport.refresh();
       // Only a report the office accepted is "Sent to office"; a null result
@@ -146,7 +148,7 @@ export default function RecordDetailsScreen() {
             ? 'info'
             : 'error',
       );
-    } catch (error: unknown) {
+    }, (error: unknown) => {
       setRetryError(
         getStorageErrorMessage(
           toStorageError(
@@ -157,9 +159,7 @@ export default function RecordDetailsScreen() {
         ),
       );
       showToast('Could not send — will try again', 'error');
-    } finally {
-      setRetrying(false);
-    }
+    }), () => setRetrying(false));
   };
 
   const confirmDelete = () => {

@@ -12,6 +12,7 @@ import { updateFarmerProfile } from '@/features/farmer-care/api/farmerCareApi';
 
 import { FARMER_COPY, type FarmerCopyBlock, type FarmerLanguage } from '@/constants/copy';
 import { useAuth } from '@/features/auth/hooks/useAuth';
+import { withCleanup, withFailureHandler } from '@/lib/withCleanup';
 
 export type { FarmerLanguage };
 
@@ -51,19 +52,19 @@ export function LanguagePreferenceProvider({ children }: PropsWithChildren) {
     let isMounted = true;
 
     async function restoreLanguagePreference() {
-      try {
+      await withCleanup(() => withFailureHandler(async () => {
         const storedLanguage = await AsyncStorage.getItem(LANGUAGE_STORAGE_KEY);
 
         if (isMounted && !hasSelectedLanguage.current && isFarmerLanguage(storedLanguage)) {
           setPreferredLanguage(storedLanguage);
         }
-      } catch (error: unknown) {
+      }, (error: unknown) => {
         console.warn('Unable to restore the saved language preference.', error);
-      } finally {
+      }), () => {
         if (isMounted) {
           setIsHydrated(true);
         }
-      }
+      });
     }
 
     void restoreLanguagePreference();
@@ -78,8 +79,7 @@ export function LanguagePreferenceProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     if (user?.role !== 'farmer' || !ownerUuid || !token) return;
     let cancelled = false;
-    void (async () => {
-      try {
+    void withFailureHandler(async () => {
         const raw = await AsyncStorage.getItem(LANGUAGE_PENDING_SYNC_KEY);
         const pending = raw ? (JSON.parse(raw) as { owner?: unknown; language?: unknown }) : null;
         if (!pending || pending.owner !== ownerUuid || typeof pending.language !== 'string' || !isFarmerLanguage(pending.language)) return;
@@ -88,10 +88,9 @@ export function LanguagePreferenceProvider({ children }: PropsWithChildren) {
         if ((await AsyncStorage.getItem(LANGUAGE_PENDING_SYNC_KEY)) === raw) {
           await AsyncStorage.removeItem(LANGUAGE_PENDING_SYNC_KEY);
         }
-      } catch (error: unknown) {
-        if (!cancelled) console.warn('Unable to sync the language preference yet.', error);
-      }
-    })();
+    }, (error: unknown) => {
+      if (!cancelled) console.warn('Unable to sync the language preference yet.', error);
+    });
     return () => {
       cancelled = true;
     };

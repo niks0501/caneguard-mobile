@@ -195,7 +195,7 @@ export default function LoginScreen() {
                       testID="auth.app-pin-use-password"
                       variant="text"
                       onPress={() => setShowPasswordForm(true)}>
-                      {pinCopy.usePasswordInstead}
+                      {pinCopy.passwordInstead}
                     </AppButton>
                   </View>
                 </>

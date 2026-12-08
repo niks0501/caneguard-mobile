@@ -5,6 +5,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { SheetScreen } from '@/components/ui/SheetScreen';
 import { TextField } from '@/components/ui/TextField';
 import { useToast } from '@/components/ui/Toast';
+import { withCleanup } from '@/lib/withCleanup';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import {
   PASSWORD_MAX_LENGTH,
@@ -54,7 +55,7 @@ export function ChangePasswordSheet() {
     setShowConfirm(false);
     setPending(true);
     setAttempted(true);
-    try {
+    await withCleanup(async () => {
       const changed = await changePassword({
         currentPassword,
         password: newPassword,
@@ -64,9 +65,7 @@ export function ChangePasswordSheet() {
         showToast(isFarmer ? passwordCopy.toast : 'Password updated', 'success');
         router.replace('/login');
       }
-    } finally {
-      setPending(false);
-    }
+    }, () => setPending(false));
   };
 
   if (closed) {

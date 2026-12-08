@@ -7,6 +7,10 @@ export function formatScaleDistance(meters: number): string {
   return meters >= 1000 ? MAP_OVERLAY_COPY.kilometers(meters / 1000) : MAP_OVERLAY_COPY.meters(meters);
 }
 
+function scaleBarWidth(width: number): number {
+  return Math.max(1, Math.round(width));
+}
+
 /** Round-number ground distance for the current latitude and zoom. Never takes touches. */
 export function MapScaleBar({
   latitude,
@@ -31,7 +35,7 @@ export function MapScaleBar({
       style={[styles.box, { backgroundColor }, style]}
     >
       <Text style={[styles.label, { color }]}>{label}</Text>
-      <View testID="map.scale-bar.line" style={[styles.line, { borderColor: color, width: Math.max(1, Math.round(bar.widthPx)) }]} />
+      <View testID="map.scale-bar.line" style={[styles.line, { borderColor: color, width: scaleBarWidth(bar.widthPx) }]} />
     </View>
   );
 }

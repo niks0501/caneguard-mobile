@@ -130,7 +130,7 @@ describe('useFarmerCare & useHomeBarangay', () => {
     expect(await readHomeBarangay(FARMER_A)).toEqual({ barangay: null, pushPending: false });
   });
 
-  it('does not trigger the 10-minute cooldown when advisory download fails (CG-04)', async () => {
+  it('refreshes advisories again after both failed and successful downloads', async () => {
     let careRef!: ReturnType<typeof useFarmerCare>;
     function Harness() {
       careRef = useFarmerCare();
@@ -159,11 +159,11 @@ describe('useFarmerCare & useHomeBarangay', () => {
     });
     expect(syncFarmerCare).toHaveBeenNthCalledWith(2, expect.objectContaining({ refreshAdvisories: true }));
 
-    // After a successful download, the 10-minute cooldown applies to normal refreshes unless forced.
+    // A successful download must not block newly published guidance within ten minutes.
     await act(async () => {
       await careRef.syncNow({ refreshAdvisories: true });
     });
-    expect(syncFarmerCare).toHaveBeenNthCalledWith(3, expect.objectContaining({ refreshAdvisories: false }));
+    expect(jest.mocked(syncFarmerCare).mock.calls[2][0].refreshAdvisories).toBe(true);
 
     await act(async () => {
       await careRef.syncNow({ refreshAdvisories: true, forceAdvisories: true });

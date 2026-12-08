@@ -14,8 +14,7 @@ import { useLanguagePreference } from '@/providers/LanguagePreferenceProvider';
 
 /**
  * Home, farmer only: guidance the office published for the farmer's barangay,
- * readable offline, or a gentle prompt to set the barangay. Shows nothing
- * when there is nothing to say, so an empty office never nags.
+ * readable offline, or an empty state with a way to check for new guidance.
  */
 export function FarmerAdvisoryCard() {
   const theme = useTheme();
@@ -30,6 +29,15 @@ export function FarmerAdvisoryCard() {
   if (!isFarmer || !home.loaded) return null;
 
   if (advisories.length === 0) {
+    const refresh = (
+      <AppButton
+        testID="farmer-care.advisories.refresh"
+        variant="secondary"
+        busy={refreshingAdvisories}
+        onPress={() => void syncNow({ refreshAdvisories: true, forceAdvisories: true })}>
+        {refreshingAdvisories ? copy.refreshing : copy.refresh}
+      </AppButton>
+    );
     if (home.unsupported) {
       return (
         <View
@@ -39,20 +47,24 @@ export function FarmerAdvisoryCard() {
           <AppButton variant="secondary" onPress={() => router.push('/settings')}>
             {copy.unsupportedBarangayAction}
           </AppButton>
+          {refresh}
         </View>
       );
     }
     if (home.barangay) {
-      return pushOff ? (
+      return (
         <View
-          testID="farmer-care.advisories.push-off"
+          testID={pushOff ? 'farmer-care.advisories.push-off' : 'farmer-care.advisories.empty'}
           style={[styles.card, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}>
-          <Text style={[styles.body, { color: theme.textSecondary }]}>{copy.pushOffEmpty}</Text>
-          <AppButton variant="secondary" onPress={() => router.push('/notification-settings' as never)}>
-            {copy.pushOffAction}
-          </AppButton>
+          <Text style={[styles.body, { color: theme.textSecondary }]}>{pushOff ? copy.pushOffEmpty : copy.empty}</Text>
+          {pushOff ? (
+            <AppButton variant="secondary" onPress={() => router.push('/notification-settings' as never)}>
+              {copy.pushOffAction}
+            </AppButton>
+          ) : null}
+          {refresh}
         </View>
-      ) : null;
+      );
     }
     return (
       <View
@@ -62,6 +74,7 @@ export function FarmerAdvisoryCard() {
         <AppButton variant="secondary" onPress={() => router.push('/settings')}>
           {copy.setBarangayAction}
         </AppButton>
+        {refresh}
       </View>
     );
   }

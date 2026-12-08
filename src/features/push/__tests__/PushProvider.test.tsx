@@ -11,8 +11,10 @@ const ID = '3f2b8c1e-7a4d-4c55-9a10-0b1e2d3c4f5a';
 let mockAuth: { session: unknown; status: string; user: unknown };
 let mockDatabase: object;
 const mockRefresh = jest.fn(async () => true);
+const mockSyncNow = jest.fn(async () => null);
 
 jest.mock('@/features/auth/hooks/useAuth', () => ({ useAuth: () => mockAuth }));
+jest.mock('@/features/farmer-care/hooks/useFarmerCare', () => ({ useFarmerCare: () => ({ syncNow: mockSyncNow }) }));
 jest.mock('@/database/DatabaseProvider', () => ({
   EMPTY_DATABASE: {},
   useCaneGuardDatabase: () => mockDatabase,
@@ -105,6 +107,17 @@ describe('PushProvider taps', () => {
     await act(async () => listener(response('n5', { kind: 'summary', category: 'update' })));
     await act(async () => listener(response('n5', { kind: 'summary', category: 'update' })));
     expect(routePushTap).toHaveBeenCalledTimes(1);
+  });
+
+  it('routes a received CAW-126 broadcast and provides advisory refresh', async () => {
+    mockAuth = { ...AUTHED, user: { ...SESSION.user, role: 'farmer' } };
+    await mount();
+    const listener = (Notifications.addNotificationReceivedListener as jest.Mock).mock.calls[0][0];
+    await act(async () => listener(response('broadcast', { kind: 'single', type: 'farmer_broadcast', notification_id: ID }).notification));
+    expect(routePushTap).toHaveBeenCalledWith({ kind: 'broadcast', notificationId: ID }, expect.anything());
+    const deps = (routePushTap as jest.Mock).mock.calls[0][1];
+    await deps.refreshAdvisories();
+    expect(mockSyncNow).toHaveBeenCalledWith({ refreshAdvisories: true, forceAdvisories: true });
   });
 
   it('refreshes the inbox when a push arrives in the foreground', async () => {

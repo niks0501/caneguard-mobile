@@ -18,10 +18,11 @@ export interface PushTapDeps {
   notifyNotOnPhone: () => void;
   /** Pulls the newest inbox so the tapped item is on the phone; failures are ignored. */
   refresh: () => Promise<unknown>;
+  refreshAdvisories: () => Promise<unknown>;
   resolveDestination: (notification: MobileNotification) => Promise<NotificationDestination>;
 }
 
-export type PushTapResult = 'item' | 'updates' | 'updates-not-on-phone';
+export type PushTapResult = 'item' | 'updates' | 'updates-not-on-phone' | 'home' | 'ignored';
 
 function openUpdates(deps: PushTapDeps, filter: 'all' | 'todo' | 'advisories'): void {
   deps.navigate(
@@ -37,6 +38,12 @@ function openUpdates(deps: PushTapDeps, filter: 'all' | 'todo' | 'advisories'): 
  * inbox cache or the server, never from ids inside the push.
  */
 export async function routePushTap(payload: PushPayload, deps: PushTapDeps): Promise<PushTapResult> {
+  if (payload.kind === 'broadcast') {
+    if (deps.audience !== 'farmer') return 'ignored';
+    void deps.refreshAdvisories().catch(() => undefined);
+    deps.navigate({ pathname: '/home' });
+    return 'home';
+  }
   if (payload.kind !== 'single') {
     // A group or summary has no single case. Refresh so the list is current on arrival.
     void deps.refresh().catch(() => undefined);

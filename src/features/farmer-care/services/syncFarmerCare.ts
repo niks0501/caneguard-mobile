@@ -168,14 +168,14 @@ export async function syncFarmerCare(options: SyncFarmerCareOptions): Promise<Sy
         });
       } catch (error: unknown) {
         const code = error instanceof SyncError ? error.code : 'INVALID_LOCAL_RECORD';
-        markFarmerInquiryFailed(database, ownerIdentity, candidate.id, code, attemptedAt);
+        markFarmerInquiryFailed(database, ownerIdentity, candidate.id, code, attemptedAt, attemptedAt);
         result.failed += 1;
         continue;
       }
 
       try {
         const remote = await api.submit(submission, token);
-        markFarmerInquirySent(database, ownerIdentity, candidate.id, remote, new Date(now()).toISOString());
+        markFarmerInquirySent(database, ownerIdentity, candidate.id, remote, new Date(now()).toISOString(), attemptedAt);
         result.sent += 1;
       } catch (error: unknown) {
         const at = new Date(now()).toISOString();
@@ -188,6 +188,7 @@ export async function syncFarmerCare(options: SyncFarmerCareOptions): Promise<Sy
             candidate.id,
             { remoteId: openUuid, status: 'new', replies: [] },
             at,
+            attemptedAt,
           );
           result.sent += 1;
           continue;
@@ -195,7 +196,7 @@ export async function syncFarmerCare(options: SyncFarmerCareOptions): Promise<Sy
         const limit = error instanceof ApiHttpError && error.status === 429 ? readInquiryLimit(error.body) : null;
         if (limit) {
           // An explicit cap, not a signal problem: say so, and hold only inquiries (guidance still downloads).
-          markFarmerInquiryWaiting(database, ownerIdentity, candidate.id, INQUIRY_LIMIT_CODE, at);
+          markFarmerInquiryWaiting(database, ownerIdentity, candidate.id, INQUIRY_LIMIT_CODE, at, attemptedAt);
           result.waiting += 1;
           result.inquiryLimited = true;
           const waitMs = limit.retryAfterMs ?? (error instanceof ApiHttpError ? error.retryAfterMs : null);
@@ -205,7 +206,7 @@ export async function syncFarmerCare(options: SyncFarmerCareOptions): Promise<Sy
         }
         const syncError = toSyncError(error, { endpoint: 'report' });
         if (isLater(syncError)) {
-          markFarmerInquiryWaiting(database, ownerIdentity, candidate.id, syncError.code, at);
+          markFarmerInquiryWaiting(database, ownerIdentity, candidate.id, syncError.code, at, attemptedAt);
           result.waiting += 1;
           if (syncError.retryAfterMs) {
             inquiryHoldsUntilMs.set(ownerIdentity, now() + jitter(syncError.retryAfterMs));
@@ -216,7 +217,7 @@ export async function syncFarmerCare(options: SyncFarmerCareOptions): Promise<Sy
             globalStopped = true;
           }
         } else {
-          markFarmerInquiryFailed(database, ownerIdentity, candidate.id, syncError.code, at);
+          markFarmerInquiryFailed(database, ownerIdentity, candidate.id, syncError.code, at, attemptedAt);
           result.failed += 1;
         }
       }

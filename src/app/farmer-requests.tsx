@@ -8,6 +8,7 @@ import { BrandedScreenHeader } from '@/components/ui/BrandedScreenHeader';
 import { Layout, Radius, Spacing, Typography } from '@/constants/theme';
 import { useCaneGuardDatabase } from '@/database/DatabaseProvider';
 import { useAuth } from '@/features/auth/hooks/useAuth';
+import { FarmerGraceSignInButton } from '@/features/auth/components/FarmerGraceSignInButton';
 import { fetchFarmerInquiries, fetchFarmerInquiry } from '@/features/farmer-care/api/farmerCareApi';
 import { inquiryReadIsCurrent } from '@/features/farmer-care/services/inquiryReadGeneration';
 import { FarmerInquiryTracker } from '@/features/farmer-care/components/FarmerInquiryTracker';
@@ -25,13 +26,13 @@ export default function FarmerRequestsScreen() {
   const params = useLocalSearchParams<{ id?: string | string[] }>();
   const id = Array.isArray(params.id) ? params.id[0] : params.id;
   const database = useCaneGuardDatabase();
-  const { session } = useAuth();
+  const { session, farmerOfflineGrace } = useAuth();
   const { inquiries, isFarmer, ownerIdentity } = useFarmerCare();
   const inquiry = inquiries.find((item) => item.remoteId === id || item.id === id);
   const remoteId = inquiry ? inquiry.remoteId : id;
   const [attempt, setAttempt] = useState(0);
   const [completed, setCompleted] = useState<{ key: string; ok: boolean } | null>(null);
-  const requestKey = isFarmer && ownerIdentity && session?.token
+  const requestKey = !farmerOfflineGrace && isFarmer && ownerIdentity && session?.token
     ? `${ownerIdentity}:${remoteId ?? 'list'}:${attempt}` : null;
   const loading = requestKey !== null && completed?.key !== requestKey;
   const failed = requestKey !== null && completed?.key === requestKey && !completed.ok;
@@ -54,7 +55,12 @@ export default function FarmerRequestsScreen() {
     <SafeAreaView edges={['top', 'bottom']} style={[styles.safe, { backgroundColor: theme.background }]}>
       <BrandedScreenHeader title={copy.care.requests.title} />
       <ScrollView contentContainerStyle={styles.content}>
-        {id ? (
+        {farmerOfflineGrace ? (
+          <View style={styles.state}>
+            <Text style={{ color: theme.text }}>{copy.offlineStatus.needsSignIn}</Text>
+            <FarmerGraceSignInButton copy={copy.offlineStatus} />
+          </View>
+        ) : id ? (
           <>
             {inquiry ? <FarmerInquiryTracker inquiry={inquiry} /> : (
               <View style={styles.state}>

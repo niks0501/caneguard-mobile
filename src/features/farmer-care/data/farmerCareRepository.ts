@@ -266,9 +266,10 @@ export function markFarmerInquirySent(
   id: string,
   remote: { remoteId: string; status: string; replies: FarmerInquiryReply[] },
   syncedAt: string,
+  attemptedAt?: string,
 ): void {
   const owner = requireOwnerIdentity(ownerIdentity);
-  database
+  const result = database
     .update(farmerInquiries)
     .set({
       syncStatus: 'synced',
@@ -279,9 +280,10 @@ export function markFarmerInquirySent(
       lastSyncedAt: syncedAt,
       updatedAt: syncedAt,
     })
-    .where(and(eq(farmerInquiries.id, id), eq(farmerInquiries.ownerIdentity, owner)))
+    .where(and(eq(farmerInquiries.id, id), eq(farmerInquiries.ownerIdentity, owner),
+      ...(attemptedAt ? [eq(farmerInquiries.syncStatus, 'syncing'), eq(farmerInquiries.lastSyncAttemptAt, attemptedAt)] : [])))
     .run();
-  emitSyncRecordsChanged();
+  if (result.changes > 0) emitSyncRecordsChanged();
 }
 
 /** The request goes back to waiting. Used for signal loss, a paused office, or any answer that says "later". */
@@ -291,14 +293,16 @@ export function markFarmerInquiryWaiting(
   id: string,
   errorCode: string,
   at: string,
+  attemptedAt?: string,
 ): void {
   const owner = requireOwnerIdentity(ownerIdentity);
-  database
+  const result = database
     .update(farmerInquiries)
     .set({ syncStatus: 'pending', lastSyncErrorCode: errorCode, lastSyncAttemptAt: at, updatedAt: at })
-    .where(and(eq(farmerInquiries.id, id), eq(farmerInquiries.ownerIdentity, owner)))
+    .where(and(eq(farmerInquiries.id, id), eq(farmerInquiries.ownerIdentity, owner),
+      ...(attemptedAt ? [eq(farmerInquiries.syncStatus, 'syncing'), eq(farmerInquiries.lastSyncAttemptAt, attemptedAt)] : [])))
     .run();
-  emitSyncRecordsChanged();
+  if (result.changes > 0) emitSyncRecordsChanged();
 }
 
 /** The office will never accept this request as it stands: shown to the farmer, who can ask again. */
@@ -308,14 +312,16 @@ export function markFarmerInquiryFailed(
   id: string,
   errorCode: string,
   at: string,
+  attemptedAt?: string,
 ): void {
   const owner = requireOwnerIdentity(ownerIdentity);
-  database
+  const result = database
     .update(farmerInquiries)
     .set({ syncStatus: 'failed', lastSyncErrorCode: errorCode, lastSyncAttemptAt: at, updatedAt: at })
-    .where(and(eq(farmerInquiries.id, id), eq(farmerInquiries.ownerIdentity, owner)))
+    .where(and(eq(farmerInquiries.id, id), eq(farmerInquiries.ownerIdentity, owner),
+      ...(attemptedAt ? [eq(farmerInquiries.syncStatus, 'syncing'), eq(farmerInquiries.lastSyncAttemptAt, attemptedAt)] : [])))
     .run();
-  emitSyncRecordsChanged();
+  if (result.changes > 0) emitSyncRecordsChanged();
 }
 
 /** Cache an office request that has no matching row on this phone. Empty scan IDs mean no local scan. */

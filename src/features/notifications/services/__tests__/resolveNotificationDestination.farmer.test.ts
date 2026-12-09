@@ -48,6 +48,13 @@ describe('resolveNotificationDestination for a farmer', () => {
     expect(destination.kind).toBe('farmer_advice');
   });
 
+  it('offers an inquiry destination only when the owner-scoped action has a target (CAW-132)', async () => {
+    const inquiry = { ...base, eventType: 'farmer_inquiry_reply' };
+    expect(await resolveNotificationDestination(database, 'farmer-1', inquiry, { audience: 'farmer' })).toEqual({ kind: 'unavailable' });
+    const destination = await resolveNotificationDestination(database, 'farmer-1', { ...inquiry, actions: [{ id: 'open_inquiry', primary: true, target: { type: 'inquiry', uuid: '8400404f-cedd-4e16-9287-9c14c1602490' } }] }, { audience: 'farmer' });
+    expect(notificationDestinationRoute(destination)).toEqual({ pathname: '/farmer-requests', params: { id: '8400404f-cedd-4e16-9287-9c14c1602490' } });
+  });
+
   it('keeps inspector resolution unchanged', async () => {
     mockFindAssignment.mockResolvedValueOnce({ id: 'assignment-1' });
     const destination = await resolveNotificationDestination(database, 'owner-1', base);

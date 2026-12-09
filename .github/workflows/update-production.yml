@@ -58,7 +58,7 @@ jobs:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: >-
           npx --yes eas-cli@25.3.0 env:exec production
-          "EXPO_NO_DOTENV=1 EXPO_PUBLIC_APP_ENVIRONMENT=production eas update --channel production --environment production --platform android --private-key-path \"\$RUNNER_TEMP/updates-key.pem\" --message \"production/\${GITHUB_SHA:0:7}\" --non-interactive --json"
+          "EXPO_NO_DOTENV=1 EXPO_PUBLIC_APP_ENVIRONMENT=production eas update --channel production --environment production --platform android --private-key-path \"\$RUNNER_TEMP/updates-key.pem\" --message \"production/$(printf '%.7s' "$GITHUB_SHA")\" --non-interactive --json"
 
       - name: Remove OTA signing key
         if: always()

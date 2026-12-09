@@ -15,7 +15,14 @@ describe('notificationReason', () => {
           expect(text).not.toContain('{');
         }
         const reporter = notificationReason({ eventType, referenceCode: 'CG-2026-0142' }, 'inspector', why);
-        if (eventType !== 'weekly_report_reminder') expect(reporter).toContain('CG-2026-0142');
+        // Inquiry replies belong to the farmer's request, not necessarily a case (CAW-132).
+        if (!['weekly_report_reminder', 'farmer_inquiry_reply'].includes(eventType)) expect(reporter).toContain('CG-2026-0142');
+      });
+
+      it('explains an inquiry reply without a linked case (CAW-132)', () => {
+        const text = notificationReason({ eventType: 'farmer_inquiry_reply', referenceCode: null }, 'farmer', why);
+        expect(text).toBe(why.reasons.farmer_inquiry_reply.farmer);
+        expect(text).not.toContain(why.thisCase);
       });
 
       it('falls back for an unknown event type, per role', () => {

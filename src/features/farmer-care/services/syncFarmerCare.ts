@@ -45,6 +45,7 @@ import {
   type SubmissionImagePreparationInput,
 } from '@/features/records/services/submissionImageStorage';
 import { SyncError, toSyncError } from '@/features/sync/errors/syncErrors';
+import { inquiryReadIsCurrent } from '@/features/farmer-care/services/inquiryReadGeneration';
 
 export interface FarmerCareApi {
   submit(submission: FarmerInquirySubmission, token: string): Promise<RemoteFarmerInquiry>;
@@ -125,6 +126,7 @@ export function resetFarmerCareHolds(): void {
  */
 export async function syncFarmerCare(options: SyncFarmerCareOptions): Promise<SyncFarmerCareResult> {
   const { database, ownerIdentity, token } = options;
+  const isInquiryReadCurrent = inquiryReadIsCurrent(database, ownerIdentity);
   const api = options.api ?? defaultApi;
   const now = options.nowMs ?? Date.now;
   const imageExists = options.imageExists ?? ((uri: string) => new File(uri).exists);
@@ -235,8 +237,8 @@ export async function syncFarmerCare(options: SyncFarmerCareOptions): Promise<Sy
     if (photos.globalStop) globalStopped = true;
   }
 
-  if (!inquiryStopped && !globalStopped) {
-    result.newlyAnswered = await refreshRemoteState(database, ownerIdentity, token, api, now);
+  if (!globalStopped) {
+    result.newlyAnswered = await refreshRemoteState(database, ownerIdentity, token, api, now, isInquiryReadCurrent);
   }
   if (options.refreshAdvisories && !globalStopped && !advisoryHeld) {
     const refreshed = await refreshAdvisories(database, ownerIdentity, token, api, now, options.canApplyAdvisories);
@@ -436,7 +438,9 @@ async function refreshRemoteState(
   token: string,
   api: FarmerCareApi,
   now: () => number,
+  isCurrent: () => boolean,
 ): Promise<number> {
+  if (!isCurrent()) return 0;
   const openIds = new Set(
     listFarmerInquiries(database, ownerIdentity).flatMap(
       (item) => item.remoteId && item.remoteStatus !== 'replied' ? [item.remoteId] : [],
@@ -462,6 +466,7 @@ async function refreshRemoteState(
     } else {
       missingInquiryOffsets.delete(ownerIdentity);
     }
+    if (!isCurrent()) return 0;
     let answered = 0;
     const at = new Date(now()).toISOString();
     const current = listFarmerInquiries(database, ownerIdentity);

@@ -322,7 +322,7 @@ export function markFarmerInquiryFailed(
 export function cacheRemoteFarmerInquiry(
   database: CaneGuardDatabase,
   ownerIdentity: string,
-  remote: { remoteId: string; clientUuid: string | null; status: string; replies: FarmerInquiryReply[]; barangay?: string; landmark?: string | null; concern?: string | null; createdAt?: string | null },
+  remote: { remoteId: string; clientUuid: string | null; status: string; replies: FarmerInquiryReply[]; photoCount?: number | null; barangay?: string; landmark?: string | null; concern?: string | null; createdAt?: string | null },
   at: string,
 ): void {
   const owner = requireOwnerIdentity(ownerIdentity);
@@ -331,8 +331,10 @@ export function cacheRemoteFarmerInquiry(
     or(eq(farmerInquiries.remoteId, remote.remoteId), ...(remote.clientUuid ? [eq(farmerInquiries.id, remote.clientUuid)] : [])),
   )).get();
   if (existing) {
-    // Do not overwrite an unsent local request merely because a server ID happens to match.
-    if (existing.remoteId === remote.remoteId) {
+    // A matching client UUID confirms that the office received this exact local submission.
+    if (!existing.remoteId && remote.clientUuid === existing.id) {
+      markFarmerInquirySent(database, owner, existing.id, remote, at);
+    } else if (existing.remoteId === remote.remoteId) {
       const current = toItem(existing);
       const olderStatus = (current.remoteStatus === 'replied' && remote.status !== 'replied') ||
         (current.remoteStatus === 'reviewing' && remote.status === 'new');
@@ -361,27 +363,26 @@ export function applyFarmerInquiryRemoteState(
   at: string,
 ): void {
   const owner = requireOwnerIdentity(ownerIdentity);
-  // Conservative: only a known server count below the limit lifts a PHOTO_LIMIT refusal. Closed and
-  // gone requests stay final, and an unknown count (older server, no list) changes nothing.
-  if (typeof remote.photoCount === 'number' && remote.photoCount < FARMER_INQUIRY_PHOTO_LIMIT) {
-    database
-      .update(farmerInquiries)
-      .set({ photoRefusalCode: null })
-      .where(
-        and(
-          eq(farmerInquiries.remoteId, remoteId),
-          eq(farmerInquiries.ownerIdentity, owner),
-          eq(farmerInquiries.photoRefusalCode, PHOTO_LIMIT_CODE),
-        ),
-      )
-      .run();
-  }
+  const existing = database.select().from(farmerInquiries).where(and(
+    eq(farmerInquiries.remoteId, remoteId), eq(farmerInquiries.ownerIdentity, owner),
+  )).get();
+  if (!existing) return;
+  // Do not replace a newer status or more complete reply history with an older response.
+  if ((existing.remoteStatus === 'replied' && remote.status !== 'replied') ||
+      (existing.remoteStatus === 'reviewing' && remote.status === 'new') ||
+      (remote.status === 'replied' && remote.replies.length < parseReplies(existing.repliesJson).length)) return;
+  const clearRefusal = existing.photoRefusalCode === PHOTO_LIMIT_CODE &&
+    typeof remote.photoCount === 'number' && remote.photoCount < FARMER_INQUIRY_PHOTO_LIMIT;
+  const repliesJson = JSON.stringify(remote.replies);
+  if (existing.syncStatus === 'synced' && existing.remoteStatus === remote.status &&
+      existing.repliesJson === repliesJson && !clearRefusal) return;
   const result = database
     .update(farmerInquiries)
     .set({
       syncStatus: 'synced',
       remoteStatus: remote.status,
-      repliesJson: JSON.stringify(remote.replies),
+      repliesJson,
+      photoRefusalCode: clearRefusal ? null : existing.photoRefusalCode,
       lastSyncedAt: at,
       updatedAt: at,
     })

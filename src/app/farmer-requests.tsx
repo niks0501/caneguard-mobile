@@ -8,7 +8,8 @@ import { BrandedScreenHeader } from '@/components/ui/BrandedScreenHeader';
 import { Layout, Radius, Spacing, Typography } from '@/constants/theme';
 import { useCaneGuardDatabase } from '@/database/DatabaseProvider';
 import { useAuth } from '@/features/auth/hooks/useAuth';
-import { fetchFarmerInquiry } from '@/features/farmer-care/api/farmerCareApi';
+import { fetchFarmerInquiries, fetchFarmerInquiry } from '@/features/farmer-care/api/farmerCareApi';
+import { inquiryReadIsCurrent } from '@/features/farmer-care/services/inquiryReadGeneration';
 import { FarmerInquiryTracker } from '@/features/farmer-care/components/FarmerInquiryTracker';
 import { cacheRemoteFarmerInquiry } from '@/features/farmer-care/data/farmerCareRepository';
 import { useFarmerCare } from '@/features/farmer-care/hooks/useFarmerCare';
@@ -25,21 +26,27 @@ export default function FarmerRequestsScreen() {
   const id = Array.isArray(params.id) ? params.id[0] : params.id;
   const database = useCaneGuardDatabase();
   const { session } = useAuth();
-  const { inquiries, isFarmer, ownerIdentity, syncNow } = useFarmerCare();
+  const { inquiries, isFarmer, ownerIdentity } = useFarmerCare();
   const inquiry = inquiries.find((item) => item.remoteId === id || item.id === id);
   const remoteId = inquiry ? inquiry.remoteId : id;
   const [attempt, setAttempt] = useState(0);
-  const [completed, setCompleted] = useState<string | null>(null);
-  const requestKey = remoteId && isFarmer && ownerIdentity && session?.token
-    ? `${ownerIdentity}:${remoteId}:${attempt}` : null;
-  const loading = requestKey !== null && completed !== requestKey;
+  const [completed, setCompleted] = useState<{ key: string; ok: boolean } | null>(null);
+  const requestKey = isFarmer && ownerIdentity && session?.token
+    ? `${ownerIdentity}:${remoteId ?? 'list'}:${attempt}` : null;
+  const loading = requestKey !== null && completed?.key !== requestKey;
+  const failed = requestKey !== null && completed?.key === requestKey && !completed.ok;
 
   useEffect(() => {
-    if (!requestKey || !remoteId || !ownerIdentity || !session?.token) return;
+    if (!requestKey || !ownerIdentity || !session?.token) return;
     let cancelled = false;
-    void fetchFarmerInquiry(remoteId, session.token).then((remote) => {
-      if (!cancelled) cacheRemoteFarmerInquiry(database, ownerIdentity, remote, new Date().toISOString());
-    }).catch(() => undefined).finally(() => { if (!cancelled) setCompleted(requestKey); });
+    const isCurrent = inquiryReadIsCurrent(database, ownerIdentity);
+    const read = remoteId ? fetchFarmerInquiry(remoteId, session.token).then((item) => [item])
+      : fetchFarmerInquiries(session.token);
+    void read.then((items) => {
+      if (cancelled || !isCurrent()) return;
+      for (const item of items) cacheRemoteFarmerInquiry(database, ownerIdentity, item, new Date().toISOString());
+      setCompleted({ key: requestKey, ok: true });
+    }).catch(() => { if (!cancelled && isCurrent()) setCompleted({ key: requestKey, ok: false }); });
     return () => { cancelled = true; };
   }, [database, remoteId, ownerIdentity, requestKey, session?.token]);
 
@@ -56,11 +63,14 @@ export default function FarmerRequestsScreen() {
                 {!loading ? <AppButton onPress={() => setAttempt((value) => value + 1)}>{copy.care.requests.retry}</AppButton> : null}
               </View>
             )}
+            {inquiry && failed ? <View style={styles.state}><Text style={{ color: theme.text }}>{copy.care.requests.unavailable}</Text><AppButton onPress={() => setAttempt((value) => value + 1)}>{copy.care.requests.retry}</AppButton></View> : null}
             <AppButton variant="secondary" onPress={() => router.setParams({ id: undefined })}>{copy.care.requests.back}</AppButton>
           </>
         ) : (
           <>
-            {inquiries.length === 0 ? <Text style={{ color: theme.text }}>{copy.care.requests.empty}</Text> : null}
+            {loading ? <Text style={{ color: theme.text }}>{copy.care.requests.loading}</Text> : null}
+            {failed ? <Text style={{ color: theme.text }}>{copy.care.requests.unavailable}</Text> : null}
+            {!loading && !failed && inquiries.length === 0 ? <Text style={{ color: theme.text }}>{copy.care.requests.empty}</Text> : null}
             {inquiries.map((item) => (
               <Pressable key={item.id} accessibilityRole="button" onPress={() => router.setParams({ id: item.remoteId ?? item.id })}
                 style={[styles.row, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}>
@@ -71,7 +81,7 @@ export default function FarmerRequestsScreen() {
                 <Text style={{ color: theme.primary }}>{copy.care.requests.open}</Text>
               </Pressable>
             ))}
-            <AppButton variant="secondary" onPress={() => void syncNow()}>{copy.care.requests.retry}</AppButton>
+            <AppButton variant="secondary" onPress={() => setAttempt((value) => value + 1)}>{copy.care.requests.retry}</AppButton>
           </>
         )}
       </ScrollView>

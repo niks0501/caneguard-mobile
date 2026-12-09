@@ -1580,6 +1580,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
           farmer: "The office sent this about a case you're linked to as the farmer.",
         },
         reasons: {
+          farmer_inquiry_reply: { inspector: 'The office replied to a farmer request.', farmer: 'The office replied to your request.' },
           follow_up_due: { inspector: "You're assigned to visit {reference_code}, and its target date has passed." },
           follow_up_reminder: { inspector: "You're assigned to visit {reference_code} soon, to check whether the office advice worked." },
           field_validation_assigned: { inspector: "You're assigned to visit {reference_code}." },
@@ -2346,6 +2347,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
           farmer: 'Ipinadala ito ng opisina tungkol sa kasong konektado sa inyo bilang magsasaka.',
         },
         reasons: {
+          farmer_inquiry_reply: { inspector: 'Sumagot ang opisina sa hiling ng magsasaka.', farmer: 'Sumagot ang opisina sa iyong hiling.' },
           follow_up_due: { inspector: 'Nakatalaga sa iyo ang pagbisita sa {reference_code}, at lumampas na ang target na petsa.' },
           follow_up_reminder: { inspector: 'Nakatalaga sa iyo ang malapit nang pagbisita sa {reference_code} para tingnan kung gumana ang payo ng opisina.' },
           field_validation_assigned: { inspector: 'Nakatalaga ka na bumisita sa {reference_code}.' },

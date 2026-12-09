@@ -211,6 +211,17 @@ describe('refreshMobileNotifications', () => {
     expect(confirmCache).not.toHaveBeenCalled();
   });
 
+  it('repairs a cached inquiry alert whose action was discarded by an older client (CAW-132)', async () => {
+    readCheckpoint.mockResolvedValueOnce(HELD);
+    listCache.mockResolvedValue([{ ...CACHED[0], eventType: 'farmer_inquiry_reply', actions: [] }]);
+    fetchNotifications.mockResolvedValueOnce(feed());
+
+    await refreshMobileNotifications({ database, ownerIdentity: 'owner-1', token: 'token-1' });
+
+    expect(fetchNotifications).toHaveBeenCalledWith({ token: 'token-1', since: null });
+    expect(replaceCache).toHaveBeenCalled();
+  });
+
   // Proves: a repeat refresh of an unchanged feed sends the held version, downloads no page,
   // and keeps the cached rows together with every held measurement the answer does not repeat.
   // Oracle: the confirming answer reports no total and no truncation, yet the feed still holds 250 rows.

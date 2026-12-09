@@ -43,7 +43,7 @@ export async function resolveNotificationDestination(
     Partial<Pick<MobileNotification, 'eventType' | 'id'>>,
   options?: { fetchVisitsOnMiss?: () => Promise<void>; audience?: 'farmer' | 'inspector' },
 ): Promise<NotificationDestination> {
-  // A farmer's case targets always open the advice page, never an inspector screen.
+  // Farmer case updates open advice. Owned inquiry replies are routed before this resolver.
   if (options?.audience === 'farmer') {
     return notification.id
       ? { kind: 'farmer_advice', notificationId: notification.id }

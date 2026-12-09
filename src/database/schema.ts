@@ -979,7 +979,8 @@ export const aerialAnalysisOutbox = sqliteTable(
  * A farmer's opt-in "ask the office to look" request. It is the farmer's own
  * record (never a Field Report): it queues here while offline, is sent once,
  * and then mirrors the office's status and replies. The photo is read from the
- * referenced scan at send time, so no second copy is kept on the device.
+ * referenced scan at send time, so no second copy is kept on the device. Server-backed
+ * history without a local scan uses empty scan IDs and is not queued for submission.
  */
 export const farmerInquiries = sqliteTable(
   'farmer_inquiries',

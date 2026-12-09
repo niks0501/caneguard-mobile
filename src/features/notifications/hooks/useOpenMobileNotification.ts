@@ -32,7 +32,7 @@ export function useOpenMobileNotification({
   resolveAgain,
   audience = 'inspector',
 }: {
-  /** A farmer's every item opens the read-only advice page, never an inspector screen. */
+  /** Farmers open their own inquiry replies or read-only case advice, never inspector screens. */
   audience?: 'farmer' | 'inspector';
   destinations: Map<string, NotificationDestination>;
   markRead: (notificationId: string) => Promise<void>;

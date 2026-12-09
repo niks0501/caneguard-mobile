@@ -33,7 +33,10 @@ works offline, and is sent with the scan's upload-ready photo, the farmer's
 barangay, an optional landmark, one-tap concern and the scan's own result as an
 *unverified* hint. It is never a Field Report and is never sent automatically:
 saving a scan sends nothing. The record screen then shows Sent, Looking, Advice
-ready, and the office's reply reads offline. The same service downloads office
+ready, and the office's reply reads offline. Server-backed history can also be
+cached without a local scan, and an inquiry reply alert opens its owned request.
+The request list contains the newest server results; a specific alert can open an
+older request by its ID. The same service downloads office
 guidance for the farmer's home barangay (`farmer_advisories`, cached, expiring)
 and shows it on Home. The home barangay is the farmer's own choice in Settings;
 it is kept on the phone and told to the office, never an exact location. This

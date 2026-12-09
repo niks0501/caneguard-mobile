@@ -8,7 +8,7 @@ import {
 import { updatesFilterForCategory, type PushPayload } from '@/features/push/domain/pushPayload';
 
 export interface PushTapDeps {
-  /** A farmer's push opens the read-only advice page; it never reaches inspector screens. */
+  /** Farmer pushes open owned inquiries or read-only advice, never inspector screens. */
   audience?: 'farmer' | 'inspector';
   /** Looks one cached notification up (after the refresh below). */
   findNotification: (notificationId: string) => Promise<MobileNotification | null>;

@@ -177,14 +177,14 @@ describe('syncFarmerCare', () => {
     }
   });
 
-  it('holds every request for the Retry-After the office asks for', async () => {
+  it('holds uploads for Retry-After while continuing inquiry reads (CAW-132)', async () => {
     api.submit.mockRejectedValue(new ApiHttpError(429, 'slow down', { retryAfterMs: 600_000 }));
     await run();
     clock += 61_000;
     const held = await run();
     expect(held.held).toBe(true);
     expect(api.submit).toHaveBeenCalledTimes(1);
-    expect(api.fetchInquiries).not.toHaveBeenCalled();
+    expect(api.fetchInquiries).toHaveBeenCalledTimes(2);
   });
 
   it('joins the request the office already holds for that plant', async () => {

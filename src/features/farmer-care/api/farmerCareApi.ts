@@ -11,6 +11,10 @@ export interface RemoteFarmerInquiry {
   replies: FarmerInquiryReply[];
   /** Photos the office holds for this request, or null when the response did not list them. */
   photoCount?: number | null;
+  barangay?: string;
+  landmark?: string | null;
+  concern?: string | null;
+  createdAt?: string | null;
 }
 
 export interface FarmerInquirySubmission {
@@ -232,5 +236,9 @@ function parseInquiry(raw: unknown): RemoteFarmerInquiry | null {
       })
     : [];
   const photoCount = Array.isArray(row.photos) ? row.photos.length : null;
-  return { remoteId, clientUuid: str(row.client_uuid) || null, status, replies, photoCount };
+  return {
+    remoteId, clientUuid: str(row.client_uuid) || null, status, replies, photoCount,
+    barangay: str(row.barangay), landmark: nonBlank(row.landmark), concern: nonBlank(row.concern),
+    createdAt: nonBlank(row.created_at),
+  };
 }

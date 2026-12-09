@@ -10,7 +10,7 @@ import {
 
 const CATEGORIES: readonly NotificationCategory[] = ['action_needed', 'advisory', 'update', 'reminder'];
 const PRIORITIES: readonly NotificationPriority[] = ['urgent', 'high', 'normal', 'low'];
-const TARGET_TYPES: readonly NotificationActionTargetType[] = ['assignment', 'case', 'report'];
+const TARGET_TYPES: readonly NotificationActionTargetType[] = ['assignment', 'case', 'report', 'inquiry'];
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TITLE_KEY_PATTERN = /^[a-z][a-z0-9_]{0,79}$/;
 const GROUP_KEY_PATTERN = /^(case|event):\S{1,100}$/;

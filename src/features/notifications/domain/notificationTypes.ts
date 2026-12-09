@@ -24,9 +24,10 @@ export const NOTIFICATION_ACTION_IDS = [
   'read_advisory',
   'view_result',
   'open_weekly_report',
+  'open_inquiry',
 ] as const;
 export type NotificationActionId = (typeof NOTIFICATION_ACTION_IDS)[number];
-export type NotificationActionTargetType = 'assignment' | 'case' | 'report';
+export type NotificationActionTargetType = 'assignment' | 'case' | 'report' | 'inquiry';
 
 export interface NotificationAction {
   id: NotificationActionId;

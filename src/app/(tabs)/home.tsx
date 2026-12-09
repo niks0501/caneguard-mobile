@@ -256,6 +256,9 @@ export default function HomeScreen() {
                   {canReadFarmerNotifications(user) ? (
                     <FarmerUpdatesEntry copy={farmerCopy.home} unreadCount={unreadCount} />
                   ) : null}
+                  <AppButton variant="secondary" onPress={() => router.push('/farmer-requests' as Href)}>
+                    {farmerCopy.care.requests.title}
+                  </AppButton>
                   <FarmerAdvisoryCard />
                   <HomeMyScansCard onOpen={() => router.push('/activity' as Href)} />
                 </>

@@ -19,6 +19,7 @@ import {
 import {
   FARMER_INQUIRY_STALE_SYNCING_MS,
   applyFarmerInquiryRemoteState,
+  cacheRemoteFarmerInquiry,
   findFarmerInquiryPhotoSendCandidates,
   findFarmerInquirySendCandidates,
   listFarmerInquiries,
@@ -441,10 +442,6 @@ async function refreshRemoteState(
       (item) => item.remoteId && item.remoteStatus !== 'replied' ? [item.remoteId] : [],
     ),
   );
-  if (openIds.size === 0) {
-    missingInquiryOffsets.delete(ownerIdentity);
-    return 0;
-  }
   try {
     const remote = new Map((await api.fetchInquiries(token)).map((row) => [row.remoteId, row]));
     const missing = [...openIds].filter((uuid) => !remote.has(uuid));
@@ -468,7 +465,13 @@ async function refreshRemoteState(
     let answered = 0;
     const at = new Date(now()).toISOString();
     const current = listFarmerInquiries(database, ownerIdentity);
+    const knownIds = new Set(current.map((item) => item.remoteId));
     const answeredIds = new Set(current.filter((item) => item.remoteStatus === 'replied').map((item) => item.remoteId));
+    for (const inquiry of remote.values()) {
+      if (!knownIds.has(inquiry.remoteId) || answeredIds.has(inquiry.remoteId)) {
+        cacheRemoteFarmerInquiry(database, ownerIdentity, inquiry, at);
+      }
+    }
     const reviewingIds = new Set(current.filter((item) => item.remoteStatus === 'reviewing').map((item) => item.remoteId));
     for (const uuid of openIds) {
       const match = remote.get(uuid);

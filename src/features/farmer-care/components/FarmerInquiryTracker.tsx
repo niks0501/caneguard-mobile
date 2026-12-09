@@ -19,8 +19,8 @@ export function FarmerInquiryTracker({
   onRemoveUnsent,
 }: {
   inquiry: FarmerInquiryItem;
-  onAskAgain: () => void;
-  onRemoveUnsent: () => void;
+  onAskAgain?: () => void;
+  onRemoveUnsent?: () => void;
 }) {
   const theme = useTheme();
   const copy = useFarmerCopy().care.track;
@@ -99,12 +99,12 @@ export function FarmerInquiryTracker({
           )}
         </View>
       ))}
-      {failed || stage === 'advice' ? (
+      {onAskAgain && (failed || stage === 'advice') ? (
         <AppButton testID="farmer-care.ask-again" variant="secondary" onPress={onAskAgain}>
           {copy.askAgain}
         </AppButton>
       ) : null}
-      {inquiry.syncStatus !== 'synced' ? (
+      {onRemoveUnsent && inquiry.syncStatus !== 'synced' ? (
         <AppButton testID="farmer-care.remove-unsent" variant="text" onPress={onRemoveUnsent}>
           {copy.removeUnsent}
         </AppButton>

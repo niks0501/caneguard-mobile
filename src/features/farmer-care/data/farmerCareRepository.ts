@@ -318,6 +318,40 @@ export function markFarmerInquiryFailed(
   emitSyncRecordsChanged();
 }
 
+/** Cache an office request that has no matching row on this phone. Empty scan IDs mean no local scan. */
+export function cacheRemoteFarmerInquiry(
+  database: CaneGuardDatabase,
+  ownerIdentity: string,
+  remote: { remoteId: string; clientUuid: string | null; status: string; replies: FarmerInquiryReply[]; barangay?: string; landmark?: string | null; concern?: string | null; createdAt?: string | null },
+  at: string,
+): void {
+  const owner = requireOwnerIdentity(ownerIdentity);
+  const existing = database.select().from(farmerInquiries).where(and(
+    eq(farmerInquiries.ownerIdentity, owner),
+    or(eq(farmerInquiries.remoteId, remote.remoteId), ...(remote.clientUuid ? [eq(farmerInquiries.id, remote.clientUuid)] : [])),
+  )).get();
+  if (existing) {
+    // Do not overwrite an unsent local request merely because a server ID happens to match.
+    if (existing.remoteId === remote.remoteId) {
+      const current = toItem(existing);
+      const olderStatus = (current.remoteStatus === 'replied' && remote.status !== 'replied') ||
+        (current.remoteStatus === 'reviewing' && remote.status === 'new');
+      if (!olderStatus && (remote.status !== 'replied' || remote.replies.length >= current.replies.length)) {
+        applyFarmerInquiryRemoteState(database, owner, remote.remoteId, remote, at);
+      }
+    }
+    return;
+  }
+  const result = database.insert(farmerInquiries).values({
+    id: remote.remoteId, ownerIdentity: owner, scanRecordId: '', scanChainId: '',
+    barangay: remote.barangay ?? '', landmark: remote.landmark ?? null, concern: remote.concern ?? null,
+    syncStatus: 'synced', remoteId: remote.remoteId, remoteStatus: remote.status,
+    repliesJson: JSON.stringify(remote.replies), lastSyncedAt: at,
+    createdAt: remote.createdAt ?? '', updatedAt: at,
+  }).onConflictDoNothing().run();
+  if (result.changes > 0) emitSyncRecordsChanged();
+}
+
 /** Mirrors the office's progress and replies onto a request the office already holds. */
 export function applyFarmerInquiryRemoteState(
   database: CaneGuardDatabase,

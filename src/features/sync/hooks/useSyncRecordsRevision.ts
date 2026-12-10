@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useState } from 'react';
 
 import {
   getSyncRecordsRevision,
@@ -6,8 +6,17 @@ import {
 } from '@/features/sync/services/syncEvents';
 
 export function useSyncRecordsRevision(): number {
-  // A hidden screen drops its subscription; the store read catches up on changes made meanwhile.
-  return useSyncExternalStore(subscribeSyncRecords, getSyncRecordsRevision);
+  const [currentRevision, setCurrentRevision] = useState(getSyncRecordsRevision);
+
+  useEffect(
+    () =>
+      subscribeSyncRecords(() => {
+        setCurrentRevision(getSyncRecordsRevision());
+      }),
+    [],
+  );
+
+  return currentRevision;
 }
 
 export function useSyncRecordsRefresh(refresh: () => void): void {

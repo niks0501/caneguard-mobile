@@ -202,6 +202,34 @@ async function requireFreeLoopbackPort(port) {
   });
 }
 
+const PAIRED_PORTS = [8089, 4179];
+
+// A paired build uses its own temporary signer under the shared validation package name,
+// so installing it on a shared emulator would block the normal validation APK there.
+function requireDisposablePairedTarget(serial, baseEnv = process.env) {
+  if (baseEnv.CANEGUARD_PAIRED_DISPOSABLE_SERIAL !== serial) {
+    throw new LiveUpError(
+      'PAIRED_TARGET_SHARED',
+      'A paired install needs a task-owned disposable emulator, and ' + serial + ' is not confirmed as one.',
+      'Set CANEGUARD_PAIRED_DISPOSABLE_SERIAL=' + serial + ' only when this task owns that emulator and may replace its validation package signer.',
+    );
+  }
+}
+
+async function requirePortsReleased(ports, { attempts = 25, delayMs = 200 } = {}) {
+  for (const port of ports) {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await requireFreeLoopbackPort(port);
+        break;
+      } catch (error) {
+        if (attempt >= attempts) throw error;
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+    }
+  }
+}
+
 function shellQuote(value) {
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(value) ? value : "'" + value.replace(/'/g, "'\\''") + "'";
 }
@@ -558,7 +586,7 @@ async function up(argv, deps = {}) {
   let ownsJournal = false;
   const checkpoint = () => {
     if (ownsJournal) writeJsonAtomic(journal, { serial, session: manifest.session, driverAttempted: sessionAttempted,
-      metroAttempted: Boolean(metro), fixtureAttempted: Boolean(fixture), pendingCleanup: manifest.pendingCleanup, cleanupError: manifest.cleanupError });
+      metroAttempted: Boolean(metro), paired, fixtureAttempted: Boolean(fixture), pendingCleanup: manifest.pendingCleanup, cleanupError: manifest.cleanupError });
   };
   let sessionAttempted = false;
   let interrupted = false;
@@ -623,7 +651,8 @@ async function up(argv, deps = {}) {
     if (fixture) {
       try {
         await stopOwnedMetro(fixture);
-        if (await httpGet(PAIRED_HOST_API + '/api/health') || await httpGet(PAIRED_WEB + '/')) throw new Error('Fixture listener remains.');
+        // The launcher can exit while its children still listen, so only free ports prove release.
+        await requirePortsReleased(PAIRED_PORTS);
         fixture = undefined;
       } catch {
         manifest.cleanupError = 'The owned paired fixture did not close cleanly.';
@@ -716,39 +745,9 @@ async function up(argv, deps = {}) {
     }
 
     // 2. Verify the validation signer and cache before selecting an APK.
-    const validationEnv = driverEnv;
-    const fingerprint = generateFingerprint(run, validationEnv);
+    const { fingerprint, decision } = planValidationClient({ run, serial: device.serial, paired, cacheRoot, env: driverEnv, checkInterrupted });
     manifest.fingerprint = fingerprint;
-    const signerHome = path.join(cacheRoot, 'validation-debug-home');
-    const keystore = path.join(signerHome, '.android', 'debug.keystore');
-    const installed = installedApkIdentity(run, device.serial);
-    let cached = [];
-    if (fs.existsSync(keystore)) {
-      for (const component of [cacheRoot, signerHome, path.dirname(keystore)]) {
-        if (!fs.lstatSync(component).isDirectory()) throw new Error('The validation signer path must contain only directories.');
-      }
-      if (!fs.lstatSync(keystore).isFile()) throw new Error('The validation signer must be a regular file.');
-      const certSha256 = signerDigest(run, keystore, { ...validationEnv, HOME: signerHome, LC_ALL: 'C' });
-      if (installed && (installed.packageName !== APP_PACKAGE || installed.certSha256 !== certSha256 ||
-          installed.abis.length !== 1 || installed.abis[0] !== 'x86_64' || !installed.debuggable || !installed.updatesDisabled)) {
-        throw new LiveUpError('INSTALLED_IDENTITY_MISMATCH', 'The installed validation APK has an unexpected package, signer or ABI.', 'Coordinate the existing validation app with its owner; do not uninstall it.');
-      }
-      cached = listVerifiedApks(cacheRoot, {
-        packageName: APP_PACKAGE,
-        abi: 'x86_64',
-        fingerprint,
-        buildInputs: nativeBuildInputs(REPO_ROOT, 'x86_64'),
-        certSha256,
-      });
-    } else if (installed) {
-      throw new LiveUpError('SIGNER_UNAVAILABLE', 'The installed validation APK cannot be matched to the shared validation signer.', 'Coordinate the existing validation app with its owner; do not uninstall it.');
-    }
-    checkInterrupted();
-    const decision = decideClientAction({ cached, installedSha: installed?.sha256 ?? null });
     manifest.devClient = { action: decision.action, reason: decision.reason, apkSha: decision.apk?.sha ?? null };
-    if (decision.action === 'build') {
-      throw new LiveUpError('NATIVE_DELTA', decision.reason + '. Fingerprint ' + fingerprint + '.', 'npm run live:build');
-    }
     if (decision.action === 'install-cached') {
       const install = run(ADB, ['-s', device.serial, 'install', '-r', decision.apk.file], { timeoutMs: TIMEOUT_MS.install });
       if (!install.ok) {
@@ -768,8 +767,7 @@ async function up(argv, deps = {}) {
       if (args.some((value) => !value || !path.isAbsolute(value) || !fs.existsSync(value))) {
         throw new LiveUpError('PAIRED_CONFIG', 'The paired fixture paths are missing or not absolute.', 'Supply the disposable launcher, checkout and seed paths.');
       }
-      await requireFreeLoopbackPort(8089);
-      await requireFreeLoopbackPort(4179);
+      for (const port of PAIRED_PORTS) await requireFreeLoopbackPort(port);
       const out = fs.openSync(paths.stubLog, 'w', 0o600);
       try {
         fixture = spawn('bash', args, { cwd: REPO_ROOT, detached: true, env: driverEnv, stdio: ['ignore', out, out] });
@@ -793,7 +791,7 @@ async function up(argv, deps = {}) {
     if ((await httpGet(metroUrl + '/status')) !== null) {
       throw new LiveUpError('METRO_PORT', 'Something already answers on :' + METRO_PORT + '; a fixed-port Metro must be the one this command starts.', "ss -ltnp '( sport = :" + METRO_PORT + " )'");
     }
-    const metroEnv = { ...validationEnv, CANEGUARD_VALIDATION_METRO_RUN: manifest.session };
+    const metroEnv = { ...driverEnv, CANEGUARD_VALIDATION_METRO_RUN: manifest.session };
     metro = startMetro(metroEnv, paths.metroLog);
     checkpoint();
     transcript.log('expo start --dev-client --host localhost --port ' + METRO_PORT + ' (EXPO_PUBLIC_API_BASE_URL=' + stubUrl + ')', 'started');
@@ -839,7 +837,7 @@ async function up(argv, deps = {}) {
     });
     try {
       const bundleStarted = Date.now();
-      manifest.bundle = await prewarmAndroidBundle(metroUrl, validationEnv.EXPO_PUBLIC_VALIDATION_WORKTREE_MARKER, controller.signal);
+      manifest.bundle = await prewarmAndroidBundle(metroUrl, driverEnv.EXPO_PUBLIC_VALIDATION_WORKTREE_MARKER, controller.signal);
       manifest.bundle.durationMs = Date.now() - bundleStarted;
       checkInterrupted();
     } catch (error) {
@@ -960,15 +958,57 @@ async function ad(args) {
   }
 }
 
-function build(paired = false) {
-  const revision = revisionStamp();
-  const paths = evidencePaths(revision);
-  const run = makeRunner(createTranscript(paths, revision));
+/**
+ * Chooses the validation client for the effective environment: computes the fingerprint,
+ * checks the installed APK against the mode's signer, and picks reuse, install or build.
+ */
+function planValidationClient({ run, serial, paired, cacheRoot, env, checkInterrupted = () => {}, deps = {} }) {
+  const signer = deps.signerDigest ?? signerDigest;
+  const listApks = deps.listVerifiedApks ?? listVerifiedApks;
+  const buildInputs = deps.nativeBuildInputs ?? nativeBuildInputs;
+  const fingerprint = generateFingerprint(run, env);
+  const signerHome = path.join(cacheRoot, 'validation-debug-home');
+  const keystore = path.join(signerHome, '.android', 'debug.keystore');
+  const installed = installedApkIdentity(run, serial);
+  let cached = [];
+  if (fs.existsSync(keystore)) {
+    for (const component of [cacheRoot, signerHome, path.dirname(keystore)]) {
+      if (!fs.lstatSync(component).isDirectory()) throw new Error('The validation signer path must contain only directories.');
+    }
+    if (!fs.lstatSync(keystore).isFile()) throw new Error('The validation signer must be a regular file.');
+    const certSha256 = signer(run, keystore, { ...env, HOME: signerHome, LC_ALL: 'C' });
+    if (installed && (installed.packageName !== APP_PACKAGE || installed.certSha256 !== certSha256 ||
+        installed.abis.length !== 1 || installed.abis[0] !== 'x86_64' || !installed.debuggable || !installed.updatesDisabled)) {
+      throw new LiveUpError('INSTALLED_IDENTITY_MISMATCH', 'The installed validation APK has an unexpected package, signer or ABI.', 'Coordinate the existing validation app with its owner; do not uninstall it.');
+    }
+    cached = listApks(cacheRoot, {
+      packageName: APP_PACKAGE,
+      abi: 'x86_64',
+      fingerprint,
+      buildInputs: buildInputs(REPO_ROOT, 'x86_64'),
+      certSha256,
+    });
+  } else if (installed) {
+    throw new LiveUpError('SIGNER_UNAVAILABLE', 'The installed validation APK cannot be matched to the shared validation signer.', 'Coordinate the existing validation app with its owner; do not uninstall it.');
+  }
+  checkInterrupted();
+  const decision = decideClientAction({ cached, installedSha: installed?.sha256 ?? null });
+  if (decision.action === 'install-cached' && paired) requireDisposablePairedTarget(serial, deps.env ?? process.env);
+  if (decision.action === 'build') {
+    throw new LiveUpError('NATIVE_DELTA', decision.reason + '. Fingerprint ' + fingerprint + '.', 'npm run live:build' + (paired ? ' -- --paired' : ''));
+  }
+  return { fingerprint, installed, decision };
+}
+
+function build(paired = false, deps = {}) {
+  const revision = deps.revision ?? revisionStamp();
+  const paths = evidencePaths(revision, deps.evidenceRoot);
+  const run = deps.run ?? makeRunner(createTranscript(paths, revision));
   try {
-    const env = validationEnvForMode(paired);
-    const result = buildValidationApk({
+    const env = validationEnvForMode(paired, deps.env);
+    const result = (deps.buildApk ?? buildValidationApk)({
       root: REPO_ROOT,
-      cacheRoot: paired ? pairedCacheRoot() : projectCacheRoot(REPO_ROOT),
+      cacheRoot: paired ? pairedCacheRoot(deps.env) : deps.cacheRoot ?? projectCacheRoot(REPO_ROOT),
       env,
       run,
       fingerprintFor: (cwd) => generateFingerprint(run, env, cwd),
@@ -1042,7 +1082,11 @@ module.exports = {
   installedApkIdentity,
   launchValidation,
   main,
+  build,
   pairedCacheRoot,
+  planValidationClient,
+  requireDisposablePairedTarget,
+  requirePortsReleased,
   recordDriverError,
   parseAdbDevices,
   pickDevice,

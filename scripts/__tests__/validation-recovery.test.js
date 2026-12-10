@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { assertNoSessionReferences, assertOwnedStateDirectory, recoveryIdentity } = require('../validation-recovery');
+const { archiveJournal, recoveryPorts, assertNoSessionReferences, assertOwnedStateDirectory, recoveryIdentity } = require('../validation-recovery');
 const { privateStateRoot } = require('../validation-state-path');
 
 describe('paired validation cleanup recovery ownership', () => {
@@ -41,6 +41,61 @@ describe('paired validation cleanup recovery ownership', () => {
       expect(() => assertOwnedStateDirectory(link, parent)).toThrow(/without symlinks/);
       fs.chmodSync(state, 0o755);
       expect(() => assertOwnedStateDirectory(state, parent)).toThrow(/private/);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
+// CAW-143 review: recovery must check the ports of the mode the journal records.
+describe('recovery port checks by journaled mode', () => {
+  it('checks the paired fixture ports for a paired run and the stub port for an ordinary run', () => {
+    expect(recoveryPorts({ paired: true })).toEqual([8081, 8089, 4179]);
+    expect(recoveryPorts({ paired: false })).toEqual([8081, 8210]);
+    expect(recoveryPorts({})).toEqual([8081, 8089, 4179, 8210]);
+  });
+});
+
+// CAW-143 review: an interrupted archive, even across filesystems, keeps the journal and resumes.
+describe('journal archive staging', () => {
+  const session = 'validation-1adffd5a-598b-4847-a786-b706c10a1ec0';
+  const setup = () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'validation-archive-'));
+    const stateDir = path.join(root, 'state', session);
+    fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(stateDir, 'daemon.json'), '{"pid":1}\n');
+    fs.mkdirSync(path.join(stateDir, 'sessions'));
+    fs.writeFileSync(path.join(stateDir, 'sessions', 'one.json'), '{}\n');
+    const journalPath = path.join(root, 'device-cleanup.json');
+    fs.writeFileSync(journalPath, JSON.stringify({ session, serial: 'emulator-5554' }));
+    return { root, stateDir, journalPath, archive: path.join(root, 'run', `cleanup-archive-${session}`) };
+  };
+  const crossDevice = () => { throw Object.assign(new Error('cross-device link'), { code: 'EXDEV' }); };
+
+  it('keeps the journal and a retryable stage when a cross-filesystem copy is interrupted', () => {
+    const { root, stateDir, journalPath, archive } = setup();
+    try {
+      const interrupted = (from, to) => { fs.mkdirSync(to); throw new Error('copy interrupted'); };
+      expect(() => archiveJournal({ journalPath, archive, stateDir, proofBody: '{}\n', ops: { rename: crossDevice, copyTree: interrupted } })).toThrow(/copy interrupted/);
+      expect(fs.existsSync(journalPath)).toBe(true);
+      expect(fs.existsSync(path.join(stateDir, 'daemon.json'))).toBe(true);
+      expect(fs.existsSync(path.join(archive, 'driver-state'))).toBe(false);
+      archiveJournal({ journalPath, archive, stateDir, proofBody: '{}\n', ops: { rename: crossDevice, copyTree: (from, to) => fs.cpSync(from, to, { recursive: true }) } });
+      expect(fs.readFileSync(path.join(archive, 'driver-state', 'sessions', 'one.json'), 'utf8')).toBe('{}\n');
+      expect(fs.existsSync(stateDir)).toBe(false);
+      expect(fs.existsSync(journalPath)).toBe(false);
+      expect(JSON.parse(fs.readFileSync(path.join(archive, 'journal.json'), 'utf8')).session).toBe(session);
+      expect(fs.existsSync(path.join(archive, 'complete.json'))).toBe(true);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('finishes when only the final removals were interrupted', () => {
+    const { root, stateDir, journalPath, archive } = setup();
+    try {
+      archiveJournal({ journalPath, archive, stateDir, proofBody: '{}\n' });
+      fs.mkdirSync(stateDir, { recursive: true });
+      fs.writeFileSync(journalPath, JSON.stringify({ session, serial: 'emulator-5554' }));
+      archiveJournal({ journalPath, archive, stateDir, proofBody: '{}\n' });
+      expect(fs.existsSync(journalPath)).toBe(false);
+      expect(fs.existsSync(path.join(archive, 'driver-state', 'daemon.json'))).toBe(true);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 });

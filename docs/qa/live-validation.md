@@ -53,7 +53,10 @@ Never claim a clean teardown when the run record reports a cleanup error.
 Agent Device session state uses a private per-worktree directory under the user runtime directory, while transcripts and driver error output remain in the configured evidence directory.
 To recover a cleanup journal after a stopped run, set `CANEGUARD_LIVE_EVIDENCE_DIR` and run `node scripts/live-up.js recover /absolute/path/to/run.json`.
 Recovery takes the device lane, matches the run to this worktree, and refuses unless the recorded supervisor, session references, claims, emulator and runtime listeners are absent.
+It also requires Metro and the journaled mode's fixture ports to be free: the paired fixture ports for a paired run, the default stub port for an ordinary run, and every candidate for an older journal that names no mode.
 It records the same-user inspection scope and inaccessible process IDs, and archives the journal with the proof rather than deleting it.
+The archive is staged first: a verified copy of the journal and driver state, then a completion marker, and only then the original journal is removed.
+If recovery is interrupted, or the state moves across filesystems, run the same recover command again; the original journal stays until the archive is complete.
 It refuses inaccessible same-user processes that cannot be identified or could be the driver.
 
 ## Isolated paired runtime
@@ -64,12 +67,28 @@ Create a private empty cache inside the chosen `TMPDIR`; set `CANEGUARD_PAIRED_C
 Set `CANEGUARD_PAIRED_LAUNCHER`, `CANEGUARD_PAIRED_WEB` and `CANEGUARD_PAIRED_SEED` to absolute paths to the reviewed disposable launcher, checkout and seed.
 Set `PATH` to include the fixture's isolated PHP wrapper when needed.
 
-Run `npm run live:build -- --paired` only if the paired cache lacks a matching validation build.
+A paired build is signed with its own temporary debug signer but shares the validation package name, so installing it on a shared emulator would block the normal validation APK there.
+Before any paired install, set `CANEGUARD_PAIRED_DISPOSABLE_SERIAL` to the emulator's serial, only when this task owns that emulator and may replace its validation package signer.
+The supervisor refuses the install otherwise, and the shared, non-paired path is unchanged.
+Run `npm run live:build -- --paired` only if the paired cache lacks a matching validation build; the missing-build message names that same command.
 Run `npm run live:up -- --paired` under the resource reservation and registered stop.
 The supervisor owns the fixture process, verifies the fixture and Web health, uses the emulator's host-loopback API alias, and closes the fixture with its own session.
+Teardown clears the cleanup journal only after both fixture ports are free, because the launcher can exit while its children still listen.
 If an old cleanup journal is pending, either loopback port is occupied, the fixture exits, or cleanup cannot be confirmed, stop and coordinate rather than reusing another process.
 Do not use this mode with real accounts, production services, or production data.
 A paired SQLite journey does not prove MySQL locking or production database configuration.
+
+### Approved paired scenarios for the farmer follow-up proof round
+
+Run these before any reviewer or merge decision, on a disposable emulator and the disposable fixture only:
+
+1. Native camera recovery: take a follow-up photo with the camera, destroy the activity before the result returns, and confirm the photo returns to the same draft with its text.
+2. Gallery: attach one gallery photo to the same kind of draft and confirm the preview and managed copy.
+3. Offline queue and restart: send offline, confirm the queued label, restart the app, then reconnect and confirm one acknowledged send reusing one idempotency key.
+4. A fresh reviewer ask: create a new ask on the Web side, confirm it reaches the original Android request, answer it, and confirm the same Web row shows the response and returns through the final reply.
+
+The seeded fixture row cannot prove scenario 4 because the ask was created before the run.
+Web and API acceptance, and the reviewer viewer, belong to the Web project's own proof.
 
 ## Local report scenario
 

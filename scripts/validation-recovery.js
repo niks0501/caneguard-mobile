@@ -2,7 +2,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { requireUnclaimedEmulator } = require('./validation-device-claims');
+const crypto = require('node:crypto');
 const { privateStateRoot } = require('./validation-state-path');
+const { DEFAULT_STUB_API_PORT } = require('../validation/stub-api/server');
 
 function checked(command, args, allowed = [0]) {
   const result = spawnSync(command, args, { encoding: 'utf8', timeout: 30000, maxBuffer: 32 * 1024 * 1024 });
@@ -40,8 +42,15 @@ async function recoverJournal({ journalPath, recordPath, evidenceRoot, worktree,
   const journal = JSON.parse(fs.readFileSync(journalPath, 'utf8'));
   const record = JSON.parse(fs.readFileSync(recordPath, 'utf8'));
   recoveryIdentity(journal, record, worktree, runDir);
+  const archive = path.join(runDir, `cleanup-archive-${journal.session}`);
+  const archivedState = path.join(archive, 'driver-state');
+  const stateExists = fs.existsSync(record.stateDir);
+  // A retry may find the state already moved into the staged archive.
+  if (!stateExists && !fs.existsSync(archivedState)) throw new Error('The recorded driver state directory is missing and no staged archive holds it.');
   const privateRoot = privateStateRoot(worktree);
-  if (record.stateDir === path.join(privateRoot, journal.session)) {
+  if (!stateExists) {
+    // Nothing left to check: the owned directory was already staged.
+  } else if (record.stateDir === path.join(privateRoot, journal.session)) {
     assertOwnedStateDirectory(record.stateDir, privateRoot);
     const runtime = fs.lstatSync(path.dirname(privateRoot));
     if (!runtime.isDirectory() || runtime.uid !== process.getuid() || (runtime.mode & 0o777) !== 0o700 || fs.realpathSync(path.dirname(privateRoot)) !== path.dirname(privateRoot)) throw new Error('The user runtime directory must be private and owned.');
@@ -71,17 +80,73 @@ async function recoverJournal({ journalPath, recordPath, evidenceRoot, worktree,
   const devices = checked('adb', ['devices']);
   if (devices.split('\n').some((line) => line.trim().startsWith(journal.serial + '\t'))) throw new Error('The recorded emulator is still listed.');
   const port = Number(journal.serial.slice('emulator-'.length));
-  const ports = [port, port + 1, 8081, 8089, 4179];
+  const ports = [port, port + 1, ...recoveryPorts(journal)];
   const listeners = checked('ss', ['-H', '-ltn']);
   if (listeners.split('\n').some((line) => ports.some((p) => new RegExp(`(?:^|\\s)\\S+:${p}\\s`).test(line)))) throw new Error('An emulator or paired runtime port is still listening.');
   for (const p of ports) await requireFreePort(p);
-  const archive = path.join(runDir, `cleanup-archive-${journal.session}`);
-  fs.mkdirSync(archive, { mode: 0o700 });
   const proof = path.join(archive, 'proof.json');
-  fs.writeFileSync(proof, JSON.stringify({ session: journal.session, serial: journal.serial, processScope: `uid ${uid}`, unreadableSameUserPids: unreadable, checks: ['matching worktree and run record', 'owned private driver state directory without symlinks', 'recorded supervisor absent', 'no same-user process command line or open file names the session or state directory', 'no active or stale claims', 'emulator absent', 'emulator and paired ports free'] }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-  checked('mv', ['--', record.stateDir, path.join(archive, 'driver-state')]);
-  fs.renameSync(journalPath, path.join(archive, 'journal.json'));
+  const proofBody = JSON.stringify({ session: journal.session, serial: journal.serial, processScope: `uid ${uid}`, unreadableSameUserPids: unreadable, checks: ['matching worktree and run record', 'owned private driver state directory without symlinks', 'recorded supervisor absent', 'no same-user process command line or open file names the session or state directory', 'no active or stale claims', 'emulator absent', 'emulator, Metro and the journaled mode\'s fixture ports free'] }, null, 2) + '\n';
+  archiveJournal({ journalPath, archive, stateDir: record.stateDir, proofBody });
   return { archive, proof };
 }
 
-module.exports = { assertNoSessionReferences, assertOwnedStateDirectory, recoverJournal, recoveryIdentity };
+/** Ports the journaled mode could still hold: Metro, plus paired fixture or default stub. An old journal names no mode, so every candidate is checked. */
+function recoveryPorts(journal) {
+  const paired = [8089, 4179];
+  const stub = [DEFAULT_STUB_API_PORT];
+  return [8081, ...(journal.paired === true ? paired : journal.paired === false ? stub : [...paired, ...stub])];
+}
+
+function treeDigest(root) {
+  const hash = crypto.createHash('sha256');
+  const walk = (dir, prefix) => {
+    for (const name of fs.readdirSync(dir).sort()) {
+      const full = path.join(dir, name);
+      const rel = `${prefix}/${name}`;
+      const stat = fs.lstatSync(full);
+      if (stat.isDirectory()) { hash.update(`d ${rel}\n`); walk(full, rel); }
+      else if (stat.isSymbolicLink()) hash.update(`l ${rel} ${fs.readlinkSync(full)}\n`);
+      else if (stat.isFile()) hash.update(`f ${rel} ${crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex')}\n`);
+      else hash.update(`s ${rel}\n`);
+    }
+  };
+  walk(root, '');
+  return hash.digest('hex');
+}
+
+/**
+ * Stages a complete archive before the original journal is removed, so an interrupted
+ * run, or a copy across filesystems, can be retried from the same journal.
+ */
+function archiveJournal({ journalPath, archive, stateDir, proofBody, ops = {} }) {
+  const rename = ops.rename ?? fs.renameSync;
+  const copyTree = ops.copyTree ?? ((from, to) => checked('cp', ['-a', '--', from, to]));
+  fs.mkdirSync(archive, { recursive: true, mode: 0o700 });
+  const proof = path.join(archive, 'proof.json');
+  if (!fs.existsSync(proof)) fs.writeFileSync(proof, proofBody, { flag: 'wx', mode: 0o600 });
+  const staged = path.join(archive, 'journal.json');
+  fs.copyFileSync(journalPath, staged);
+  fs.chmodSync(staged, 0o600);
+  if (!fs.readFileSync(journalPath).equals(fs.readFileSync(staged))) throw new Error('The staged journal copy does not match the original.');
+  const archivedState = path.join(archive, 'driver-state');
+  if (fs.existsSync(stateDir)) {
+    if (!fs.existsSync(archivedState)) {
+      const partial = path.join(archive, 'driver-state.partial');
+      fs.rmSync(partial, { recursive: true, force: true });
+      try {
+        rename(stateDir, archivedState);
+      } catch (error) {
+        if (error.code !== 'EXDEV') throw error;
+        copyTree(stateDir, partial);
+        if (treeDigest(stateDir) !== treeDigest(partial)) throw new Error('The staged driver state copy does not match the original.');
+        fs.renameSync(partial, archivedState);
+      }
+    }
+    // The verified copy is complete; removing the owned original is safe to retry.
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+  fs.writeFileSync(path.join(archive, 'complete.json'), JSON.stringify({ stagedState: fs.existsSync(archivedState) }) + '\n', { mode: 0o600 });
+  fs.rmSync(journalPath);
+}
+
+module.exports = { archiveJournal, recoveryPorts, assertNoSessionReferences, assertOwnedStateDirectory, recoverJournal, recoveryIdentity };

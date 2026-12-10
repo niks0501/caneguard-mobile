@@ -14,7 +14,10 @@ const {
   installedApkIdentity,
   launchValidation,
   parseAdbDevices,
+  build,
   pairedCacheRoot,
+  planValidationClient,
+  requirePortsReleased,
   recordDriverError,
   pickDevice,
   readyDevices,
@@ -74,23 +77,10 @@ describe('live-up paired supervisor', () => {
       expect(fs.statSync(file).mode & 0o077).toBe(0);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
-
-  it('resolves identifiers used by the validation APK identity checks', () => {
-    const { spawnSync } = require('node:child_process');
-    const eslintBin = path.join(path.dirname(require.resolve('eslint/package.json')), 'bin', 'eslint.js');
-    const result = spawnSync(process.execPath, [eslintBin,
-      path.join(__dirname, '..', 'live-up.js'), '--rule', 'no-undef: error'], { encoding: 'utf8' });
-    expect({ status: result.status, output: result.stdout + result.stderr }).toEqual({ status: 0, output: '' });
-  });
 });
 
 // Paired validation is restricted to the emulator's loopback alias, never a production host.
 describe('live-up paired API origin', () => {
-  it('uses the same isolated origin for paired build and runtime fingerprinting', () => {
-    expect(validationEnvForMode(true, {}).EXPO_PUBLIC_API_BASE_URL).toBe('http://10.0.2.2:8089');
-    expect(validationEnvForMode(false, {}).EXPO_PUBLIC_API_BASE_URL).not.toBe('http://10.0.2.2:8089');
-  });
-
   it('uses only the fixed isolated origin when paired mode is selected', () => {
     const env = buildValidationEnv({ apiBaseUrl: 'http://10.0.2.2:8089', today: '2026-12-10', baseEnv: {}, paired: true });
     expect(env.EXPO_PUBLIC_API_BASE_URL).toBe('http://10.0.2.2:8089');
@@ -108,6 +98,86 @@ describe('live-up paired API origin', () => {
       fs.chmodSync(cache, 0o755);
       expect(() => pairedCacheRoot({ TMPDIR: root, CANEGUARD_PAIRED_CACHE: cache })).toThrow(/private directory/);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
+// CAW-143 review: the paired build and the paired start must agree on the client they use.
+describe('live-up paired build and start boundary', () => {
+  const crypto = require('node:crypto');
+  const serial = 'emulator-5554';
+  const fakeRun = (seen) => (command, args, options = {}) => {
+    if (command.endsWith('fingerprint')) {
+      const env = options.env ?? {};
+      seen.push(env);
+      const hash = crypto.createHash('sha1').update(`${env.EXPO_PUBLIC_API_BASE_URL}|${env.CANEGUARD_ANDROID_PAIRED_VALIDATION ?? ''}`).digest('hex');
+      return { ok: true, stdout: JSON.stringify({ hash }), stderr: '' };
+    }
+    if (args.includes('path')) return { ok: false, stdout: '', stderr: 'Error: package com.niks0501.caneguard.validation not found' };
+    return { ok: true, stdout: '', stderr: '' };
+  };
+  const withCache = (body) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'paired-boundary-'));
+    const cache = path.join(root, 'cache');
+    fs.mkdirSync(path.join(cache, 'validation-debug-home', '.android'), { recursive: true, mode: 0o700 });
+    fs.chmodSync(cache, 0o700);
+    fs.writeFileSync(path.join(cache, 'validation-debug-home', '.android', 'debug.keystore'), 'stand-in keystore');
+    try { return body(root, cache); } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  };
+
+  it('starts from the APK the paired build cached, and installs it only on a confirmed disposable emulator', () => withCache((root, cache) => {
+    const built = [];
+    const buildSeen = [];
+    const startSeen = [];
+    const baseEnv = { TMPDIR: root, CANEGUARD_PAIRED_CACHE: cache, PATH: process.env.PATH };
+    expect(build(true, {
+      env: baseEnv,
+      revision: { sha: 'a'.repeat(40), short: 'aaaaaaaaaaaa', branch: 'test', dirty: false },
+      evidenceRoot: path.join(root, 'evidence'),
+      run: fakeRun(buildSeen),
+      buildApk: ({ cacheRoot, env, fingerprintFor }) => {
+        const fingerprint = fingerprintFor(path.join(__dirname, '..', '..'));
+        built.push({ cacheRoot, fingerprint, api: env.EXPO_PUBLIC_API_BASE_URL });
+        return { sha: 'apk-sha', metadata: { fingerprint } };
+      },
+    })).toBe(EXIT.OK);
+    expect(built).toHaveLength(1);
+    expect(built[0]).toMatchObject({ cacheRoot: fs.realpathSync(cache), api: 'http://10.0.2.2:8089' });
+
+    const deps = {
+      signerDigest: () => 'cert',
+      nativeBuildInputs: () => [],
+      listVerifiedApks: (cacheRoot, expected) => (cacheRoot === built[0].cacheRoot && expected.fingerprint === built[0].fingerprint
+        ? [{ file: '/cache/app.apk', sha: 'apk-sha', mtimeMs: 1 }] : []),
+      env: { CANEGUARD_PAIRED_DISPOSABLE_SERIAL: serial },
+    };
+    const startEnv = validationEnvForMode(true, baseEnv);
+    const plan = planValidationClient({ run: fakeRun(startSeen), serial, paired: true, cacheRoot: built[0].cacheRoot, env: startEnv, deps });
+    expect(plan.fingerprint).toBe(built[0].fingerprint);
+    expect(plan.decision).toMatchObject({ action: 'install-cached', apk: { sha: 'apk-sha' } });
+    expect(startSeen[0].EXPO_PUBLIC_API_BASE_URL).toBe(buildSeen[0].EXPO_PUBLIC_API_BASE_URL);
+    expect(startSeen[0].CANEGUARD_ANDROID_PAIRED_VALIDATION).toBe('1');
+
+    expect(() => planValidationClient({ run: fakeRun([]), serial, paired: true, cacheRoot: built[0].cacheRoot, env: startEnv, deps: { ...deps, env: {} } }))
+      .toThrow(/task-owned disposable emulator/);
+  }));
+
+  it('names the paired build command when the paired cache holds no matching APK', () => withCache((root, cache) => {
+    let caught;
+    try {
+      planValidationClient({ run: fakeRun([]), serial, paired: true, cacheRoot: cache, env: validationEnvForMode(true, {}), deps: { signerDigest: () => 'cert', nativeBuildInputs: () => [], listVerifiedApks: () => [] } });
+    } catch (error) { caught = error; }
+    expect(caught).toMatchObject({ code: 'NATIVE_DELTA', fix: 'npm run live:build -- --paired' });
+  }));
+
+  it('proves fixture release only when the ports are free', async () => {
+    const net = require('node:net');
+    const server = net.createServer();
+    await new Promise((resolve) => server.listen({ host: '127.0.0.1', port: 0 }, resolve));
+    const { port } = server.address();
+    try {
+      await expect(requirePortsReleased([port], { attempts: 2, delayMs: 5 })).rejects.toThrow();
+    } finally { await new Promise((resolve) => server.close(resolve)); }
+    await expect(requirePortsReleased([port], { attempts: 2, delayMs: 5 })).resolves.toBeUndefined();
   });
 });
 

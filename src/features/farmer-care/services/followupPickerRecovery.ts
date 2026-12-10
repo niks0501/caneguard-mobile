@@ -1,16 +1,13 @@
 import type { CaneGuardDatabase } from '@/database/database';
-import { claimPickerLaunch, beginPickerLaunch, endPickerLaunch, readPickerLaunch } from '@/features/detection/imagePicker/pickerLaunchRecord';
+import { claimPickerLaunch, launchPicker, readPickerLaunch } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import { isFarmerFollowupInquiryClosed, listFarmerFollowups, saveFarmerFollowupDraft } from '@/features/farmer-care/data/farmerFollowupRepository';
 import { deleteFarmerFollowupPhoto, saveFarmerFollowupPhoto } from '@/features/farmer-care/services/farmerFollowupPhoto';
 import { releaseLiveScanImage } from '@/features/records/services/liveScanImages';
 
 type Launch = { owner: string; inquiryId: string; roundId: string };
 
-export async function markFollowupPicker(launch: Launch): Promise<string> {
-  return beginPickerLaunch({ flow: 'respond', ...launch });
-}
-export async function clearFollowupPicker(token: string): Promise<void> {
-  await endPickerLaunch(token);
+export function launchFollowupPicker<T extends { canceled: boolean }>(launch: Launch, open: () => Promise<T>): Promise<T> {
+  return launchPicker({ flow: 'respond', ...launch }, open);
 }
 export async function hasFollowupPicker(): Promise<boolean> {
   return (await readPickerLaunch())?.flow === 'respond';

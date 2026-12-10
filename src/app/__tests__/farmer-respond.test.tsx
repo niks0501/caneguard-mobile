@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react-nativ
 import { useLocalSearchParams } from 'expo-router';
 import type { DatabaseSync } from 'node:sqlite';
 
+import { launchPicker } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import FarmerRespondScreen from '@/app/farmer-respond';
 import type { CaneGuardDatabase } from '@/database/database';
 import { cacheFarmerFollowups, listFarmerFollowups } from '@/features/farmer-care/data/farmerFollowupRepository';
@@ -104,16 +105,25 @@ it('waits for a recovered camera photo before allowing edits, then keeps it with
   }
 });
 
-// CAW-143 review: a second picker refused as cancelled must not take the first photo from its draft.
-it('keeps the first picker record when the native gallery resolves cancelled without opening', async () => {
+// CAW-143 review: a pick made while another picker is open must leave the first picker's record alone.
+it.each([['gallery', 'Choose photo'], ['camera', 'Take photo']])('opens nothing and keeps the first picker record when %s is pressed during another launch', async (_name, label) => {
   await AsyncStorage.clear();
-  const first = { flow: 'scan', sourceType: 'camera', followUpOf: 'scan-9', token: 'open-picker' };
-  await AsyncStorage.setItem('@caneguard/pending-picker-launch', JSON.stringify(first));
   jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(null);
-  jest.mocked(ImagePicker.launchImageLibraryAsync).mockResolvedValueOnce({ canceled: true, assets: null } as ImagePicker.ImagePickerResult);
-  await render(<FarmerRespondScreen />);
-  await fireEvent.press(screen.getByText('Choose photo'));
-  await waitFor(() => expect(ImagePicker.launchImageLibraryAsync).toHaveBeenCalled());
-  await waitFor(async () => expect(JSON.parse((await AsyncStorage.getItem('@caneguard/pending-picker-launch')) as string)).toEqual(first));
-  expect(screen.queryByText('Remove photo')).toBeNull();
+  jest.mocked(ImagePicker.launchImageLibraryAsync).mockClear();
+  jest.mocked(ImagePicker.launchCameraAsync).mockClear();
+  let settle: () => void = () => undefined;
+  const opened = jest.fn();
+  const firstRun = launchPicker({ flow: 'scan', sourceType: 'camera', followUpOf: 'scan-9' }, () => { opened(); return new Promise<{ canceled: boolean }>((resolve) => { settle = () => resolve({ canceled: true }); }); });
+  while (!opened.mock.calls.length) await new Promise((resolve) => setTimeout(resolve, 0));
+  try {
+    await render(<FarmerRespondScreen />);
+    await fireEvent.press(screen.getByText(label));
+    expect(ImagePicker.launchImageLibraryAsync).not.toHaveBeenCalled();
+    expect(ImagePicker.launchCameraAsync).not.toHaveBeenCalled();
+    expect(JSON.parse((await AsyncStorage.getItem('@caneguard/pending-picker-launch')) as string)).toMatchObject({ flow: 'scan', followUpOf: 'scan-9' });
+    expect(screen.queryByText('Remove photo')).toBeNull();
+  } finally {
+    settle();
+    await firstRun;
+  }
 });

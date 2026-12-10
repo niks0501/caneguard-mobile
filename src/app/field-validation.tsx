@@ -1,5 +1,5 @@
 import { LocationAccuracy } from '@/features/reports/components/LocationAccuracy';
-import { beginPickerLaunch, endPickerLaunch, runPickerLaunch } from '@/features/detection/imagePicker/pickerLaunchRecord';
+import { launchPicker } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import { Feather } from '@expo/vector-icons';
 import { Image as ExpoImage } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
@@ -65,10 +65,7 @@ interface ValidationPhotoSelection {
 }
 
 /** Field Validation has no recovery; its launch is recorded so no other flow claims its result. A failed start reaches the caller's failure handler. */
-async function trackPickerLaunch<T extends { canceled: boolean }>(launch: () => Promise<T>): Promise<T> {
-  const token = await beginPickerLaunch({ flow: 'validation' });
-  try { return await runPickerLaunch(token, launch); } finally { try { await endPickerLaunch(token); } catch { /* Best effort. */ } }
-}
+const trackPickerLaunch = <T extends { canceled: boolean }>(launch: () => Promise<T>): Promise<T> => launchPicker({ flow: 'validation' }, launch);
 
 export default function FieldValidationScreen() {
   const theme = useTheme();

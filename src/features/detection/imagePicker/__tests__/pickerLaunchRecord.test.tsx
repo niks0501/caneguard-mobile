@@ -1,13 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 
+import { launchFollowupPicker } from '@/features/farmer-care/services/followupPickerRecovery';
 import { pickScanImage } from '@/features/detection/imagePicker/pickScanImage';
 import {
-  beginPickerLaunch,
+  launchPicker,
   PICKER_LAUNCH_KEY,
-  runPickerLaunch,
   claimPickerLaunch,
-  endPickerLaunch,
   readPickerLaunch,
 } from '@/features/detection/imagePicker/pickerLaunchRecord';
 
@@ -29,9 +28,18 @@ beforeEach(async () => {
 
 // A record left by a process Android killed: no picker is open in this process.
 const leftover = (launch: object) => AsyncStorage.setItem(PICKER_LAUNCH_KEY, JSON.stringify({ ...launch, token: 'dead-process' }));
-const open: string[] = [];
-const begin = async (launch: Parameters<typeof beginPickerLaunch>[0]) => { const token = await beginPickerLaunch(launch); open.push(token); return token; };
-afterEach(async () => { while (open.length) await endPickerLaunch(open.pop() as string); });
+const stored = async () => JSON.parse((await AsyncStorage.getItem(PICKER_LAUNCH_KEY)) as string) as Record<string, unknown> | null;
+const scan = { flow: 'scan', sourceType: 'gallery', followUpOf: null } as const;
+const refused = { canceled: true, assets: null } as ImagePicker.ImagePickerResult;
+const cancelled = { canceled: true, assets: null } as ImagePicker.ImagePickerResult;
+
+// Starts a launch whose native call stays open until `settle` is called.
+function openPicker(launch: Parameters<typeof launchPicker>[0], native = jest.fn()) {
+  let settle: (value: ImagePicker.ImagePickerResult | Error) => void = () => undefined;
+  const run = launchPicker(launch, () => { native(); return new Promise<ImagePicker.ImagePickerResult>((resolve, reject) => { settle = (value) => (value instanceof Error ? reject(value) : resolve(value)); }); });
+  const started = async () => { while (!native.mock.calls.length) await new Promise((resolve) => setTimeout(resolve, 0)); };
+  return { run, settle: (value: ImagePicker.ImagePickerResult | Error) => settle(value), started, native };
+}
 
 // CAW-143 review: Android keeps one pending result, so one launch record names its owner.
 it('lets Scan leave a Respond launch and its photo for Respond recovery', async () => {
@@ -47,13 +55,6 @@ it('does not hand a Scan photo to Respond recovery', async () => {
   expect(await claimPickerLaunch('respond')).toEqual({ kind: 'other' });
   expect(ImagePicker.getPendingResultAsync).not.toHaveBeenCalled();
   expect(await claimPickerLaunch('scan')).toMatchObject({ kind: 'mine', launch: { followUpOf: 'scan-9', sourceType: 'camera' } });
-});
-
-it('settles an older launch and drops its pending photo before a new pick starts', async () => {
-  await leftover(respond);
-  await begin({ flow: 'scan', sourceType: 'gallery', followUpOf: null });
-  expect(ImagePicker.getPendingResultAsync).toHaveBeenCalledTimes(1);
-  expect(await readPickerLaunch()).toEqual({ flow: 'scan', sourceType: 'gallery', followUpOf: null });
 });
 
 it('drops a Field Validation launch without giving its photo to Scan', async () => {
@@ -73,50 +74,127 @@ it('leaves an unmarked result unread for Scan when Respond recovery runs first',
   expect(await claimPickerLaunch('scan')).toEqual({ kind: 'none', result: photo });
 });
 
-// CAW-143 review: a result still pending at begin belongs to an earlier launch, never the new one.
-it('drops an old pending result instead of attributing it to a newly marked launch', async () => {
-  await leftover(respond);
-  jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValueOnce(photo).mockResolvedValue(null);
-  await begin({ flow: 'scan', sourceType: 'camera', followUpOf: null });
-  expect(await claimPickerLaunch('scan')).toMatchObject({ kind: 'mine', result: null });
+
+// CAW-184 design: the record is on disk before the native picker opens, and gone after it settles.
+it('writes the launch record before the native picker opens and removes it once it settles', async () => {
+  jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(null);
+  let onDisk: Record<string, unknown> | null = null;
+  const result = await launchPicker(respond, async () => { onDisk = await stored(); return cancelled; });
+  expect(onDisk).toMatchObject(respond);
+  expect(result).toBe(cancelled);
+  expect(await stored()).toBeNull();
 });
 
-it('starts no launch when the old pending result cannot be read', async () => {
+it('drops an older launch record and its pending photo before a new pick opens', async () => {
+  await leftover(respond);
+  let onDisk: Record<string, unknown> | null = null;
+  await launchPicker(scan, async () => { onDisk = await stored(); return cancelled; });
+  expect(ImagePicker.getPendingResultAsync).toHaveBeenCalledTimes(1);
+  expect(onDisk).toMatchObject(scan);
+});
+
+it('opens nothing and keeps the old record when the old pending result cannot be read', async () => {
   await leftover(respond);
   jest.mocked(ImagePicker.getPendingResultAsync).mockRejectedValueOnce(new Error('native read failed'));
-  await expect(beginPickerLaunch({ flow: 'validation' })).rejects.toThrow('native read failed');
+  const native = jest.fn();
+  await expect(launchPicker({ flow: 'validation' }, async () => { native(); return cancelled; })).rejects.toThrow('native read failed');
+  expect(native).not.toHaveBeenCalled();
   expect(await readPickerLaunch()).toEqual(respond);
-});
-
-// A cancelled or abandoned picker needs no lease release: finishing or the next launch supersedes it.
-it('lets a new pick start after a cancelled one and after one whose activity was recreated', async () => {
+  // The failed drain released the launch: the next pick opens.
   jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(null);
-  const cancelled = await begin(respond);
-  await endPickerLaunch(cancelled);
-  open.pop();
-  expect(await readPickerLaunch()).toBeNull();
-  await begin(respond);
-  // The activity is recreated in the same runtime: the first launch's promise never settles.
-  expect(await claimPickerLaunch('respond')).toMatchObject({ kind: 'mine', launch: respond, result: null });
-  await begin({ flow: 'scan', sourceType: 'gallery', followUpOf: null });
-  expect(await readPickerLaunch()).toEqual({ flow: 'scan', sourceType: 'gallery', followUpOf: null });
+  await expect(launchPicker(scan, async () => cancelled)).resolves.toBe(cancelled);
 });
 
-it('keeps the record of an open picker when another flow only checks for recovery', async () => {
+it('opens the next pick after the earlier one was cancelled and after one that rejected', async () => {
   jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(null);
-  await begin(respond);
-  expect(await claimPickerLaunch('scan')).toEqual({ kind: 'other' });
-  expect(await readPickerLaunch()).toEqual(respond);
+  await launchPicker(respond, async () => cancelled);
+  const first = openPicker(respond);
+  await first.started();
+  first.settle(new Error('no activity'));
+  await expect(first.run).rejects.toThrow('no activity');
+  expect(await readPickerLaunch()).toBeNull();
+  const next = openPicker(scan);
+  await next.started();
+  expect(next.native).toHaveBeenCalledTimes(1);
+  next.settle(cancelled);
+  await next.run;
 });
 
-it('keeps a newer launch when an older flow finishes late', async () => {
-  await endPickerLaunch('some-older-token');
-  const current = await begin(respond);
-  await endPickerLaunch('some-older-token');
-  expect(await readPickerLaunch()).toEqual(respond);
-  await endPickerLaunch(current);
-  open.pop();
-  expect(await readPickerLaunch()).toBeNull();
+it('opens one picker when a pick is tapped twice at once', async () => {
+  jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(null);
+  const native = jest.fn();
+  const first = openPicker(respond, native);
+  const second = launchPicker(respond, async () => { native(); return cancelled; });
+  await expect(second).resolves.toEqual({ canceled: true, assets: null });
+  await first.started();
+  first.settle(cancelled);
+  await first.run;
+  expect(native).toHaveBeenCalledTimes(1);
+});
+
+// CAW-143 review: expo-image-picker 58 refuses a launch made while another is open by resolving
+// { canceled: true, assets: null }. The refused launch must not touch the first picker's record.
+const paths = {
+  'Scan camera': () => pickScanImage('camera'),
+  'Scan gallery': () => pickScanImage('gallery'),
+  'Respond camera': () => launchFollowupPicker({ owner: 'farmer-b', inquiryId: 'i-2', roundId: 'r-2' }, () => ImagePicker.launchCameraAsync({})),
+  'Respond gallery': () => launchFollowupPicker({ owner: 'farmer-b', inquiryId: 'i-2', roundId: 'r-2' }, () => ImagePicker.launchImageLibraryAsync({})),
+  'Field Validation camera': () => launchPicker({ flow: 'validation' }, () => ImagePicker.launchCameraAsync({})),
+  'Field Validation gallery': () => launchPicker({ flow: 'validation' }, () => ImagePicker.launchImageLibraryAsync({})),
+} as const;
+
+it.each(Object.keys(paths) as (keyof typeof paths)[])(
+  'refuses %s while an earlier picker is open, so the first photo reaches its draft',
+  async (name) => {
+    jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(null);
+    jest.mocked(ImagePicker.requestCameraPermissionsAsync).mockResolvedValue({ granted: true, canAskAgain: true } as never);
+    jest.mocked(ImagePicker.launchCameraAsync).mockResolvedValue(refused);
+    jest.mocked(ImagePicker.launchImageLibraryAsync).mockResolvedValue(refused);
+    const first = openPicker(respond);
+    await first.started();
+    const before = await AsyncStorage.getItem(PICKER_LAUNCH_KEY);
+    const setItem = jest.spyOn(AsyncStorage, 'setItem');
+    setItem.mockClear();
+    jest.mocked(ImagePicker.getPendingResultAsync).mockClear();
+
+    await paths[name]();
+
+    expect(ImagePicker.launchCameraAsync).not.toHaveBeenCalled();
+    expect(ImagePicker.launchImageLibraryAsync).not.toHaveBeenCalled();
+    expect(setItem).not.toHaveBeenCalled();
+    expect(await AsyncStorage.getItem(PICKER_LAUNCH_KEY)).toBe(before);
+    expect(await claimPickerLaunch('scan')).toEqual({ kind: 'other' });
+    expect(await claimPickerLaunch('respond')).toEqual({ kind: 'other' });
+    expect(ImagePicker.getPendingResultAsync).not.toHaveBeenCalled();
+    first.settle(cancelled);
+    await first.run;
+  },
+);
+
+// An activity the system killed takes the process with it: a never-settling launch keeps its record,
+// and a fresh runtime recovers its photo to its own draft.
+it('keeps a never-settling launch record and recovers it to its draft in a fresh runtime', async () => {
+  jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(null);
+  type Record_ = typeof import('@/features/detection/imagePicker/pickerLaunchRecord');
+  const runtime = (): Record_ => {
+    let loaded!: Record_;
+    jest.isolateModules(() => {
+      jest.doMock('@react-native-async-storage/async-storage', () => AsyncStorage);
+      jest.doMock('expo-image-picker', () => ImagePicker);
+      // eslint-disable-next-line @typescript-eslint/no-require-imports -- a fresh module registry needs a synchronous require
+      loaded = require('@/features/detection/imagePicker/pickerLaunchRecord');
+    });
+    return loaded;
+  };
+  const native = jest.fn();
+  // The first runtime's launch never settles: Android killed its activity and process.
+  void runtime().launchPicker(respond, () => { native(); return new Promise<ImagePicker.ImagePickerResult>(() => undefined); });
+  while (!native.mock.calls.length) await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(await stored()).toMatchObject(respond);
+  jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(photo);
+  expect(await runtime().claimPickerLaunch('respond')).toMatchObject({ kind: 'mine', launch: respond, result: photo });
+  jest.dontMock('@react-native-async-storage/async-storage');
+  jest.dontMock('expo-image-picker');
 });
 
 it('keeps the record when the native read fails so recovery can retry', async () => {
@@ -125,69 +203,6 @@ it('keeps the record when the native read fails so recovery can retry', async ()
   await expect(claimPickerLaunch('respond')).rejects.toThrow('native read failed');
   expect(await readPickerLaunch()).toEqual(respond);
   expect(await claimPickerLaunch('respond')).toMatchObject({ kind: 'mine', result: photo });
-});
-
-// CAW-143 review: expo-image-picker 58 resolves { canceled: true, assets: null } instead of rejecting
-// when a picker is already open. That refused launch must not take the first photo from its draft.
-const refused = { canceled: true, assets: null } as ImagePicker.ImagePickerResult;
-const nativeLaunches = {
-  'Scan camera': () => pickScanImage('camera'),
-  'Scan gallery': () => pickScanImage('gallery'),
-  'Respond gallery': async () => {
-    const token = await begin({ flow: 'respond', owner: 'farmer-b', inquiryId: 'i-2', roundId: 'r-2' });
-    return runPickerLaunch(token, () => ImagePicker.launchImageLibraryAsync({}));
-  },
-  'Field Validation camera': async () => {
-    const token = await begin({ flow: 'validation' });
-    return runPickerLaunch(token, () => ImagePicker.launchCameraAsync({}));
-  },
-  'Field Validation gallery': async () => {
-    const token = await begin({ flow: 'validation' });
-    return runPickerLaunch(token, () => ImagePicker.launchImageLibraryAsync({}));
-  },
-} as const;
-
-it.each(Object.keys(nativeLaunches) as (keyof typeof nativeLaunches)[])(
-  'restores the first launch when %s is refused as cancelled, so the first photo reaches its draft',
-  async (name) => {
-    jest.mocked(ImagePicker.launchCameraAsync).mockClear();
-    jest.mocked(ImagePicker.launchImageLibraryAsync).mockClear();
-    jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(null);
-    jest.mocked(ImagePicker.requestCameraPermissionsAsync).mockResolvedValue({ granted: true, canAskAgain: true } as never);
-    jest.mocked(ImagePicker.launchCameraAsync).mockResolvedValue(refused);
-    jest.mocked(ImagePicker.launchImageLibraryAsync).mockResolvedValue(refused);
-    const first = await begin(respond);
-    const outcome = await nativeLaunches[name]();
-    const native = name.includes('camera') ? ImagePicker.launchCameraAsync : ImagePicker.launchImageLibraryAsync;
-    expect(native).toHaveBeenCalledTimes(1);
-    expect(outcome).not.toMatchObject({ kind: 'error' });
-    open.length = 0;
-    expect(await readPickerLaunch()).toEqual(respond);
-    // The first picker's activity is later recreated: its photo is claimed by its own draft.
-    jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(photo);
-    expect(await claimPickerLaunch('scan')).toEqual({ kind: 'other' });
-    expect(await claimPickerLaunch('respond')).toMatchObject({ kind: 'mine', launch: respond, result: photo });
-    await endPickerLaunch(first);
-  },
-);
-
-it('restores the earlier record when the native launch rejects', async () => {
-  jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(null);
-  jest.mocked(ImagePicker.launchImageLibraryAsync).mockRejectedValue(new Error('no activity'));
-  await begin(respond);
-  const token = await begin({ flow: 'validation' });
-  await expect(runPickerLaunch(token, () => ImagePicker.launchImageLibraryAsync({}))).rejects.toThrow('no activity');
-  open.pop();
-  expect(await readPickerLaunch()).toEqual(respond);
-});
-
-it('removes a cancelled launch when it replaced nothing', async () => {
-  jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(null);
-  jest.mocked(ImagePicker.launchImageLibraryAsync).mockResolvedValue(refused);
-  const only = await begin(respond);
-  await runPickerLaunch(only, () => ImagePicker.launchImageLibraryAsync({}));
-  open.pop();
-  expect(await readPickerLaunch()).toBeNull();
 });
 
 // CAW-138 keeps Scan unchanged: an upgrade must still read the shipped marker.

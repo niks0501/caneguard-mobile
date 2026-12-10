@@ -12,8 +12,7 @@ import { useAuth } from '@/features/auth/hooks/useAuth';
 import { isFarmerFollowupInquiryClosed, listFarmerFollowups, queueFarmerFollowupResponse, saveFarmerFollowupDraft } from '@/features/farmer-care/data/farmerFollowupRepository';
 import { useFarmerCare } from '@/features/farmer-care/hooks/useFarmerCare';
 import { deleteFarmerFollowupPhoto, saveFarmerFollowupPhoto } from '@/features/farmer-care/services/farmerFollowupPhoto';
-import { clearFollowupPicker, markFollowupPicker, recoverFollowupPicker } from '@/features/farmer-care/services/followupPickerRecovery';
-import { runPickerLaunch } from '@/features/detection/imagePicker/pickerLaunchRecord';
+import { launchFollowupPicker, recoverFollowupPicker } from '@/features/farmer-care/services/followupPickerRecovery';
 import { useTheme } from '@/hooks/use-theme';
 import { releaseLiveScanImage } from '@/features/records/services/liveScanImages';
 import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
@@ -74,11 +73,9 @@ function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) 
   const pick = async (camera: boolean) => {
     if (!ownerIdentity || !access.current) return;
     setBusy(true);
-    let launchToken: string | null = null;
     try {
       if (!inquiryId || !roundId) return;
-      launchToken = await markFollowupPicker({ owner: ownerIdentity, inquiryId, roundId });
-      const result = await runPickerLaunch(launchToken, () => (camera ? ImagePicker.launchCameraAsync({ mediaTypes: ['images'] })
+      const result = await launchFollowupPicker({ owner: ownerIdentity, inquiryId, roundId }, () => (camera ? ImagePicker.launchCameraAsync({ mediaTypes: ['images'] })
         : ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'] })));
       if (!access.current || result.canceled || !result.assets[0]) return;
       const uri = await saveFarmerFollowupPhoto(ownerIdentity, result.assets[0].uri);
@@ -94,7 +91,6 @@ function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) 
         }
       } finally { releaseLiveScanImage(uri); }
     } catch { if (access.current) setError(true); } finally {
-      try { if (launchToken) await clearFollowupPicker(launchToken); } catch { if (access.current) setError(true); }
       if (access.current) setBusy(false);
     }
   };

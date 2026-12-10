@@ -1,6 +1,6 @@
 import * as ImagePicker from 'expo-image-picker';
 
-import { beginPickerLaunch, endPickerLaunch, runPickerLaunch } from '@/features/detection/imagePicker/pickerLaunchRecord';
+import { launchPicker } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import {
   readPickerOutcome,
   type PickerOutcome,
@@ -20,26 +20,6 @@ export const SCAN_IMAGE_PICKER_OPTIONS: ImagePicker.ImagePickerOptions = {
 export type ScanPickOutcome =
   | PickerOutcome
   | { kind: 'permission-denied'; canAskAgain: boolean };
-
-/**
- * Records the picker launch so an Android process kill can label the result and
- * keep its Check Again link. No image URI or note text is persisted here.
- */
-export async function rememberPendingPickerSource(
-  sourceType: ScanSourceType,
-  followUpOf: string | null = null,
-): Promise<string> {
-  return beginPickerLaunch({ flow: 'scan', followUpOf, sourceType });
-}
-
-export async function clearPendingPickerSource(token: string) {
-  try {
-    await endPickerLaunch(token);
-  } catch {
-    // The marker contains no user image data and can be safely overwritten on
-    // the next request.
-  }
-}
 
 /**
  * Opens the camera or gallery and normalizes the result into a scan selection
@@ -69,20 +49,11 @@ export async function pickScanImage(
     }
   }
 
-  let launchToken: string;
   try {
-    launchToken = await rememberPendingPickerSource(sourceType, options.followUpOf ?? null);
-  } catch {
-    return { code: 'PICKER_FAILED', kind: 'error', message: sourceType === 'camera' ? 'The camera could not be opened. Please try again.' : 'The gallery could not be opened. Please try again.', stage: 'image-acquisition' };
-  }
-  try {
-    const result =
+    const result = await launchPicker({ flow: 'scan', followUpOf: options.followUpOf ?? null, sourceType }, () =>
       sourceType === 'camera'
-        ? await runPickerLaunch(launchToken, () => ImagePicker.launchCameraAsync({
-            ...SCAN_IMAGE_PICKER_OPTIONS,
-            cameraType: ImagePicker.CameraType.back,
-          }))
-        : await runPickerLaunch(launchToken, () => ImagePicker.launchImageLibraryAsync(SCAN_IMAGE_PICKER_OPTIONS));
+        ? ImagePicker.launchCameraAsync({ ...SCAN_IMAGE_PICKER_OPTIONS, cameraType: ImagePicker.CameraType.back })
+        : ImagePicker.launchImageLibraryAsync(SCAN_IMAGE_PICKER_OPTIONS));
     return readPickerOutcome(result, sourceType);
   } catch {
     return {
@@ -94,8 +65,6 @@ export async function pickScanImage(
           : 'The gallery could not be opened. Please try again.',
       stage: 'image-acquisition',
     };
-  } finally {
-    await clearPendingPickerSource(launchToken);
   }
 }
 

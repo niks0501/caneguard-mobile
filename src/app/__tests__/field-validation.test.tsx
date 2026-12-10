@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 
-import { claimPickerLaunch, PICKER_LAUNCH_KEY } from '@/features/detection/imagePicker/pickerLaunchRecord';
+import { claimPickerLaunch, launchPicker, PICKER_LAUNCH_KEY } from '@/features/detection/imagePicker/pickerLaunchRecord';
 
 import FieldValidationScreen from '@/app/field-validation';
 import { ToastProvider } from '@/components/ui/Toast';
@@ -786,44 +786,59 @@ describe('FieldValidationScreen', () => {
       ).not.toBeOnTheScreen();
     });
 
-  // CAW-143 review: expo-image-picker resolves { canceled: true, assets: null } when another picker is open.
-  describe('a launch the native picker refuses as cancelled', () => {
-    const first = { flow: 'scan', sourceType: 'camera', followUpOf: 'scan-9', token: 'open-picker' };
-    const refused = { canceled: true, assets: null };
+  // CAW-143 review: expo-image-picker refuses a launch made while another picker is open by resolving { canceled: true, assets: null }.
+  describe('a launch made while another picker is open', () => {
+    const first = { flow: 'scan', sourceType: 'camera', followUpOf: 'scan-9' } as const;
     const photo = { canceled: false, assets: [{ uri: 'file:///picker/first.jpg', width: 640, height: 480 }] };
 
-    beforeEach(async () => {
+    // The first picker stays open, as a real native picker does, until the test settles it.
+    async function withOpenFirstPicker(run: () => Promise<void>) {
       await AsyncStorage.clear();
-      await AsyncStorage.setItem(PICKER_LAUNCH_KEY, JSON.stringify(first));
       mockHook();
-    });
-
-    async function expectFirstPhotoStillReachesItsDraft() {
-      expect(JSON.parse((await AsyncStorage.getItem(PICKER_LAUNCH_KEY)) as string)).toEqual(first);
-      jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValueOnce(photo as never);
-      expect(await claimPickerLaunch('scan')).toMatchObject({ kind: 'mine', launch: { followUpOf: 'scan-9' }, result: photo });
+      jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(null);
+      jest.mocked(ImagePicker.launchCameraAsync).mockClear();
+      jest.mocked(ImagePicker.launchImageLibraryAsync).mockClear();
+      let settle: () => void = () => undefined;
+      const opened = jest.fn();
+      const firstRun = launchPicker(first, () => { opened(); return new Promise<{ canceled: boolean }>((resolve) => { settle = () => resolve({ canceled: true }); }); });
+      while (!opened.mock.calls.length) await new Promise((resolve) => setTimeout(resolve, 0));
+      jest.mocked(ImagePicker.getPendingResultAsync).mockClear();
+      try {
+        await run();
+        expect(JSON.parse((await AsyncStorage.getItem(PICKER_LAUNCH_KEY)) as string)).toMatchObject(first);
+        jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValueOnce(photo as never);
+        expect(await claimPickerLaunch('scan')).toEqual({ kind: 'other' });
+        expect(ImagePicker.getPendingResultAsync).not.toHaveBeenCalled();
+      } finally {
+        jest.mocked(ImagePicker.getPendingResultAsync).mockReset().mockResolvedValue(null);
+        settle();
+        await firstRun;
+      }
     }
 
-    it('keeps the first photo for its draft when the camera is refused', async () => {
-      jest.mocked(ImagePicker.launchCameraAsync).mockResolvedValueOnce(refused as never);
-      await render(<FieldValidationScreen />);
-      await fireEvent.press(screen.getByTestId('field-validation.capture-photo'));
-      await expectFirstPhotoStillReachesItsDraft();
+    it('keeps the first photo for its draft when the camera is pressed', async () => {
+      await withOpenFirstPicker(async () => {
+        await render(<FieldValidationScreen />);
+        await fireEvent.press(screen.getByTestId('field-validation.capture-photo'));
+        expect(ImagePicker.launchCameraAsync).not.toHaveBeenCalled();
+      });
     });
 
-    it('keeps the first photo for its draft when the gallery is refused', async () => {
-      jest.mocked(ImagePicker.launchImageLibraryAsync).mockResolvedValueOnce(refused as never);
-      await render(<FieldValidationScreen />);
-      await fireEvent.press(screen.getByText('Attach drone photo'));
-      await expectFirstPhotoStillReachesItsDraft();
+    it('keeps the first photo for its draft when the gallery is pressed', async () => {
+      await withOpenFirstPicker(async () => {
+        await render(<FieldValidationScreen />);
+        await fireEvent.press(screen.getByText('Attach drone photo'));
+        expect(ImagePicker.launchImageLibraryAsync).not.toHaveBeenCalled();
+      });
     });
 
     it('reports a launch that cannot be prepared through the camera failure handler', async () => {
+      jest.mocked(ImagePicker.launchCameraAsync).mockClear();
       jest.mocked(ImagePicker.getPendingResultAsync).mockRejectedValueOnce(new Error('native read failed'));
       await render(<ToastProvider><FieldValidationScreen /></ToastProvider>);
       await fireEvent.press(screen.getByTestId('field-validation.capture-photo'));
       expect(screen.getByText('Camera could not be opened')).toBeOnTheScreen();
-      expect(ImagePicker.launchCameraAsync).not.toHaveBeenCalledWith(expect.objectContaining({ mediaTypes: ['images'] }));
+      expect(ImagePicker.launchCameraAsync).not.toHaveBeenCalled();
     });
 
     it('reports a launch that cannot be prepared through the gallery failure handler', async () => {

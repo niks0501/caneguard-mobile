@@ -95,65 +95,40 @@ async function settle(): Promise<void> {
   await removeRecord();
 }
 
-/**
- * Starts a launch. Whatever native result is still pending belongs to an earlier launch, so it
- * is read and dropped first; if that read fails no launch starts, and a stale result can never
- * be taken for the new one. An earlier launch whose picker is still open has no pending result,
- * so nothing of its is lost, and its late finish cannot clear this record (it names another token).
- */
-export function beginPickerLaunch(launch: PickerLaunch): Promise<string> {
-  return serialized(async () => {
-    await ImagePicker.getPendingResultAsync();
-    const previous = await AsyncStorage.getItem(PICKER_LAUNCH_KEY);
-    await removeRecord();
-    const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-    previousRecords.set(token, previous);
-    await AsyncStorage.setItem(PICKER_LAUNCH_KEY, JSON.stringify({ ...launch, token }));
-    return token;
-  });
-}
-
-const previousRecords = new Map<string, string | null>();
+/** True from the moment a launch is accepted until its native call settles in this runtime. */
+let inFlight = false;
 
 /**
- * Gives a launch back when the native picker refused or failed to open it: the record it replaced,
- * if its picker is still open, is restored so that picker's result keeps its owner.
+ * The one way to open a picker. expo-image-picker refuses a launch (resolving cancelled) only
+ * while an earlier one is unsettled, and a pending native result never belongs to a launch that
+ * is still unsettled in this runtime. So a launch made while another is in flight is refused here
+ * first: nothing is written and nothing is opened, and the earlier record stays untouched.
+ * Otherwise the old pending result is drained, the new record is written before the native call,
+ * and the record is removed again once the call settles (if no later launch has replaced it).
  */
-export function abandonPickerLaunch(token: string): Promise<void> {
-  return serialized(async () => {
-    const previous = previousRecords.get(token) ?? null;
-    previousRecords.delete(token);
-    const stored = await readStored();
-    if (stored && stored.token !== token) return;
-    await removeRecord();
-    if (previous !== null) await AsyncStorage.setItem(PICKER_LAUNCH_KEY, previous);
-  });
-}
-
-/**
- * Runs the native launch for a begun launch. A rejection, and a cancelled result, hand the record
- * it replaced back: expo-image-picker resolves `{ canceled: true }` without opening when another
- * picker is already open, and a real cancel also leaves nothing to claim. The restored record
- * therefore only ever matters to a picker that is still open.
- */
-export async function runPickerLaunch<T extends { canceled: boolean }>(token: string, launch: () => Promise<T>): Promise<T> {
-  let result: T;
+export async function launchPicker<T extends { canceled: boolean }>(launch: PickerLaunch, open: () => Promise<T>): Promise<T> {
+  if (inFlight) return { canceled: true, assets: null } as unknown as T;
+  inFlight = true;
+  let token: string | null = null;
   try {
-    result = await launch();
-  } catch (error) {
-    await abandonPickerLaunch(token).catch(() => undefined);
-    throw error;
+    token = await serialized(async () => {
+      await ImagePicker.getPendingResultAsync();
+      await removeRecord();
+      const created = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+      await AsyncStorage.setItem(PICKER_LAUNCH_KEY, JSON.stringify({ ...launch, token: created }));
+      return created;
+    });
+    return await open();
+  } finally {
+    try {
+      if (token !== null) {
+        const mine = token;
+        await serialized(() => removeIfCurrent(mine));
+      }
+    } finally {
+      inFlight = false;
+    }
   }
-  if (result.canceled) await abandonPickerLaunch(token).catch(() => undefined);
-  return result;
-}
-
-/** Finishes a launch; a newer launch's record is left alone. */
-export function endPickerLaunch(token: string): Promise<void> {
-  return serialized(async () => {
-    previousRecords.delete(token);
-    await removeIfCurrent(token);
-  });
 }
 
 export type PickerClaim<F extends PickerFlow> =
@@ -168,6 +143,8 @@ export type PickerClaim<F extends PickerFlow> =
  */
 export function claimPickerLaunch<F extends PickerFlow>(flow: F): Promise<PickerClaim<F>> {
   return serialized(async () => {
+    // A launch still unsettled in this runtime owns the next result: leave it unread.
+    if (inFlight) return { kind: 'other' };
     const stored = await readStored();
     if (!stored) {
       // An unmarked result cannot be verified. Only Scan reports it; any other flow leaves it

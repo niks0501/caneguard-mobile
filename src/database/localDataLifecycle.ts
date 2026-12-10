@@ -38,6 +38,7 @@ import {
   listManagedScanImageUris,
   managedDisplayImageUri,
 } from '@/features/records/services/scanImageStorage';
+import { discardRescuedPhotos, listRescuedPhotoUris } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import { isLiveScanImage } from '@/features/records/services/liveScanImages';
 import { invalidateMobileNotificationsRefresh } from '@/features/notifications/services/refreshMobileNotifications';
 import { beginInquiryClear, endInquiryClear } from '@/features/farmer-care/services/inquiryReadGeneration';
@@ -393,6 +394,7 @@ export async function clearLocalDataForOwner(
     resetAdvisoryRefreshClock();
     const homeBarangayError = await clearOwnerHomeBarangay(owner);
     let followupPhotoError: StorageError | null = null;
+    try { await discardRescuedPhotos(owner); } catch { /* The photos are removed with the directory. */ }
     try { clearFarmerFollowupPhotos(owner); } catch (error) {
       followupPhotoError = toStorageError(error, 'DELETE_FAILED', 'Clearing response photos failed.');
     }
@@ -740,9 +742,11 @@ export async function purgeExpiredLocalData(
   if (deletedRows > 0) {
     clearOwnerMobileDataStore(database, owner, { cacheFetchedAt: 0 });
   }
+  let rescuedPhotos = new Set<string>();
+  try { rescuedPhotos = new Set(await listRescuedPhotoUris(owner)); } catch { /* Without the list, nothing extra is protected. */ }
   const imageCleanupErrors = [
     ...cleanupImages(targets, owner),
-    ...sweepOrphanedOwnerImages(database, owner),
+    ...sweepOrphanedOwnerImages(database, owner, rescuedPhotos),
   ];
   for (const uri of removedFollowupPhotos) {
     try { deleteFarmerFollowupPhoto(owner, uri); } catch (error) {
@@ -935,6 +939,7 @@ function cleanupImages(
 function sweepOrphanedOwnerImages(
   database: CaneGuardDatabase,
   owner: string,
+  rescuedPhotos: ReadonlySet<string> = new Set(),
 ): StorageError[] {
   const referenced = readReferencedImageUris(database, owner);
   const errors: StorageError[] = [];
@@ -973,7 +978,8 @@ function sweepOrphanedOwnerImages(
   }
   try {
     for (const uri of listFarmerFollowupPhotoUris(owner)) {
-      if (referenced.has(uri) || isLiveScanImage(uri)) continue;
+      // A rescued picker photo waits for its draft, so it is not an orphan.
+      if (referenced.has(uri) || isLiveScanImage(uri) || rescuedPhotos.has(uri)) continue;
       try { deleteFarmerFollowupPhoto(owner, uri); } catch (error: unknown) {
         errors.push(toStorageError(error, 'IMAGE_DELETE_FAILED', 'A leftover follow-up photo could not be removed during local-data cleanup.'));
       }

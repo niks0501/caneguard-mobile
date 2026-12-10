@@ -1,3 +1,5 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
 import { purgeExpiredLocalData } from '@/database/localDataLifecycle';
 import { farmerFollowupResponses } from '@/database/schema';
 import { holdLiveScanImage, releaseLiveScanImage } from '@/features/records/services/liveScanImages';
@@ -55,4 +57,24 @@ it('returns a cleanup warning if listing follow-up photos fails', async () => {
     expect(result.imageCleanupErrors).toHaveLength(1);
     expect(mockFiles.has(uri)).toBe(true);
   } finally { mockListFails = false; mockFiles.clear(); native.close(); }
+});
+
+// CAW-143 review: a photo rescued after Android recreated the activity has no draft row yet, and the
+// in-memory live set is empty after a restart, so cleanup must still keep it for its own farmer.
+it('keeps a rescued photo waiting for its draft but removes an unrelated orphan', async () => {
+  const { database, native } = openFarmerTestDatabase();
+  const prefix = `file:///documents/caneguard/followup-photos/${FARMER_A}/`;
+  const rescued = `${prefix}0d3c1c5e-9a53-4d4e-a6a0-5f1a7e3b2c11.jpg`;
+  const orphan = `${prefix}51214146-7439-48e0-aef4-d0e003f194b4.jpg`;
+  const launch = { flow: 'respond', owner: FARMER_A, inquiryId: 'inquiry', roundId: 'round' };
+  try {
+    await AsyncStorage.clear();
+    mockFiles.clear();
+    mockFiles.add(rescued);
+    mockFiles.add(orphan);
+    await AsyncStorage.setItem('@caneguard/rescued-picker-photo', JSON.stringify({ [JSON.stringify([FARMER_A, 'inquiry', 'round'])]: { launch, result: { canceled: false, assets: [] }, managedUri: rescued } }));
+    await purgeExpiredLocalData(database, FARMER_A, new Date('2026-12-10T00:00:00.000Z'));
+    expect(mockFiles.has(rescued)).toBe(true);
+    expect(mockFiles.has(orphan)).toBe(false);
+  } finally { await AsyncStorage.clear(); mockFiles.clear(); native.close(); }
 });

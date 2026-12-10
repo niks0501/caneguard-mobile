@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 import { useToast } from '@/components/ui/Toast';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { abandonLaunchOnRootMount, setPickerSessionOwner } from '@/features/detection/imagePicker/pickerLaunchRecord';
+import { saveFarmerFollowupPhoto } from '@/features/farmer-care/services/farmerFollowupPhoto';
 import { useLanguagePreference } from '@/providers/LanguagePreferenceProvider';
 import { FARMER_COPY } from '@/constants/copy';
 
@@ -24,7 +25,7 @@ export function PickerLossNotice() {
   useEffect(() => { setPickerSessionOwner(userId); }, [userId]);
   useEffect(() => {
     if (Platform.OS !== 'android') return;
-    void abandonLaunchOnRootMount().then(({ outcome, owner }) => { if (outcome === 'lost' && owner) setLost(owner); }).catch(() => undefined);
+    void abandonLaunchOnRootMount(saveFarmerFollowupPhoto).then(({ outcome, owner }) => { if (outcome === 'lost' && owner) setLost(owner); }).catch(() => undefined);
     // Once per root mount: later session or language changes must not look for a loss again.
   }, []);
   useEffect(() => {

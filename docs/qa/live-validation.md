@@ -84,7 +84,11 @@ A paired SQLite journey does not prove MySQL locking or production database conf
 
 Run these after code clearance, never before the review decision, on a disposable emulator and the disposable fixture only:
 
-1. Native camera recovery: take a follow-up photo with the camera, destroy the activity before the result returns, and confirm the photo returns to the same draft with its text.
+1. Native camera: check three cases separately, and record for each whether the app process was the same or a fresh one.
+   - Ordinary return: take a follow-up photo with the camera on a slow emulator, let it return after several seconds, and confirm the photo attaches to the original draft with its text and the launch is never treated as lost.
+   - Fresh process: Android ends the app process while the camera is open. Confirm that when Android hands back a result for the launch, it returns to the original draft with its text. If it hands back no result, confirm nothing is attached.
+   - Same runtime, activity recreated (turn on Don't keep activities and restore it afterwards): Android destroys and recreates the activity in the same JavaScript runtime. If the pending slot holds the photo the app keeps it for its own draft with no message; if the slot is empty (what the emulator showed) this is confirmed photo loss, not recovery. Confirm the app shows "The photo was not saved. Please take it again." (or the Tagalog wording) once, no draft is given a photo, same-runtime cancellation is recorded, the saved draft text is still there, and the first retry actually opens the camera (native refuses one launch after a loss; the app absorbs it). Count a retake only for this confirmed loss.
+
 2. Gallery: attach one gallery photo to the same kind of draft and confirm the preview and managed copy.
 3. Offline queue and restart: send offline, confirm the queued label, restart the app, then reconnect and confirm one acknowledged send reusing one idempotency key.
 4. A fresh reviewer ask: send a new ask from the Web office side, then open it on Android from Office Updates, in the app, as the farmer. Confirm it opens the original request while that request stays open, answer it with a photo, and confirm the same Web row shows the response and the request stays open until the final Web reply closes it.

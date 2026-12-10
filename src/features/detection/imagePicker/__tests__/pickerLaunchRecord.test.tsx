@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
-import { AppState, Platform } from 'react-native';
+import { AppState } from 'react-native';
 
 import { launchFollowupPicker } from '@/features/farmer-care/services/followupPickerRecovery';
 import { pickScanImage } from '@/features/detection/imagePicker/pickScanImage';
@@ -208,121 +208,169 @@ it('keeps a launch record across a process kill and hands a fresh runtime its ow
   jest.dontMock('expo-image-picker');
 });
 
-// CAW-182 lifecycle finding: Android recreates the activity while the picker is open and the old native
-// call may never settle. expo-image-picker's own isPickerOpen is cleared in finally even by a refused call,
-// so only this guard can hang. A photo the picker may have produced is not recovered (the library can drop it
-// with the old activity), so the goal is working buttons and no photo on a wrong draft.
+// CAW-182 lifecycle finding, observed on an Android 15 emulator with Don't keep activities on: the activity is
+// destroyed and recreated in the same JavaScript runtime, the app root mounts again, the original native call never
+// settles, the pending slot is empty and the photo is lost. A normal return never remounts the root.
 describe('after Android recreates the activity in the same runtime', () => {
   type Record_ = typeof import('@/features/detection/imagePicker/pickerLaunchRecord');
-  type Listener = (state: string) => void;
-  function freshRuntime(os: 'android' | 'ios' = 'android') {
+  function freshRuntime() {
     let loaded!: Record_;
-    let listener: Listener = () => undefined;
-    Object.defineProperty(Platform, 'OS', { configurable: true, value: os });
-    jest.spyOn(AppState, 'addEventListener').mockImplementation(((_event: string, handler: Listener) => { listener = handler; return { remove: jest.fn() }; }) as never);
     jest.isolateModules(() => {
       jest.doMock('@react-native-async-storage/async-storage', () => AsyncStorage);
       jest.doMock('expo-image-picker', () => ImagePicker);
       // eslint-disable-next-line @typescript-eslint/no-require-imports -- a fresh module registry needs a synchronous require
       loaded = require('@/features/detection/imagePicker/pickerLaunchRecord');
     });
-    return { ...loaded, appState: (state: string) => listener(state) };
+    return loaded;
   }
-  // The first launch never settles. `opened` resolves once the mocked picker is open; `outcome` is what its caller receives.
-  function lostLaunch(runtime: Record_, launch: Parameters<typeof launchPicker>[0]) {
+  // The first launch stays open until `settle`. `opened` resolves once the mocked picker is open; `outcome` is what its caller receives.
+  function openLaunch(runtime: Record_, launch: Parameters<typeof launchPicker>[0]) {
+    let settle: (value: ImagePicker.ImagePickerResult) => void = () => undefined;
     let opened!: Promise<void>;
     let outcome!: Promise<ImagePicker.ImagePickerResult>;
     opened = new Promise<void>((resolve) => {
-      outcome = runtime.launchPicker(launch, () => { resolve(); return new Promise<ImagePicker.ImagePickerResult>(() => undefined); });
+      outcome = runtime.launchPicker(launch, () => { resolve(); return new Promise<ImagePicker.ImagePickerResult>((done) => { settle = done; }); });
     });
-    return { opened, outcome };
+    return { opened, outcome, settle: (value: ImagePicker.ImagePickerResult) => settle(value) };
   }
-  const originalOS = Platform.OS;
   beforeEach(() => { jest.useFakeTimers(); jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(null); });
   afterEach(() => {
-    jest.restoreAllMocks();
     jest.dontMock('@react-native-async-storage/async-storage');
     jest.dontMock('expo-image-picker');
-    Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
   });
 
-  it('settles the waiting caller as cancelled and frees later picks, Scan included', async () => {
+  it('never abandons a normal return, however slowly the picker comes back', async () => {
     const runtime = freshRuntime();
-    const lost = lostLaunch(runtime, respond);
-    await lost.opened;
-    let settled = false;
-    void lost.outcome.then(() => { settled = true; });
-    runtime.appState('background');
-    runtime.appState('active');
-    // Inside the grace a tap is still refused, the record is left alone and the caller still waits.
-    const early = jest.fn();
-    await runtime.launchPicker(scan, async () => { early(); return cancelled; });
-    expect(early).not.toHaveBeenCalled();
+    const launch = openLaunch(runtime, respond);
+    await launch.opened;
+    // The emulator's camera returned about 7 s after the app was in front again.
+    await jest.advanceTimersByTimeAsync(60_000);
+    const refusedCall = jest.fn();
+    await runtime.launchPicker(scan, async () => { refusedCall(); return cancelled; });
+    expect(refusedCall).not.toHaveBeenCalled();
     expect(await stored()).toMatchObject(respond);
-    expect(settled).toBe(false);
-    await jest.advanceTimersByTimeAsync(runtime.DEAD_LAUNCH_GRACE_MS);
+    launch.settle(photo);
+    await expect(launch.outcome).resolves.toEqual(photo);
+    expect(await stored()).toBeNull();
+    // The root mounting later, with nothing in flight, is not a loss.
+    await expect(runtime.abandonLaunchOnRootMount()).resolves.toBe('none');
+  });
+
+  it('settles the waiting caller as cancelled and frees later picks, Scan included, when the root mounts again', async () => {
+    const runtime = freshRuntime();
+    const lost = openLaunch(runtime, respond);
+    await lost.opened;
+    await expect(runtime.abandonLaunchOnRootMount()).resolves.toBe('lost');
     await expect(lost.outcome).resolves.toEqual({ canceled: true, assets: null });
     expect(await stored()).toBeNull();
     const next = jest.fn();
     await runtime.launchPicker(scan, async () => { next(); return cancelled; });
-    expect(next).toHaveBeenCalledTimes(1);
+    // The first launch after a loss absorbs native's one stale refusal, so it opens twice.
+    expect(next).toHaveBeenCalledTimes(2);
+    // The loss is reported once: the guard is free, so a second mount reports nothing.
+    await expect(runtime.abandonLaunchOnRootMount()).resolves.toBe('none');
   });
 
-  it('gives no photo to any draft: the pending slot stays unread by the release and no claim returns it', async () => {
+  it('gives no photo to any draft: a pending result left behind is unverified, never attached', async () => {
     const runtime = freshRuntime();
-    const lost = lostLaunch(runtime, respond);
+    const lost = openLaunch(runtime, respond);
     await lost.opened;
-    runtime.appState('background');
-    runtime.appState('active');
-    jest.mocked(ImagePicker.getPendingResultAsync).mockClear();
-    await jest.advanceTimersByTimeAsync(runtime.DEAD_LAUNCH_GRACE_MS);
+    // The slot is empty when the loss is confirmed, so the record is removed.
+    await expect(runtime.abandonLaunchOnRootMount()).resolves.toBe('lost');
     await lost.outcome;
-    expect(ImagePicker.getPendingResultAsync).not.toHaveBeenCalled();
-    // Respond recovery ignores an unmarked result, so no Respond draft can receive it.
+    // A result that turns up in the slot afterwards carries no launch marker.
+    jest.mocked(ImagePicker.getPendingResultAsync).mockReset().mockResolvedValue(photo);
+    // Respond cannot attach it and leaves it unread; Scan can only report it as unverified.
     expect(await runtime.claimPickerLaunch('respond')).toEqual({ kind: 'none', result: null });
+    expect(await runtime.claimPickerLaunch('scan')).toEqual({ kind: 'none', result: photo });
   });
 
   it('frees the guard for a launch with nothing to recover', async () => {
     const runtime = freshRuntime();
-    const lost = lostLaunch(runtime, { flow: 'validation' });
+    const lost = openLaunch(runtime, { flow: 'validation' });
     await lost.opened;
-    runtime.appState('background');
-    runtime.appState('active');
-    await jest.advanceTimersByTimeAsync(runtime.DEAD_LAUNCH_GRACE_MS);
+    await expect(runtime.abandonLaunchOnRootMount()).resolves.toBe('lost');
     await expect(lost.outcome).resolves.toEqual({ canceled: true, assets: null });
     expect(await stored()).toBeNull();
   });
 
-  it('never frees a picker the app has not left, however long it takes', async () => {
+  it('keeps a photo found when the activity was recreated for its own draft and reports no loss', async () => {
     const runtime = freshRuntime();
-    await lostLaunch(runtime, respond).opened;
-    await jest.advanceTimersByTimeAsync(10 * runtime.DEAD_LAUNCH_GRACE_MS);
-    const refusedCall = jest.fn();
-    await runtime.launchPicker(scan, async () => { refusedCall(); return cancelled; });
-    expect(refusedCall).not.toHaveBeenCalled();
+    const launch = openLaunch(runtime, respond);
+    await launch.opened;
+    jest.mocked(ImagePicker.getPendingResultAsync).mockReset().mockResolvedValueOnce(photo).mockResolvedValue(null);
+    await expect(runtime.abandonLaunchOnRootMount()).resolves.toBe('kept');
+    await expect(launch.outcome).resolves.toEqual({ canceled: true, assets: null });
+    // Recovery, not the abandoned caller, receives the photo; the native slot is read once.
+    expect(await runtime.claimPickerLaunch('respond')).toMatchObject({ kind: 'mine', launch: respond, result: photo });
+    expect(ImagePicker.getPendingResultAsync).toHaveBeenCalledTimes(1);
+    expect(await stored()).toBeNull();
+  });
+
+  it('keeps the record and reports no loss when the pending slot cannot be read', async () => {
+    const runtime = freshRuntime();
+    await openLaunch(runtime, respond).opened;
+    jest.mocked(ImagePicker.getPendingResultAsync).mockReset().mockRejectedValue(new Error('native read failed'));
+    await expect(runtime.abandonLaunchOnRootMount()).resolves.toBe('kept');
     expect(await stored()).toMatchObject(respond);
   });
 
-  it('does not free a picker that is still open behind a new background', async () => {
+  it('opens the first retry after a lost launch although native refuses it once without leaving the app', async () => {
     const runtime = freshRuntime();
-    await lostLaunch(runtime, respond).opened;
-    runtime.appState('background');
-    runtime.appState('active');
-    await jest.advanceTimersByTimeAsync(runtime.DEAD_LAUNCH_GRACE_MS - 1);
-    runtime.appState('background');
-    await jest.advanceTimersByTimeAsync(runtime.DEAD_LAUNCH_GRACE_MS * 2);
-    const refusedCall = jest.fn();
-    await runtime.launchPicker(scan, async () => { refusedCall(); return cancelled; });
-    expect(refusedCall).not.toHaveBeenCalled();
+    await openLaunch(runtime, respond).opened;
+    await runtime.abandonLaunchOnRootMount();
+    const native = jest.fn().mockResolvedValueOnce({ canceled: true, assets: null }).mockResolvedValueOnce(photo);
+    await expect(runtime.launchPicker(respond, native)).resolves.toEqual(photo);
+    expect(native).toHaveBeenCalledTimes(2);
   });
 
-  it('leaves the iOS guard unchanged', async () => {
-    const runtime = freshRuntime('ios');
-    await lostLaunch(runtime, respond).opened;
-    expect(AppState.addEventListener).not.toHaveBeenCalled();
+  it('does not repeat a cancel the farmer made inside a picker that opened', async () => {
+    const runtime = freshRuntime();
+    await openLaunch(runtime, respond).opened;
+    await runtime.abandonLaunchOnRootMount();
+    let handler: (state: string) => void = () => undefined;
+    jest.spyOn(AppState, 'addEventListener').mockImplementation(((_event: string, listener: (state: string) => void) => { handler = listener; return { remove: jest.fn() }; }) as never);
+    const native = jest.fn(async () => { handler('background'); handler('active'); return cancelled; });
+    await expect(runtime.launchPicker(respond, native)).resolves.toEqual(cancelled);
+    expect(native).toHaveBeenCalledTimes(1);
+    // Only the first retry is absorbed: later cancels are never repeated.
+    const later = jest.fn(async () => cancelled);
+    await runtime.launchPicker(respond, later);
+    expect(later).toHaveBeenCalledTimes(1);
+    jest.restoreAllMocks();
+  });
+
+  it('opens a launch once when nothing was lost', async () => {
+    const runtime = freshRuntime();
+    const native = jest.fn(async () => cancelled);
+    await runtime.launchPicker(respond, native);
+    expect(native).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not treat a foreground return as a new root', async () => {
+    const runtime = freshRuntime();
+    let handler: (state: string) => void = () => undefined;
+    jest.spyOn(AppState, 'addEventListener').mockImplementation(((_event: string, listener: (state: string) => void) => { handler = listener; return { remove: jest.fn() }; }) as never);
+    const launch = openLaunch(runtime, respond);
+    await launch.opened;
+    handler('background');
+    handler('active');
+    await jest.advanceTimersByTimeAsync(30_000);
     const refusedCall = jest.fn();
     await runtime.launchPicker(scan, async () => { refusedCall(); return cancelled; });
     expect(refusedCall).not.toHaveBeenCalled();
+    launch.settle(photo);
+    await expect(launch.outcome).resolves.toEqual(photo);
+    jest.restoreAllMocks();
+  });
+
+  it('does not treat a fresh process as a lost launch: a record left by a killed process is untouched', async () => {
+    await leftover(respond);
+    const runtime = freshRuntime();
+    await expect(runtime.abandonLaunchOnRootMount()).resolves.toBe('none');
+    expect(await stored()).toMatchObject(respond);
+    expect(ImagePicker.getPendingResultAsync).not.toHaveBeenCalled();
+    expect(await runtime.claimPickerLaunch('respond')).toMatchObject({ kind: 'mine', launch: respond });
   });
 });
 

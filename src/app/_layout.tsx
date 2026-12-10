@@ -23,6 +23,7 @@ import { CaneGuardModelProvider } from '@/features/detection/model/useCaneGuardM
 import { GuardModelProvider } from '@/features/detection/model/useGuardModel';
 import { CaneGuardDatabaseProvider } from '@/database/DatabaseProvider';
 import { useAuth } from '@/features/auth/hooks/useAuth';
+import { PickerLossNotice } from '@/features/farmer-care/components/PickerLossNotice';
 import { FollowupPickerRecovery } from '@/features/farmer-care/components/FollowupPickerRecovery';
 import { AuthProvider } from '@/features/auth/providers/AuthProvider';
 import { SyncProvider } from '@/features/sync/providers/SyncProvider';
@@ -52,6 +53,7 @@ export default function RootLayout() {
         <AuthProvider>
           <LanguagePreferenceProvider>
             <ToastProvider>
+              <PickerLossNotice />
               <CaneGuardDatabaseProvider>
                 <ScanSessionProvider>
                   <CaneGuardModelProvider>

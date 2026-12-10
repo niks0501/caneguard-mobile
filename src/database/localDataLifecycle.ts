@@ -742,8 +742,9 @@ export async function purgeExpiredLocalData(
   if (deletedRows > 0) {
     clearOwnerMobileDataStore(database, owner, { cacheFetchedAt: 0 });
   }
-  let rescuedPhotos = new Set<string>();
-  try { rescuedPhotos = new Set(await listRescuedPhotoUris(owner)); } catch { /* Without the list, nothing extra is protected. */ }
+  let rescuedPhotos: Set<string> | null = null;
+  // An unreadable index is not an empty one: follow-up photos are left alone until it can be read.
+  try { rescuedPhotos = new Set(await listRescuedPhotoUris(owner)); } catch { /* Skipped below. */ }
   const imageCleanupErrors = [
     ...cleanupImages(targets, owner),
     ...sweepOrphanedOwnerImages(database, owner, rescuedPhotos),
@@ -939,7 +940,8 @@ function cleanupImages(
 function sweepOrphanedOwnerImages(
   database: CaneGuardDatabase,
   owner: string,
-  rescuedPhotos: ReadonlySet<string> = new Set(),
+  /** Null when the rescue index could not be read: nothing it might protect may be deleted then. */
+  rescuedPhotos: ReadonlySet<string> | null = new Set(),
 ): StorageError[] {
   const referenced = readReferencedImageUris(database, owner);
   const errors: StorageError[] = [];
@@ -977,9 +979,9 @@ function sweepOrphanedOwnerImages(
     }
   }
   try {
-    for (const uri of listFarmerFollowupPhotoUris(owner)) {
+    for (const uri of rescuedPhotos ? listFarmerFollowupPhotoUris(owner) : []) {
       // A rescued picker photo waits for its draft, so it is not an orphan.
-      if (referenced.has(uri) || isLiveScanImage(uri) || rescuedPhotos.has(uri)) continue;
+      if (referenced.has(uri) || isLiveScanImage(uri) || rescuedPhotos?.has(uri)) continue;
       try { deleteFarmerFollowupPhoto(owner, uri); } catch (error: unknown) {
         errors.push(toStorageError(error, 'IMAGE_DELETE_FAILED', 'A leftover follow-up photo could not be removed during local-data cleanup.'));
       }

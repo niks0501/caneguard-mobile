@@ -1,7 +1,7 @@
 import type { CaneGuardDatabase } from '@/database/database';
-import { claimPickerLaunch, completePickerRescue, launchPicker, readPickerLaunch } from '@/features/detection/imagePicker/pickerLaunchRecord';
+import { claimPickerLaunch, completePickerRescue, launchPicker, listPickerRescues, readPickerLaunch, recordRescueCopy, type Rescue } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import { isFarmerFollowupInquiryClosed, listFarmerFollowups, saveFarmerFollowupDraft } from '@/features/farmer-care/data/farmerFollowupRepository';
-import { deleteFarmerFollowupPhoto, isFarmerFollowupPhotoUri, saveFarmerFollowupPhoto } from '@/features/farmer-care/services/farmerFollowupPhoto';
+import { deleteFarmerFollowupPhoto, farmerFollowupPhotoExists, saveFarmerFollowupPhoto } from '@/features/farmer-care/services/farmerFollowupPhoto';
 import { holdLiveScanImage, releaseLiveScanImage } from '@/features/records/services/liveScanImages';
 
 type Launch = { owner: string; inquiryId: string; roundId: string };
@@ -14,58 +14,76 @@ export async function hasFollowupPicker(): Promise<boolean> {
 }
 
 let recovery: Promise<void> | null = null;
+/**
+ * Brings every photo this farmer has waiting - from a launch Android interrupted, or rescued after the
+ * activity was recreated - onto its own draft, each by its own launch. A photo stays stored until its
+ * draft or queued answer holds it, so every step can be replayed: a stop or a refused write leaves the
+ * photo to be retried, and a photo the draft already holds is only completed, never restored or deleted.
+ */
 export function recoverFollowupPicker(database: CaneGuardDatabase, owner: string, isCurrent: () => boolean): Promise<void> {
   if (recovery) return recovery;
   recovery = (async () => {
-    const claim = await claimPickerLaunch('respond', owner);
-    if (claim.kind !== 'mine') return;
-    const { launch, result } = claim;
-    const rescued = Boolean(claim.rescued);
-    // A rescued photo stays stored until its draft holds it; only a definitive discard releases it,
-    // and then its managed copy goes too. A thrown error or a lost session keeps it for a retry.
-    const discard = async () => {
-      if (!rescued) return;
-      if (claim.managedUri) { try { deleteFarmerFollowupPhoto(owner, claim.managedUri); } catch { /* Orphan cleanup retries later. */ } releaseLiveScanImage(claim.managedUri); }
-      await completePickerRescue(launch);
-    };
-    if (!result || !('canceled' in result) || result.canceled || !result.assets[0]) { await discard(); return; }
-    if (launch.owner !== owner || !isCurrent()) return;
-    const row = listFarmerFollowups(database, owner, launch.inquiryId).find((item) => item.roundId === launch.roundId);
-    if (!row || row.sendState !== 'draft' || isFarmerFollowupInquiryClosed(database, owner, launch.inquiryId)) { await discard(); return; }
-    let waiting = false;
-    try { waiting = JSON.parse(row.roundJson).state === 'waiting'; } catch { await discard(); return; }
-    if (!waiting) { await discard(); return; }
-    const uri = claim.managedUri && isFarmerFollowupPhotoUri(owner, claim.managedUri) ? claim.managedUri : await saveFarmerFollowupPhoto(owner, result.assets[0].uri);
-    if (claim.managedUri === uri) holdLiveScanImage(uri);
-    let committed = false;
-    let keepCopy = false;
-    try {
-      const current = listFarmerFollowups(database, owner, launch.inquiryId).find((item) => item.roundId === launch.roundId);
-      let currentWaiting = false;
-      try { currentWaiting = Boolean(current && JSON.parse(current.roundJson).state === 'waiting'); } catch { /* Invalid cached round cannot receive a photo. */ }
-      if (!isCurrent()) { keepCopy = rescued; if (!rescued) deleteFarmerFollowupPhoto(owner, uri); return; }
-      if (!current || !currentWaiting || current.sendState !== 'draft' || isFarmerFollowupInquiryClosed(database, owner, launch.inquiryId)) {
-        deleteFarmerFollowupPhoto(owner, uri);
-        await completePickerRescue(launch).catch(() => undefined);
-        return;
-      }
-      if (!saveFarmerFollowupDraft(database, owner, launch.inquiryId, launch.roundId, { body: current.body, photoUri: uri })) {
-        keepCopy = rescued;
-        if (!rescued) deleteFarmerFollowupPhoto(owner, uri);
-        return;
-      }
-      committed = true;
-      await completePickerRescue(launch);
-      if (current.photoUri && current.photoUri !== uri) {
-        try { deleteFarmerFollowupPhoto(owner, current.photoUri); } catch { /* Orphan cleanup retries later. */ }
-      }
-    } catch (error) {
-      if (!committed && !rescued) {
-        try { deleteFarmerFollowupPhoto(owner, uri); } catch { /* Orphan cleanup retries later. */ }
-      }
-      if (!committed) keepCopy = rescued;
-      throw error;
-    } finally { if (!keepCopy) releaseLiveScanImage(uri); }
+    // A fresh process: move the pending native result into the rescue index before the marker goes.
+    await claimPickerLaunch('respond', owner);
+    let failure: unknown = null;
+    for (const rescue of await listPickerRescues(owner)) {
+      try { await recoverRescue(database, owner, isCurrent, rescue); } catch (error) { failure ??= error; }
+    }
+    if (failure) throw failure;
   })().finally(() => { recovery = null; });
   return recovery;
+}
+
+async function recoverRescue(database: CaneGuardDatabase, owner: string, isCurrent: () => boolean, rescue: Rescue): Promise<void> {
+  const { launch, result, managedUri } = rescue;
+  const rounds = () => listFarmerFollowups(database, owner, launch.inquiryId);
+  // A draft or a queued answer that names the file owns it; only an unowned copy may be deleted.
+  const owned = (uri: string) => rounds().some((item) => item.photoUri === uri);
+  const discard = async () => {
+    if (managedUri) {
+      if (!owned(managedUri)) { try { deleteFarmerFollowupPhoto(owner, managedUri); } catch { /* Orphan cleanup retries later. */ } }
+      releaseLiveScanImage(managedUri);
+    }
+    await completePickerRescue(rescue);
+  };
+  const asset = result && 'canceled' in result && !result.canceled ? result.assets?.[0] : null;
+  if (!asset) { await discard(); return; }
+  if (!isCurrent()) return;
+  const row = rounds().find((item) => item.roundId === launch.roundId);
+  // Replay after the draft write: the draft holds this copy already, so only the entry remains.
+  if (managedUri && row?.photoUri === managedUri) { releaseLiveScanImage(managedUri); await completePickerRescue(rescue); return; }
+  if (!row || row.sendState !== 'draft' || isFarmerFollowupInquiryClosed(database, owner, launch.inquiryId)) { await discard(); return; }
+  let waiting = false;
+  try { waiting = JSON.parse(row.roundJson).state === 'waiting'; } catch { await discard(); return; }
+  if (!waiting) { await discard(); return; }
+  let uri: string;
+  if (managedUri) {
+    // A recorded copy that is gone was attached and later replaced or removed by the farmer.
+    if (!farmerFollowupPhotoExists(owner, managedUri)) { await completePickerRescue(rescue); return; }
+    uri = managedUri;
+    holdLiveScanImage(uri);
+  } else {
+    uri = await saveFarmerFollowupPhoto(owner, asset.uri);
+    try { await recordRescueCopy(rescue, uri); } catch (error) {
+      try { deleteFarmerFollowupPhoto(owner, uri); } catch { /* Orphan cleanup retries later. */ }
+      releaseLiveScanImage(uri);
+      throw error;
+    }
+  }
+  try {
+    const current = rounds().find((item) => item.roundId === launch.roundId);
+    let currentWaiting = false;
+    try { currentWaiting = Boolean(current && JSON.parse(current.roundJson).state === 'waiting'); } catch { /* Invalid cached round cannot receive a photo. */ }
+    // A lost session keeps the stored photo for the next start.
+    if (!isCurrent()) return;
+    if (!current || !currentWaiting || current.sendState !== 'draft' || isFarmerFollowupInquiryClosed(database, owner, launch.inquiryId)) {
+      await discard();
+      return;
+    }
+    if (!saveFarmerFollowupDraft(database, owner, launch.inquiryId, launch.roundId, { body: current.body, photoUri: uri })) return;
+    await completePickerRescue(rescue);
+    if (current.photoUri && current.photoUri !== uri) {
+      try { deleteFarmerFollowupPhoto(owner, current.photoUri); } catch { /* Orphan cleanup retries later. */ }
+    }
+  } finally { releaseLiveScanImage(uri); }
 }

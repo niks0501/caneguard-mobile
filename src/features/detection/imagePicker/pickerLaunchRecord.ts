@@ -15,7 +15,7 @@ export const PICKER_LAUNCH_KEY = '@caneguard/pending-picker-launch';
 const LEGACY_SCAN_KEY = '@caneguard/model-v0/pending-picker-source';
 
 export type PickerLaunch =
-  | { flow: 'scan'; sourceType: ScanSourceType; followUpOf: string | null }
+  | { flow: 'scan'; sourceType: ScanSourceType; followUpOf: string | null; /** The signed-in user who launched it; null when none was known. */ owner?: string | null }
   | { flow: 'respond'; owner: string; inquiryId: string; roundId: string }
   | { flow: 'validation' };
 
@@ -31,6 +31,7 @@ function parseLaunch(parsed: Record<string, unknown> | null): PickerLaunch | nul
       flow: 'scan',
       sourceType: parsed.sourceType,
       followUpOf: typeof parsed.followUpOf === 'string' && parsed.followUpOf.length > 0 ? parsed.followUpOf : null,
+      owner: typeof parsed.owner === 'string' && parsed.owner.length > 0 ? parsed.owner : null,
     };
   }
   if (parsed.flow === 'respond' && typeof parsed.owner === 'string' && typeof parsed.inquiryId === 'string' && typeof parsed.roundId === 'string') {
@@ -136,25 +137,35 @@ export function setPickerSessionOwner(owner: string | null): void { sessionOwner
  */
 export const PICKER_RESCUE_KEY = '@caneguard/rescued-picker-photo';
 type RespondLaunch = Extract<PickerLaunch, { flow: 'respond' }>;
-export type Rescue = { launch: RespondLaunch; result: ImagePicker.ImagePickerResult; managedUri?: string };
+export type Rescue = { id: string; launch: RespondLaunch; result: ImagePicker.ImagePickerResult; managedUri?: string };
 type RescueMap = Record<string, Rescue>;
 
 const rescueName = (launch: RespondLaunch) => JSON.stringify([launch.owner, launch.inquiryId, launch.roundId]);
+const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 
+/**
+ * The stored rescues. An index that cannot be read throws, never reads as empty: callers must not
+ * delete a copy, or write over earlier entries, on the strength of an index they could not see.
+ */
 async function readRescues(): Promise<RescueMap> {
-  try {
-    const parsed = JSON.parse((await AsyncStorage.getItem(PICKER_RESCUE_KEY)) ?? 'null') as Record<string, unknown> | null;
-    const map: RescueMap = {};
-    if (!parsed || typeof parsed !== 'object') return map;
-    for (const [name, value] of Object.entries(parsed)) {
-      const entry = value as { launch?: Record<string, unknown>; result?: unknown; managedUri?: unknown } | null;
-      const launch = parseLaunch(entry?.launch ?? null);
-      if (launch?.flow === 'respond' && entry?.result && typeof entry.result === 'object') {
-        map[name] = { launch, result: entry.result as ImagePicker.ImagePickerResult, ...(typeof entry.managedUri === 'string' ? { managedUri: entry.managedUri } : {}) };
-      }
+  const raw = await AsyncStorage.getItem(PICKER_RESCUE_KEY);
+  const map: RescueMap = {};
+  if (raw === null) return map;
+  const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+  if (!parsed || typeof parsed !== 'object') throw new Error('The rescued photo index is unreadable.');
+  for (const [name, value] of Object.entries(parsed)) {
+    const entry = value as { id?: unknown; launch?: Record<string, unknown>; result?: unknown; managedUri?: unknown } | null;
+    const launch = parseLaunch(entry?.launch ?? null);
+    if (launch?.flow === 'respond' && entry?.result && typeof entry.result === 'object') {
+      map[name] = {
+        id: typeof entry.id === 'string' ? entry.id : name,
+        launch,
+        result: entry.result as ImagePicker.ImagePickerResult,
+        ...(typeof entry.managedUri === 'string' ? { managedUri: entry.managedUri } : {}),
+      };
     }
-    return map;
-  } catch { return {}; }
+  }
+  return map;
 }
 
 async function writeRescues(map: RescueMap): Promise<void> {
@@ -162,16 +173,40 @@ async function writeRescues(map: RescueMap): Promise<void> {
   else await AsyncStorage.setItem(PICKER_RESCUE_KEY, JSON.stringify(map));
 }
 
-/** Called by the owning flow once the rescued photo is in its draft (or is definitively unusable). */
-export function completePickerRescue(launch: RespondLaunch): Promise<void> {
+async function addRescue(entry: Rescue): Promise<void> {
+  const map = await readRescues();
+  map[rescueName(entry.launch)] = entry;
+  await writeRescues(map);
+}
+
+/** Every rescued photo of this farmer, each its own launch. */
+export function listPickerRescues(owner: string): Promise<Rescue[]> {
+  return serialized(async () => Object.values(await readRescues()).filter((entry) => entry.launch.owner === owner));
+}
+
+/** Called once the rescue is in its draft or definitively unusable; removes only that launch's entry. */
+export function completePickerRescue(rescue: Pick<Rescue, 'launch' | 'id'>): Promise<void> {
   return serialized(async () => {
     const map = await readRescues();
-    delete map[rescueName(launch)];
+    const name = rescueName(rescue.launch);
+    if (map[name]?.id !== rescue.id) return;
+    delete map[name];
     await writeRescues(map);
   });
 }
 
-/** Managed copies this farmer's rescued photos still need, so cleanup cannot delete them. */
+/** Records the managed copy of a rescued photo before anything else depends on it. */
+export function recordRescueCopy(rescue: Pick<Rescue, 'launch' | 'id'>, managedUri: string): Promise<void> {
+  return serialized(async () => {
+    const map = await readRescues();
+    const name = rescueName(rescue.launch);
+    if (map[name]?.id !== rescue.id) return;
+    map[name] = { ...map[name], managedUri };
+    await writeRescues(map);
+  });
+}
+
+/** Managed copies this farmer's rescued photos still need, so cleanup cannot delete them. Throws when the index is unreadable. */
 export function listRescuedPhotoUris(owner: string): Promise<string[]> {
   return serialized(async () => Object.values(await readRescues())
     .filter((entry) => entry.launch.owner === owner && entry.managedUri)
@@ -228,9 +263,7 @@ export async function abandonLaunchOnRootMount(saveManaged?: RescueSaver): Promi
           const asset = found.assets?.[0];
           if (saveManaged && asset) { try { managedUri = await saveManaged(respond.owner, asset.uri); } catch { /* Recovery copies it later. */ } }
           try {
-            const map = await readRescues();
-            map[rescueName(respond)] = { launch: respond, result: found, ...(managedUri ? { managedUri } : {}) };
-            await writeRescues(map);
+            await addRescue({ id: dead.token ?? newId(), launch: respond, result: found, ...(managedUri ? { managedUri } : {}) });
             outcome = 'kept';
           } catch { /* Not stored, so it is lost. */ }
         } else if (readFailed) {
@@ -276,6 +309,8 @@ async function openOnce<T extends { canceled: boolean }>(open: () => Promise<T>,
  */
 export async function launchPicker<T extends { canceled: boolean }>(launch: PickerLaunch, open: () => Promise<T>): Promise<T> {
   if (flight) return { canceled: true, assets: null } as unknown as T;
+  // A Scan marker names whoever launched it, so another account can never claim that photo.
+  if (launch.flow === 'scan' && launch.owner === undefined) launch = { ...launch, owner: sessionOwner };
   let abandon: () => void = () => undefined;
   const abandoned = new Promise<T>((resolve) => { abandon = () => resolve({ canceled: true, assets: null } as unknown as T); });
   const mine: Flight = { launch, token: null, owner: sessionOwner, abandon };
@@ -309,20 +344,17 @@ export async function launchPicker<T extends { canceled: boolean }>(launch: Pick
 export type PickerClaim<F extends PickerFlow> =
   | { kind: 'none'; result: ImagePicker.ImagePickerResult | null }
   | { kind: 'other' }
-  | { kind: 'mine'; launch: Extract<PickerLaunch, { flow: F }>; result: ImagePicker.ImagePickerResult | null; rescued?: boolean; managedUri?: string };
+  | { kind: 'mine'; launch: Extract<PickerLaunch, { flow: F }>; result: ImagePicker.ImagePickerResult | null };
 
 /**
  * The one consumer of Android's pending result. A flow only takes it when the record names
- * that flow; a validation launch has no recovery and is settled. The record is removed only
- * after the native read succeeds, so a failed read can be retried.
+ * that flow and, when the record names an owner, that owner: a different farmer's launch is left
+ * unread and untouched. A validation launch has no recovery and is settled. The record is removed
+ * only after the native read succeeds, so a failed read can be retried. A Respond photo is moved
+ * into the rescue index before the record goes, so a stop right after still leaves a reusable photo.
  */
-export function claimPickerLaunch<F extends PickerFlow>(flow: F, owner?: string): Promise<PickerClaim<F>> {
+export function claimPickerLaunch<F extends PickerFlow>(flow: F, owner?: string | null): Promise<PickerClaim<F>> {
   return serialized(async () => {
-    // A photo rescued for Respond stays available, whatever launches are open, until Respond completes it.
-    if (flow === 'respond' && owner) {
-      const rescue = Object.values(await readRescues()).find((entry) => entry.launch.owner === owner);
-      if (rescue) return { kind: 'mine', launch: rescue.launch as Extract<PickerLaunch, { flow: F }>, result: rescue.result, rescued: true, managedUri: rescue.managedUri };
-    }
     // A launch still unsettled in this runtime owns the next result: leave it unread.
     if (flight) return { kind: 'other' };
     const stored = await readStored();
@@ -336,7 +368,12 @@ export function claimPickerLaunch<F extends PickerFlow>(flow: F, owner?: string)
       return { kind: 'other' };
     }
     if (stored.launch.flow !== flow) return { kind: 'other' };
+    const launchOwner = stored.launch.owner ?? null;
+    if (owner !== undefined && launchOwner !== null && launchOwner !== owner) return { kind: 'other' };
     const result = (await ImagePicker.getPendingResultAsync()) as ImagePicker.ImagePickerResult | null;
+    if (stored.launch.flow === 'respond' && result && !result.canceled) {
+      await addRescue({ id: stored.token ?? newId(), launch: stored.launch, result });
+    }
     await removeIfCurrent(stored.token);
     return { kind: 'mine', launch: stored.launch as Extract<PickerLaunch, { flow: F }>, result };
   });

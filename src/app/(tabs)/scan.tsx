@@ -127,7 +127,7 @@ export default function ScanScreen() {
 
     const recoverPendingResult = async () => {
       await withCleanup(() => withFailureHandler(async () => {
-        const claim = await claimPickerLaunch('scan');
+        const claim = await claimPickerLaunch('scan', startingOwner);
         if (claim.kind === 'other') return;
         const pendingLaunch = claim.kind === 'mine' ? claim.launch : null;
         const pendingResult = claim.result;

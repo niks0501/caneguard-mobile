@@ -78,3 +78,17 @@ it('keeps a rescued photo waiting for its draft but removes an unrelated orphan'
     expect(mockFiles.has(orphan)).toBe(false);
   } finally { await AsyncStorage.clear(); mockFiles.clear(); native.close(); }
 });
+
+// CAW-143 review: an unreadable rescue index is not an empty one, so cleanup keeps follow-up photos until it can be read.
+it('does not delete follow-up photos while the rescue index cannot be read', async () => {
+  const { database, native } = openFarmerTestDatabase();
+  const uri = `file:///documents/caneguard/followup-photos/${FARMER_A}/0d3c1c5e-9a53-4d4e-a6a0-5f1a7e3b2c11.jpg`;
+  try {
+    await AsyncStorage.clear();
+    mockFiles.clear();
+    mockFiles.add(uri);
+    await AsyncStorage.setItem('@caneguard/rescued-picker-photo', '{not json');
+    await purgeExpiredLocalData(database, FARMER_A, new Date('2026-12-10T00:00:00.000Z'));
+    expect(mockFiles.has(uri)).toBe(true);
+  } finally { await AsyncStorage.clear(); mockFiles.clear(); native.close(); }
+});

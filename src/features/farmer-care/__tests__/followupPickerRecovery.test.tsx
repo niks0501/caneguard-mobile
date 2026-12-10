@@ -10,7 +10,7 @@ import { FARMER_A, openFarmerTestDatabase } from '../../../../test/farmerCareTes
 
 jest.mock('expo-crypto', () => jest.requireActual('node:crypto'));
 jest.mock('expo-image-picker', () => ({ getPendingResultAsync: jest.fn() }));
-jest.mock('@/features/farmer-care/services/farmerFollowupPhoto', () => ({ saveFarmerFollowupPhoto: jest.fn(async () => 'file:///managed/leaf.jpg'), deleteFarmerFollowupPhoto: jest.fn(), isFarmerFollowupPhotoUri: jest.fn((_owner: string, uri: string) => uri.startsWith('file:///managed/')) }));
+jest.mock('@/features/farmer-care/services/farmerFollowupPhoto', () => ({ saveFarmerFollowupPhoto: jest.fn(async () => 'file:///managed/leaf.jpg'), deleteFarmerFollowupPhoto: jest.fn(), farmerFollowupPhotoExists: jest.fn((_owner: string, uri: string) => !uri.includes('gone')) }));
 
 // A launch record left by a process Android killed; no picker is open in this process.
 const leftoverLaunch = (launch: { owner: string; inquiryId: string; roundId: string }) => AsyncStorage.setItem('@caneguard/pending-picker-launch', JSON.stringify({ flow: 'respond', ...launch, token: 'dead-process' }));
@@ -21,6 +21,7 @@ let native: DatabaseSync;
 beforeEach(async () => {
   await AsyncStorage.clear();
   jest.clearAllMocks();
+  jest.mocked(saveFarmerFollowupPhoto).mockReset().mockResolvedValue('file:///managed/leaf.jpg');
   ({ database, native } = openFarmerTestDatabase());
   cacheFarmerFollowups(database, FARMER_A, inquiryId, [{ id: roundId, round: 1, requested: 'both', prompt: 'Show the underside of the leaf.', state: 'waiting', createdAt: null, answeredAt: null, withdrawnAt: null, answer: null, missingInformation: false, missingPhoto: false, hasPhoto: false }]);
   saveFarmerFollowupDraft(database, FARMER_A, inquiryId, roundId, { body: 'The leaf has spots.', photoUri: null });
@@ -45,21 +46,21 @@ it('does not attach an interrupted photo to a different account', async () => {
   expect(saveFarmerFollowupPhoto).not.toHaveBeenCalled();
 });
 
-// CAW-138: session changes while copying cannot attach a private photo.
-it('removes the copied photo if the session changes before the draft write', async () => {
-  await leftoverLaunch({ owner: FARMER_A, inquiryId, roundId });
-  jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue({ canceled: false, assets: [{ uri: 'file:///picker/leaf.jpg', width: 640, height: 480 }] });
+// CAW-138: session changes while copying cannot attach a private photo; the rescue stays for the next start.
+it('keeps the photo stored, unattached, if the session changes before the draft write', async () => {
+  await AsyncStorage.setItem('@caneguard/rescued-picker-photo', JSON.stringify({ [JSON.stringify([FARMER_A, inquiryId, roundId])]: { id: 'r1', launch: { flow: 'respond', owner: FARMER_A, inquiryId, roundId }, result: { canceled: false, assets: [{ uri: 'file:///picker/leaf.jpg', width: 640, height: 480 }] } } }));
   let current = true;
   jest.mocked(saveFarmerFollowupPhoto).mockImplementationOnce(async () => { current = false; return 'file:///managed/leaf.jpg'; });
   await recoverFollowupPicker(database, FARMER_A, () => current);
   expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0].photoUri).toBeNull();
-  expect(deleteFarmerFollowupPhoto).toHaveBeenCalledWith(FARMER_A, 'file:///managed/leaf.jpg');
+  expect(deleteFarmerFollowupPhoto).not.toHaveBeenCalled();
+  expect(await AsyncStorage.getItem('@caneguard/rescued-picker-photo')).toContain('file:///managed/leaf.jpg');
 });
 
 // CAW-143 review: a photo rescued after Android recreated the activity stays stored until its managed copy is saved.
 describe('a photo rescued when Android recreated the activity', () => {
   const photo = { canceled: false, assets: [{ uri: 'file:///picker/leaf.jpg', width: 640, height: 480 }] };
-  const rescue = (owner: string, managedUri?: string, round = roundId) => AsyncStorage.setItem('@caneguard/rescued-picker-photo', JSON.stringify({ [JSON.stringify([owner, inquiryId, round])]: { launch: { flow: 'respond', owner, inquiryId, roundId: round }, result: photo, ...(managedUri ? { managedUri } : {}) } }));
+  const rescue = (owner: string, managedUri?: string, round = roundId) => AsyncStorage.setItem('@caneguard/rescued-picker-photo', JSON.stringify({ [JSON.stringify([owner, inquiryId, round])]: { id: `rescue-${round}`, launch: { flow: 'respond', owner, inquiryId, roundId: round }, result: photo, ...(managedUri ? { managedUri } : {}) } }));
   const rescued = () => AsyncStorage.getItem('@caneguard/rescued-picker-photo');
 
   it('is removed once the managed copy is on the draft', async () => {
@@ -119,6 +120,59 @@ describe('a photo rescued when Android recreated the activity', () => {
     await rescue(FARMER_A, 'file:///managed/rescued.jpg', 'a-round-that-is-gone');
     await recoverFollowupPicker(database, FARMER_A, () => true);
     expect(deleteFarmerFollowupPhoto).toHaveBeenCalledWith(FARMER_A, 'file:///managed/rescued.jpg');
+    expect(await rescued()).toBeNull();
+  });
+
+  // CAW-143 review: a fresh-process photo is indexed before the marker goes, and a first copy is recorded.
+  it('records the managed copy in the rescue before writing the draft, so a stop leaves a reusable photo', async () => {
+    await rescue(FARMER_A);
+    const draft = jest.spyOn(require('@/features/farmer-care/data/farmerFollowupRepository'), 'saveFarmerFollowupDraft').mockImplementationOnce(() => { throw new Error('process stopped'); });
+    await expect(recoverFollowupPicker(database, FARMER_A, () => true)).rejects.toThrow('process stopped');
+    draft.mockRestore();
+    expect(await rescued()).toContain('file:///managed/leaf.jpg');
+    jest.mocked(saveFarmerFollowupPhoto).mockRejectedValue(new Error('cache file evicted'));
+    await recoverFollowupPicker(database, FARMER_A, () => true);
+    expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0].photoUri).toBe('file:///managed/leaf.jpg');
+  });
+
+  it('only completes a replayed entry whose copy the draft already holds, and deletes nothing', async () => {
+    await rescue(FARMER_A, 'file:///managed/rescued.jpg');
+    saveFarmerFollowupDraft(database, FARMER_A, inquiryId, roundId, { body: 'The leaf has spots.', photoUri: 'file:///managed/rescued.jpg' });
+    await recoverFollowupPicker(database, FARMER_A, () => true);
+    expect(deleteFarmerFollowupPhoto).not.toHaveBeenCalled();
+    expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0].photoUri).toBe('file:///managed/rescued.jpg');
+    expect(await rescued()).toBeNull();
+  });
+
+  it('does not restore a photo the farmer replaced after the draft took it', async () => {
+    await rescue(FARMER_A, 'file:///managed/gone.jpg');
+    saveFarmerFollowupDraft(database, FARMER_A, inquiryId, roundId, { body: 'The leaf has spots.', photoUri: 'file:///managed/newer.jpg' });
+    await recoverFollowupPicker(database, FARMER_A, () => true);
+    expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0].photoUri).toBe('file:///managed/newer.jpg');
+    expect(deleteFarmerFollowupPhoto).not.toHaveBeenCalledWith(FARMER_A, 'file:///managed/newer.jpg');
+    expect(await rescued()).toBeNull();
+  });
+
+  it('never deletes the photo a pending answer still holds when the rescue is discarded', async () => {
+    await rescue(FARMER_A, 'file:///managed/rescued.jpg');
+    saveFarmerFollowupDraft(database, FARMER_A, inquiryId, roundId, { body: 'The leaf has spots.', photoUri: 'file:///managed/rescued.jpg' });
+    native.exec(`UPDATE farmer_followup_responses SET send_state = 'pending' WHERE round_id = '${roundId}'`);
+    await recoverFollowupPicker(database, FARMER_A, () => true);
+    expect(deleteFarmerFollowupPhoto).not.toHaveBeenCalled();
+    expect(await rescued()).toBeNull();
+  });
+
+  it('recovers every waiting rescue of the farmer, each on its own draft, even when one older rescue stays', async () => {
+    const other = '01a25ba6-448b-70b0-8559-53882346bbbb';
+    cacheFarmerFollowups(database, FARMER_A, inquiryId, [
+      { id: other, round: 1, requested: 'both', prompt: 'Older.', state: 'answered', createdAt: null, answeredAt: null, withdrawnAt: null, answer: null, missingInformation: false, missingPhoto: false, hasPhoto: false },
+      { id: roundId, round: 2, requested: 'both', prompt: 'Show the underside of the leaf.', state: 'waiting', createdAt: null, answeredAt: null, withdrawnAt: null, answer: null, missingInformation: false, missingPhoto: false, hasPhoto: false },
+    ]);
+    const map = { [JSON.stringify([FARMER_A, inquiryId, other])]: { id: 'old', launch: { flow: 'respond', owner: FARMER_A, inquiryId, roundId: other }, result: photo, managedUri: 'file:///managed/old.jpg' },
+      [JSON.stringify([FARMER_A, inquiryId, roundId])]: { id: 'new', launch: { flow: 'respond', owner: FARMER_A, inquiryId, roundId }, result: photo, managedUri: 'file:///managed/new.jpg' } };
+    await AsyncStorage.setItem('@caneguard/rescued-picker-photo', JSON.stringify(map));
+    await recoverFollowupPicker(database, FARMER_A, () => true);
+    expect(listFarmerFollowups(database, FARMER_A, inquiryId).find((item) => item.roundId === roundId)?.photoUri).toBe('file:///managed/new.jpg');
     expect(await rescued()).toBeNull();
   });
 });

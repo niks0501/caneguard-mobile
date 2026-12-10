@@ -46,6 +46,10 @@ export function isFarmerFollowupPhotoUri(owner: string, uri: string): boolean {
   return /^[0-9a-f-]{36}\.jpg$/i.test(name);
 }
 
+export function farmerFollowupPhotoExists(owner: string, uri: string): boolean {
+  return isFarmerFollowupPhotoUri(owner, uri) && new File(uri).exists;
+}
+
 export function listFarmerFollowupPhotoUris(owner: string): string[] {
   const folder = directory(owner);
   if (!folder.exists) return [];

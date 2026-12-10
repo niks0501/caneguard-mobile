@@ -45,6 +45,7 @@ import {
 } from '@/features/records/services/submissionImageStorage';
 import { SyncError, toSyncError } from '@/features/sync/errors/syncErrors';
 import { inquiryReadIsCurrent } from '@/features/farmer-care/services/inquiryReadGeneration';
+import { inquiryHoldsUntilMs } from '@/features/farmer-care/services/inquirySyncHold';
 
 export interface FarmerCareApi {
   submit(submission: FarmerInquirySubmission, token: string): Promise<RemoteFarmerInquiry>;
@@ -106,7 +107,6 @@ export interface SyncFarmerCareResult {
  * Per-channel server "wait" holds (Retry-After, rate limit, paused office) so an
  * inquiry throttle or feature pause never blocks barangay guidance downloads.
  */
-const inquiryHoldsUntilMs = new Map<string, number>();
 const advisoryHoldsUntilMs = new Map<string, number>();
 const missingInquiryOffsets = new Map<string, number>();
 const MAX_INQUIRY_DETAIL_READS = 5;

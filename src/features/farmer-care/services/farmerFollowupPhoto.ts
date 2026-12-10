@@ -15,7 +15,7 @@ export async function saveFarmerFollowupPhoto(owner: string, sourceUri: string):
   folder.create({ intermediates: true, idempotent: true });
   const destination = new File(folder, `${randomUUID()}.jpg`);
   try {
-    new File(resized.uri).copy(destination);
+    await new File(resized.uri).copy(destination);
     if (!destination.exists || !destination.size || destination.size > 5 * 1024 * 1024) throw new Error('Photo is too large.');
     return destination.uri;
   } catch (error) {

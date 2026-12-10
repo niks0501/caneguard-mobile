@@ -9,21 +9,32 @@ import { FARMER_A, openFarmerTestDatabase } from '../../../test/farmerCareTestDa
 
 let mockDatabase: CaneGuardDatabase;
 let native: DatabaseSync;
+let mockGrace = false;
 const inquiryId = '41576d8a-3d6a-49f5-8d04-0b2971757ea6';
 const roundId = '01a25ba6-448b-70b0-8559-53882346aaa5';
 jest.mock('expo-crypto', () => jest.requireActual('node:crypto'));
 jest.mock('@/database/DatabaseProvider', () => ({ useCaneGuardDatabase: () => mockDatabase }));
 jest.mock('@/providers/LanguagePreferenceProvider', () => ({ useFarmerCopy: () => jest.requireActual('@/constants/copy').FARMER_COPY.en }));
-jest.mock('@/features/farmer-care/hooks/useFarmerCare', () => ({ useFarmerCare: () => ({ ownerIdentity: jest.requireActual('../../../test/farmerCareTestDatabase').FARMER_A, syncNow: jest.fn() }) }));
+jest.mock('@/features/farmer-care/hooks/useFarmerCare', () => ({ useFarmerCare: () => ({ isFarmer: true, ownerIdentity: jest.requireActual('../../../test/farmerCareTestDatabase').FARMER_A, syncNow: jest.fn() }) }));
+jest.mock('@/features/auth/hooks/useAuth', () => ({ useAuth: () => ({ farmerOfflineGrace: mockGrace, session: { token: 'test-token' } }) }));
 jest.mock('expo-image-picker', () => ({ launchImageLibraryAsync: jest.fn(async () => ({ canceled: false, assets: [{ uri: 'file:///picker/leaf.jpg' }] })), launchCameraAsync: jest.fn() }));
 jest.mock('@/features/farmer-care/services/farmerFollowupPhoto', () => ({ saveFarmerFollowupPhoto: jest.fn(async () => 'file:///managed/leaf.jpg'), deleteFarmerFollowupPhoto: jest.fn() }));
 
 beforeEach(() => {
+  mockGrace = false;
   ({ database: mockDatabase, native } = openFarmerTestDatabase());
   (useLocalSearchParams as jest.Mock).mockReturnValue({ inquiryId, roundId });
   cacheFarmerFollowups(mockDatabase, FARMER_A, inquiryId, [{ id: roundId, round: 1, requested: 'both', prompt: 'Show the underside of the leaf.', state: 'waiting', createdAt: null, answeredAt: null, withdrawnAt: null, answer: null, missingInformation: false, missingPhoto: false, hasPhoto: false }]);
 });
 afterEach(() => native.close());
+
+// Offline grace permits reading and scanning, but not modifying a response.
+it('does not offer response editing during offline grace', async () => {
+  mockGrace = true;
+  await render(<FarmerRespondScreen />);
+  expect(screen.queryByLabelText('Your response')).toBeNull();
+  expect(screen.queryByText('Send')).toBeNull();
+});
 
 // CAW-138: a farmer can save a draft with text and one photo, then explicitly queue both.
 it('saves the response and selected photo in the same queued round', async () => {

@@ -1,12 +1,14 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Image, Text, TextInput, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
 import { SheetScreen } from '@/components/ui/SheetScreen';
 import { Spacing } from '@/constants/theme';
 import { useCaneGuardDatabase } from '@/database/DatabaseProvider';
+import { ClampedText } from '@/components/ui/ClampedText';
+import { useAuth } from '@/features/auth/hooks/useAuth';
 import { listFarmerFollowups, queueFarmerFollowupResponse, saveFarmerFollowupDraft } from '@/features/farmer-care/data/farmerFollowupRepository';
 import { useFarmerCare } from '@/features/farmer-care/hooks/useFarmerCare';
 import { deleteFarmerFollowupPhoto, saveFarmerFollowupPhoto } from '@/features/farmer-care/services/farmerFollowupPhoto';
@@ -14,11 +16,21 @@ import { useTheme } from '@/hooks/use-theme';
 import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
 
 export default function FarmerRespondScreen() {
-  const { ownerIdentity } = useFarmerCare();
+  const { ownerIdentity, isFarmer } = useFarmerCare();
+  const { farmerOfflineGrace, session } = useAuth();
+  const copy = useFarmerCopy();
+  const theme = useTheme();
+  const allowed = Boolean(isFarmer && ownerIdentity && session?.token && !farmerOfflineGrace);
+  if (!allowed) return <SheetScreen title={copy.care.followup.respond} onCancel={() => router.back()}><Text style={{ color: theme.text }}>{copy.offlineStatus.needsSignIn}</Text></SheetScreen>;
   return <FarmerRespondForm key={ownerIdentity ?? 'signed-out'} ownerIdentity={ownerIdentity} />;
 }
 
 function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) {
+  const access = useRef(true);
+  useLayoutEffect(() => {
+    access.current = true;
+    return () => { access.current = false; };
+  }, []);
   const { inquiryId, roundId } = useLocalSearchParams<{ inquiryId: string; roundId: string }>();
   const database = useCaneGuardDatabase();
   const { syncNow } = useFarmerCare();
@@ -33,25 +45,26 @@ function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const save = (nextBody: string, nextPhoto: string | null): boolean => {
-    if (!ownerIdentity || !inquiryId || !roundId) return false;
+    if (!ownerIdentity || !inquiryId || !roundId || !access.current) return false;
     try {
       return saveFarmerFollowupDraft(database, ownerIdentity, inquiryId, roundId, { body: nextBody, photoUri: nextPhoto });
     } catch { return false; }
   };
   const pick = async (camera: boolean) => {
-    if (!ownerIdentity) return;
+    if (!ownerIdentity || !access.current) return;
     setBusy(true);
     try {
       const result = camera ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'] })
         : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'] });
-      if (result.canceled || !result.assets[0]) return;
+      if (!access.current || result.canceled || !result.assets[0]) return;
       const uri = await saveFarmerFollowupPhoto(ownerIdentity, result.assets[0].uri);
+      if (!access.current) { deleteFarmerFollowupPhoto(ownerIdentity, uri); return; }
       if (!save(bodyRef.current, uri)) { deleteFarmerFollowupPhoto(ownerIdentity, uri); setError(true); return; }
       deleteFarmerFollowupPhoto(ownerIdentity, photoRef.current);
       photoRef.current = uri;
       setPhoto(uri);
       setError(false);
-    } catch { setError(true); } finally { setBusy(false); }
+    } catch { if (access.current) setError(true); } finally { if (access.current) setBusy(false); }
   };
   const remove = () => {
     if (!ownerIdentity || !save(bodyRef.current, null)) { setError(true); return; }
@@ -60,17 +73,23 @@ function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) 
     setPhoto(null);
   };
   const send = () => {
-    if (!ownerIdentity || !queueFarmerFollowupResponse(database, ownerIdentity, inquiryId, roundId)) { setError(true); return; }
+    if (!access.current || !ownerIdentity || !queueFarmerFollowupResponse(database, ownerIdentity, inquiryId, roundId)) { setError(true); return; }
     router.back();
     void syncNow();
   };
-  const editable = row?.sendState === 'draft';
   let prompt = '';
-  try { prompt = row ? (JSON.parse(row.roundJson) as { prompt?: string }).prompt ?? '' : ''; } catch { /* Ignore corrupt cached text. */ }
+  let waiting = false;
+  try {
+    const round = row ? JSON.parse(row.roundJson) as { prompt?: string; state?: string } : null;
+    prompt = round?.prompt ?? '';
+    waiting = round?.state === 'waiting';
+  } catch { /* Ignore corrupt cached text. */ }
+  const editable = row?.sendState === 'draft' && waiting;
   return <SheetScreen title={copy.respond} cancelLabel={copy.cancel} onCancel={() => router.back()} onSubmit={send}
     submitLabel={copy.send} submitLoadingLabel={copy.send} submitLoading={busy} submitDisabled={!editable || busy || (!body.trim() && !photo)} errorMessage={error ? copy.saveFailed : null}>
     <View style={{ gap: Spacing.md }}>
-      {prompt ? <Text style={{ color: theme.text }}>{prompt}</Text> : null}
+      {prompt ? <ClampedText text={prompt} style={{ color: theme.text }} /> : null}
+      {row?.errorCode === '422' || row?.errorCode === 'IMAGE_MISSING' ? <Text style={{ color: theme.danger }}>{copy.rejected}</Text> : null}
       <Text style={{ color: theme.text }}>{copy.answer}</Text>
       <TextInput accessibilityLabel={copy.answer} multiline maxLength={500} value={body} editable={editable && !busy}
         onChangeText={(value) => { if (save(value, photoRef.current)) { bodyRef.current = value; setBody(value); setError(false); } else setError(true); }}

@@ -2,6 +2,8 @@ import { router } from 'expo-router';
 import { Text, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
+import { ClampedText } from '@/components/ui/ClampedText';
+import { DisclosureSection } from '@/components/ui/DisclosureSection';
 import { Spacing } from '@/constants/theme';
 import { useCaneGuardDatabase } from '@/database/DatabaseProvider';
 import { listFarmerFollowups } from '@/features/farmer-care/data/farmerFollowupRepository';
@@ -21,11 +23,11 @@ export function FarmerFollowupHistory({ owner, inquiryId }: { owner: string; inq
   return <View style={{ gap: Spacing.md }}>{rows.map((row) => {
     let round: FarmerInquiryFollowup;
     try { round = JSON.parse(row.roundJson) as FarmerInquiryFollowup; } catch { return null; }
-    return <View key={row.roundId} style={{ gap: Spacing.sm, borderColor: theme.border, borderWidth: 1, padding: Spacing.md }}>
+    const content = <View style={{ gap: Spacing.sm, borderColor: theme.border, borderWidth: 1, padding: Spacing.md }}>
       <Text style={{ color: theme.textSecondary }}>{round.requested === 'both' ? copy.requestedBoth : round.requested === 'photo' ? copy.requestedPhoto : copy.requestedInformation}</Text>
-      <Text style={{ color: theme.text }}>{round.prompt}</Text>
+      <ClampedText text={round.prompt} style={{ color: theme.text }} />
       {round.createdAt ? <Text style={{ color: theme.textSecondary }}>{formatDate(round.createdAt, '')}</Text> : null}
-      {round.answer ? <Text style={{ color: theme.text }}>{round.answer}</Text> : null}
+      {round.answer ? <ClampedText text={round.answer} style={{ color: theme.text }} /> : null}
       {round.hasPhoto ? <Text style={{ color: theme.textSecondary }}>{copy.photoLabel} · {round.round}</Text> : null}
       {round.answeredAt ? <Text style={{ color: theme.textSecondary }}>{formatDate(round.answeredAt, '')}</Text> : null}
       {round.missingInformation ? <Text style={{ color: theme.textSecondary }}>{copy.missingInfo}</Text> : null}
@@ -34,7 +36,10 @@ export function FarmerFollowupHistory({ owner, inquiryId }: { owner: string; inq
       {row.sendState === 'pending' || row.sendState === 'sending' ? <Text style={{ color: theme.textSecondary }}>{copy.queued}</Text> : null}
       {row.sendState === 'sent' ? <Text style={{ color: theme.textSecondary }}>{copy.sent}</Text> : null}
       {row.sendState === 'failed' ? <Text style={{ color: theme.danger }}>{copy.failed}</Text> : null}
+      {row.sendState === 'draft' && (row.errorCode === '422' || row.errorCode === 'IMAGE_MISSING') ? <Text style={{ color: theme.danger }}>{copy.rejected}</Text> : null}
       {round.state === 'waiting' && row.sendState === 'draft' ? <AppButton onPress={() => router.push({ pathname: '/farmer-respond', params: { inquiryId, roundId: row.roundId } })}>{copy.respond}</AppButton> : null}
     </View>;
+    return round.state === 'waiting' ? <View key={row.roundId}>{content}</View>
+      : <DisclosureSection key={row.roundId} title={`${copy.roundLabel} ${round.round}`}>{content}</DisclosureSection>;
   })}</View>;
 }

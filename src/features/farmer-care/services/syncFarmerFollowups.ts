@@ -1,53 +1,78 @@
+import { randomUUID } from 'expo-crypto';
 import { File } from 'expo-file-system';
 
 import type { CaneGuardDatabase } from '@/database/database';
-import { submitFarmerFollowupAnswer } from '@/features/farmer-care/api/farmerCareApi';
+import { fetchFarmerInquiry, submitFarmerFollowupAnswer } from '@/features/farmer-care/api/farmerCareApi';
 import { cacheRemoteFarmerInquiry } from '@/features/farmer-care/data/farmerCareRepository';
-import { claimFarmerFollowupResponses, settleFarmerFollowupResponse } from '@/features/farmer-care/data/farmerFollowupRepository';
+import { claimFarmerFollowupResponses, recoverFarmerFollowupClaims, settleFarmerFollowupResponse } from '@/features/farmer-care/data/farmerFollowupRepository';
 import { ApiHttpError } from '@/features/shared/api/apiClient';
 import { deleteFarmerFollowupPhoto, isFarmerFollowupPhotoUri } from '@/features/farmer-care/services/farmerFollowupPhoto';
 import { inquiryReadIsCurrent } from '@/features/farmer-care/services/inquiryReadGeneration';
+import { farmerInquiryIsHeld, holdFarmerInquiryUntil } from '@/features/farmer-care/services/inquirySyncHold';
 
-/** Each claimed payload and UUID are immutable until the server acknowledges or refuses it. */
+// One worker per database and owner: on process restart there is no live owner of a stored claim.
+const active = new WeakMap<CaneGuardDatabase, Set<string>>();
+
+/** Each claimed payload and UUID stay immutable until the server acknowledges or refuses it. */
 export async function syncFarmerFollowups(
   database: CaneGuardDatabase, owner: string, token: string, nowMs: number,
   imageExists: (uri: string) => boolean = (uri) => isFarmerFollowupPhotoUri(owner, uri) && new File(uri).exists,
 ): Promise<void> {
+  let owners = active.get(database);
+  if (!owners) { owners = new Set(); active.set(database, owners); }
+  if (owners.has(owner) || farmerInquiryIsHeld(owner, nowMs)) return;
+  owners.add(owner);
   const isCurrent = inquiryReadIsCurrent(database, owner);
-  const at = new Date(nowMs).toISOString();
-  const stale = new Date(nowMs - 5 * 60_000).toISOString();
-  const rows = claimFarmerFollowupResponses(database, owner, at, stale);
-  let offline = false;
-  for (const row of rows) {
+  const startedAt = Date.now();
+  try {
     if (!isCurrent()) return;
-    if (offline) {
-      settleFarmerFollowupResponse(database, owner, row, at, 'pending', null);
-      continue;
-    }
-    if (row.photoUri) {
-      let exists = false;
-      try { exists = imageExists(row.photoUri); } catch { /* Treat unreadable files as missing. */ }
-      if (!exists) {
-        settleFarmerFollowupResponse(database, owner, row, at, 'failed', 'IMAGE_MISSING');
-        continue;
+    recoverFarmerFollowupClaims(database, owner);
+    while (isCurrent()) {
+      const attempt = `${new Date(nowMs).toISOString()}|${randomUUID()}`;
+      const [row] = claimFarmerFollowupResponses(database, owner, attempt, '');
+      if (!row) return;
+      if (row.photoUri) {
+        let exists = false;
+        try { exists = imageExists(row.photoUri); } catch { /* Unreadable files are missing. */ }
+        if (!exists) {
+          settleFarmerFollowupResponse(database, owner, row, attempt, 'draft', 'IMAGE_MISSING');
+          continue;
+        }
+      }
+      try {
+        const remote = await submitFarmerFollowupAnswer(row.inquiryId, row.roundId, {
+          clientUuid: row.clientUuid, body: row.body, imageUri: row.photoUri,
+        }, token);
+        if (!isCurrent()) return;
+        const round = remote.followups?.find((item) => item.id === row.roundId);
+        if (!round || round.state !== 'answered') throw new Error('Answer acknowledgement is incomplete.');
+        cacheRemoteFarmerInquiry(database, owner, remote, new Date().toISOString());
+        if (settleFarmerFollowupResponse(database, owner, row, attempt, 'sent', null)) {
+          try { deleteFarmerFollowupPhoto(owner, row.photoUri); } catch { /* The acknowledged state remains authoritative. */ }
+        }
+      } catch (error: unknown) {
+        if (!isCurrent()) return;
+        const status = error instanceof ApiHttpError ? error.status : 0;
+        if (status === 409) {
+          try {
+            const remote = await fetchFarmerInquiry(row.inquiryId, token);
+            if (!isCurrent()) return;
+            cacheRemoteFarmerInquiry(database, owner, remote, new Date().toISOString());
+          } catch { /* A conflict remains terminal even when reconciliation is unavailable. */ }
+        }
+        if (status === 422) {
+          settleFarmerFollowupResponse(database, owner, row, attempt, 'draft', '422');
+          continue;
+        }
+        const permanent = status === 403 || status === 404 || status === 409;
+        settleFarmerFollowupResponse(database, owner, row, attempt, permanent ? 'failed' : 'pending', permanent ? String(status) : null);
+        if (!permanent) {
+          if (error instanceof ApiHttpError && error.retryAfterMs) holdFarmerInquiryUntil(owner, nowMs + Math.max(0, Date.now() - startedAt) + error.retryAfterMs);
+          return;
+        }
       }
     }
-    try {
-      const remote = await submitFarmerFollowupAnswer(row.inquiryId, row.roundId, {
-        clientUuid: row.clientUuid, body: row.body, imageUri: row.photoUri,
-      }, token);
-      if (!isCurrent()) return;
-      const round = remote.followups?.find((item) => item.id === row.roundId);
-      if (!round || round.state !== 'answered') throw new Error('Answer acknowledgement is incomplete.');
-      cacheRemoteFarmerInquiry(database, owner, remote, new Date().toISOString());
-      settleFarmerFollowupResponse(database, owner, row, at, 'sent', null);
-      try { deleteFarmerFollowupPhoto(owner, row.photoUri); } catch { /* Keep the acknowledged state even if local cleanup fails. */ }
-    } catch (error: unknown) {
-      if (!isCurrent()) return;
-      const status = error instanceof ApiHttpError ? error.status : 0;
-      const permanent = status === 403 || status === 404 || status === 409 || status === 422;
-      settleFarmerFollowupResponse(database, owner, row, at, permanent ? 'failed' : 'pending', permanent ? String(status) : null);
-      if (!permanent) offline = true;
-    }
+  } finally {
+    owners.delete(owner);
   }
 }

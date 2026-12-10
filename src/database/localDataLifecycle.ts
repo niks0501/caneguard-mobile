@@ -41,7 +41,7 @@ import {
 import { isLiveScanImage } from '@/features/records/services/liveScanImages';
 import { invalidateMobileNotificationsRefresh } from '@/features/notifications/services/refreshMobileNotifications';
 import { beginInquiryClear, endInquiryClear } from '@/features/farmer-care/services/inquiryReadGeneration';
-import { clearFarmerFollowupPhotos } from '@/features/farmer-care/services/farmerFollowupPhoto';
+import { clearFarmerFollowupPhotos, deleteFarmerFollowupPhoto } from '@/features/farmer-care/services/farmerFollowupPhoto';
 import {
   beginAuthorityReviewClear,
   endAuthorityReviewClear,
@@ -80,6 +80,7 @@ export interface LocalDataRemovalPreview {
   draftReports: number;
   farmerAdvisories?: number;
   farmerRequests?: number;
+  farmerFollowups?: number;
   finalizedUnsentReports: number;
   notifications: number;
   reports: number;
@@ -189,6 +190,7 @@ function readRemovalPreview(
     draftReports,
     farmerAdvisories: farmerGuidance.length,
     farmerRequests: farmerRequests.length,
+    farmerFollowups: followupResponses.length,
     finalizedUnsentReports,
     notifications: notifications.length,
     reports: reports.length,
@@ -576,6 +578,7 @@ export async function purgeExpiredLocalData(
       .filter((uri): uri is string => Boolean(uri)),
   };
   let deletedRows = 0;
+  const removedFollowupPhotos: string[] = [];
   if (
     scanIds.length > 0 ||
     reportIds.length > 0 ||
@@ -643,18 +646,37 @@ export async function purgeExpiredLocalData(
           ),
         )
         .run().changes;
-      // An answered request keeps for the retention window; one still waiting is never purged.
-      deletedRows += transaction
-        .delete(farmerInquiries)
-        .where(
-          and(
-            eq(farmerInquiries.ownerIdentity, owner),
-            eq(farmerInquiries.syncStatus, 'synced'),
-            eq(farmerInquiries.remoteStatus, 'replied'),
-            lt(farmerInquiries.createdAt, cutoff),
-          ),
-        )
-        .run().changes;
+      // Keep a request and its rounds while any response contains unsent evidence.
+      const requests = transaction.select().from(farmerInquiries).where(eq(farmerInquiries.ownerIdentity, owner)).all();
+      const responses = transaction.select().from(farmerFollowupResponses).where(eq(farmerFollowupResponses.ownerIdentity, owner)).all();
+      const expired = (row: typeof requests[number]) => row.syncStatus === 'synced' && row.remoteStatus === 'replied' && row.createdAt < cutoff;
+      const removable = requests.filter((row) => expired(row) && (!row.remoteId || (
+        requests.filter((other) => other.remoteId === row.remoteId).every(expired) &&
+        !responses.some((response) => response.inquiryId === row.remoteId && response.sendState !== 'sent' &&
+          (response.body.trim() !== '' || response.photoUri !== null))
+      )));
+      const remoteIds = [...new Set(removable.flatMap((row) => row.remoteId ? [row.remoteId] : []))];
+      if (remoteIds.length) {
+        for (const response of responses) {
+          if (remoteIds.includes(response.inquiryId) && response.photoUri) removedFollowupPhotos.push(response.photoUri);
+        }
+        deletedRows += transaction.delete(farmerFollowupResponses).where(and(
+          eq(farmerFollowupResponses.ownerIdentity, owner), inArray(farmerFollowupResponses.inquiryId, remoteIds),
+        )).run().changes;
+      }
+      if (removable.length) deletedRows += transaction.delete(farmerInquiries).where(and(
+        eq(farmerInquiries.ownerIdentity, owner), inArray(farmerInquiries.id, removable.map((row) => row.id)),
+      )).run().changes;
+      // Earlier cleanups may have removed a parent without its completed response.
+      for (const row of responses) {
+        if (row.sendState !== 'sent' || row.updatedAt >= cutoff || requests.some((request) => request.remoteId === row.inquiryId)) continue;
+        const removed = transaction.delete(farmerFollowupResponses).where(and(
+          eq(farmerFollowupResponses.ownerIdentity, owner), eq(farmerFollowupResponses.inquiryId, row.inquiryId),
+          eq(farmerFollowupResponses.roundId, row.roundId), eq(farmerFollowupResponses.sendState, 'sent'),
+        )).run().changes;
+        deletedRows += removed;
+        if (removed && row.photoUri) removedFollowupPhotos.push(row.photoUri);
+      }
       // An open office request is never purged; an ended one keeps for the retention window.
       deletedRows += transaction
         .delete(fieldReportDetailRequests)
@@ -722,6 +744,11 @@ export async function purgeExpiredLocalData(
     ...cleanupImages(targets, owner),
     ...sweepOrphanedOwnerImages(database, owner),
   ];
+  for (const uri of removedFollowupPhotos) {
+    try { deleteFarmerFollowupPhoto(owner, uri); } catch (error) {
+      imageCleanupErrors.push(toStorageError(error, 'DELETE_FAILED', 'Removing expired response photos failed.'));
+    }
+  }
   if (deletedRows > 0 || imageCleanupErrors.length > 0) {
     emitSyncRecordsChanged();
   }

@@ -1,4 +1,4 @@
-import { and, eq, inArray, lt, or } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { randomUUID } from 'expo-crypto';
 
 import type { CaneGuardDatabase } from '@/database/database';
@@ -55,15 +55,21 @@ export function saveFarmerFollowupDraft(
   database: CaneGuardDatabase, ownerIdentity: string, inquiryId: string, roundId: string,
   input: { body: string; photoUri: string | null },
 ): boolean {
+  const current = listFarmerFollowups(database, ownerIdentity, inquiryId).find((item) => item.roundId === roundId);
+  if (!current || !isWaiting(current)) return false;
   const changed = database.update(farmerFollowupResponses).set({
     body: input.body, photoUri: input.photoUri, updatedAt: new Date().toISOString(),
   }).where(and(
     eq(farmerFollowupResponses.ownerIdentity, requireOwnerIdentity(ownerIdentity)),
     eq(farmerFollowupResponses.inquiryId, inquiryId), eq(farmerFollowupResponses.roundId, roundId),
-    eq(farmerFollowupResponses.sendState, 'draft'),
+    eq(farmerFollowupResponses.sendState, 'draft'), eq(farmerFollowupResponses.roundJson, current.roundJson),
   )).run().changes > 0;
   if (changed) emitSyncRecordsChanged();
   return changed;
+}
+
+function isWaiting(row: ResponseRow): boolean {
+  try { return (JSON.parse(row.roundJson) as FarmerInquiryFollowup).state === 'waiting'; } catch { return false; }
 }
 
 export function queueFarmerFollowupResponse(
@@ -79,37 +85,58 @@ export function queueFarmerFollowupResponse(
   }).where(and(
     eq(farmerFollowupResponses.ownerIdentity, requireOwnerIdentity(ownerIdentity)),
     eq(farmerFollowupResponses.inquiryId, inquiryId), eq(farmerFollowupResponses.roundId, roundId),
-    eq(farmerFollowupResponses.sendState, 'draft'),
+    eq(farmerFollowupResponses.sendState, 'draft'), eq(farmerFollowupResponses.roundJson, row.roundJson),
   )).run().changes > 0;
   if (changed) emitSyncRecordsChanged();
   return changed;
 }
 
-export function claimFarmerFollowupResponses(database: CaneGuardDatabase, ownerIdentity: string, at: string, staleBefore: string): ResponseRow[] {
+/** A process-local sync lock ensures no live attempt owns these claims at recovery. */
+export function recoverFarmerFollowupClaims(database: CaneGuardDatabase, ownerIdentity: string): void {
+  database.update(farmerFollowupResponses).set({ sendState: 'pending', attemptedAt: null }).where(and(
+    eq(farmerFollowupResponses.ownerIdentity, requireOwnerIdentity(ownerIdentity)),
+    eq(farmerFollowupResponses.sendState, 'sending'),
+  )).run();
+}
+
+/** Claim one payload at a time so a long upload cannot expire a later claim. */
+export function claimFarmerFollowupResponses(database: CaneGuardDatabase, ownerIdentity: string, at: string, _staleBefore: string): ResponseRow[] {
   const owner = requireOwnerIdentity(ownerIdentity);
   return database.transaction((tx) => {
-    const candidates = tx.select().from(farmerFollowupResponses).where(and(
-      eq(farmerFollowupResponses.ownerIdentity, owner),
-      or(eq(farmerFollowupResponses.sendState, 'pending'), and(eq(farmerFollowupResponses.sendState, 'sending'), lt(farmerFollowupResponses.attemptedAt, staleBefore))),
+    const rows = tx.select().from(farmerFollowupResponses).where(and(
+      eq(farmerFollowupResponses.ownerIdentity, owner), eq(farmerFollowupResponses.sendState, 'pending'),
     )).all();
-    for (const row of candidates) {
-      tx.update(farmerFollowupResponses).set({ sendState: 'sending', attemptedAt: at, updatedAt: at }).where(and(
+    for (const row of rows) {
+      let state: FarmerInquiryFollowup['state'];
+      try { state = (JSON.parse(row.roundJson) as FarmerInquiryFollowup).state; } catch { state = 'withdrawn'; }
+      if (state === 'withdrawn') {
+        tx.update(farmerFollowupResponses).set({ sendState: 'failed', errorCode: 'WITHDRAWN' }).where(and(
+          eq(farmerFollowupResponses.ownerIdentity, owner), eq(farmerFollowupResponses.inquiryId, row.inquiryId),
+          eq(farmerFollowupResponses.roundId, row.roundId), eq(farmerFollowupResponses.sendState, 'pending'),
+          eq(farmerFollowupResponses.roundJson, row.roundJson),
+        )).run();
+        continue;
+      }
+      const changed = tx.update(farmerFollowupResponses).set({ sendState: 'sending', attemptedAt: at, updatedAt: new Date().toISOString() }).where(and(
         eq(farmerFollowupResponses.ownerIdentity, owner), eq(farmerFollowupResponses.inquiryId, row.inquiryId),
-        eq(farmerFollowupResponses.roundId, row.roundId), inArray(farmerFollowupResponses.sendState, ['pending', 'sending']),
-      )).run();
+        eq(farmerFollowupResponses.roundId, row.roundId), eq(farmerFollowupResponses.sendState, 'pending'),
+        eq(farmerFollowupResponses.roundJson, row.roundJson),
+      )).run().changes;
+      if (changed) return [row];
     }
-    return candidates;
+    return [];
   });
 }
 
 export function settleFarmerFollowupResponse(
   database: CaneGuardDatabase, ownerIdentity: string, row: ResponseRow, attemptedAt: string,
-  state: 'sent' | 'pending' | 'failed', errorCode: string | null,
-): void {
-  database.update(farmerFollowupResponses).set({ sendState: state, errorCode, updatedAt: new Date().toISOString() }).where(and(
+  state: 'sent' | 'pending' | 'failed' | 'draft', errorCode: string | null,
+): boolean {
+  const changed = database.update(farmerFollowupResponses).set({ sendState: state, errorCode, ...(state === 'draft' ? { clientUuid: randomUUID() } : {}), updatedAt: new Date().toISOString() }).where(and(
     eq(farmerFollowupResponses.ownerIdentity, requireOwnerIdentity(ownerIdentity)),
     eq(farmerFollowupResponses.inquiryId, row.inquiryId), eq(farmerFollowupResponses.roundId, row.roundId),
     eq(farmerFollowupResponses.sendState, 'sending'), eq(farmerFollowupResponses.attemptedAt, attemptedAt),
-  )).run();
-  emitSyncRecordsChanged();
+  )).run().changes > 0;
+  if (changed) emitSyncRecordsChanged();
+  return changed;
 }

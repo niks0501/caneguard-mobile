@@ -1,5 +1,5 @@
 import { LocationAccuracy } from '@/features/reports/components/LocationAccuracy';
-import { abandonPickerLaunch, beginPickerLaunch, endPickerLaunch } from '@/features/detection/imagePicker/pickerLaunchRecord';
+import { beginPickerLaunch, endPickerLaunch, runPickerLaunch } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import { Feather } from '@expo/vector-icons';
 import { Image as ExpoImage } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
@@ -64,17 +64,10 @@ interface ValidationPhotoSelection {
   uri: string;
 }
 
-/** Field Validation has no recovery; its launch is recorded so no other flow claims its result. */
-async function trackPickerLaunch<T>(launch: () => Promise<T>): Promise<T | { canceled: true; assets: null }> {
-  let token: string | null = null;
-  try { token = await beginPickerLaunch({ flow: 'validation' }); } catch {
-    // The earlier native result could not be cleared, so do not open a picker whose result could be mixed up.
-    return { canceled: true, assets: null };
-  }
-  try { return await launch(); } catch (error) {
-    await abandonPickerLaunch(token).catch(() => undefined);
-    throw error;
-  } finally { try { if (token) await endPickerLaunch(token); } catch { /* Best effort. */ } }
+/** Field Validation has no recovery; its launch is recorded so no other flow claims its result. A failed start reaches the caller's failure handler. */
+async function trackPickerLaunch<T extends { canceled: boolean }>(launch: () => Promise<T>): Promise<T> {
+  const token = await beginPickerLaunch({ flow: 'validation' });
+  try { return await runPickerLaunch(token, launch); } finally { try { await endPickerLaunch(token); } catch { /* Best effort. */ } }
 }
 
 export default function FieldValidationScreen() {

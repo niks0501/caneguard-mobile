@@ -1,6 +1,6 @@
 import * as ImagePicker from 'expo-image-picker';
 
-import { abandonPickerLaunch, beginPickerLaunch, endPickerLaunch } from '@/features/detection/imagePicker/pickerLaunchRecord';
+import { beginPickerLaunch, endPickerLaunch, runPickerLaunch } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import {
   readPickerOutcome,
   type PickerOutcome,
@@ -78,15 +78,13 @@ export async function pickScanImage(
   try {
     const result =
       sourceType === 'camera'
-        ? await ImagePicker.launchCameraAsync({
+        ? await runPickerLaunch(launchToken, () => ImagePicker.launchCameraAsync({
             ...SCAN_IMAGE_PICKER_OPTIONS,
             cameraType: ImagePicker.CameraType.back,
-          })
-        : await ImagePicker.launchImageLibraryAsync(SCAN_IMAGE_PICKER_OPTIONS);
+          }))
+        : await runPickerLaunch(launchToken, () => ImagePicker.launchImageLibraryAsync(SCAN_IMAGE_PICKER_OPTIONS));
     return readPickerOutcome(result, sourceType);
   } catch {
-    // The picker did not open, so the record it replaced still owns any open picker's result.
-    await abandonPickerLaunch(launchToken).catch(() => undefined);
     return {
       code: 'PICKER_FAILED',
       kind: 'error',

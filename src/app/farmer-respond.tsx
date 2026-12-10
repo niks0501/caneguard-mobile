@@ -13,7 +13,7 @@ import { isFarmerFollowupInquiryClosed, listFarmerFollowups, queueFarmerFollowup
 import { useFarmerCare } from '@/features/farmer-care/hooks/useFarmerCare';
 import { deleteFarmerFollowupPhoto, saveFarmerFollowupPhoto } from '@/features/farmer-care/services/farmerFollowupPhoto';
 import { clearFollowupPicker, markFollowupPicker, recoverFollowupPicker } from '@/features/farmer-care/services/followupPickerRecovery';
-import { abandonPickerLaunch } from '@/features/detection/imagePicker/pickerLaunchRecord';
+import { runPickerLaunch } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import { useTheme } from '@/hooks/use-theme';
 import { releaseLiveScanImage } from '@/features/records/services/liveScanImages';
 import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
@@ -78,15 +78,8 @@ function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) 
     try {
       if (!inquiryId || !roundId) return;
       launchToken = await markFollowupPicker({ owner: ownerIdentity, inquiryId, roundId });
-      let result: ImagePicker.ImagePickerResult;
-      try {
-        result = camera ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'] })
-          : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'] });
-      } catch (launchError) {
-        // The picker did not open; give the record back to any picker that is still open.
-        await abandonPickerLaunch(launchToken).catch(() => undefined);
-        throw launchError;
-      }
+      const result = await runPickerLaunch(launchToken, () => (camera ? ImagePicker.launchCameraAsync({ mediaTypes: ['images'] })
+        : ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'] })));
       if (!access.current || result.canceled || !result.assets[0]) return;
       const uri = await saveFarmerFollowupPhoto(ownerIdentity, result.assets[0].uri);
       try {

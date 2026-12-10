@@ -130,6 +130,24 @@ export function abandonPickerLaunch(token: string): Promise<void> {
   });
 }
 
+/**
+ * Runs the native launch for a begun launch. A rejection, and a cancelled result, hand the record
+ * it replaced back: expo-image-picker resolves `{ canceled: true }` without opening when another
+ * picker is already open, and a real cancel also leaves nothing to claim. The restored record
+ * therefore only ever matters to a picker that is still open.
+ */
+export async function runPickerLaunch<T extends { canceled: boolean }>(token: string, launch: () => Promise<T>): Promise<T> {
+  let result: T;
+  try {
+    result = await launch();
+  } catch (error) {
+    await abandonPickerLaunch(token).catch(() => undefined);
+    throw error;
+  }
+  if (result.canceled) await abandonPickerLaunch(token).catch(() => undefined);
+  return result;
+}
+
 /** Finishes a launch; a newer launch's record is left alone. */
 export function endPickerLaunch(token: string): Promise<void> {
   return serialized(async () => {

@@ -103,3 +103,17 @@ it('waits for a recovered camera photo before allowing edits, then keeps it with
     Object.defineProperty(Platform, 'OS', { configurable: true, value: original });
   }
 });
+
+// CAW-143 review: a second picker refused as cancelled must not take the first photo from its draft.
+it('keeps the first picker record when the native gallery resolves cancelled without opening', async () => {
+  await AsyncStorage.clear();
+  const first = { flow: 'scan', sourceType: 'camera', followUpOf: 'scan-9', token: 'open-picker' };
+  await AsyncStorage.setItem('@caneguard/pending-picker-launch', JSON.stringify(first));
+  jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(null);
+  jest.mocked(ImagePicker.launchImageLibraryAsync).mockResolvedValueOnce({ canceled: true, assets: null } as ImagePicker.ImagePickerResult);
+  await render(<FarmerRespondScreen />);
+  await fireEvent.press(screen.getByText('Choose photo'));
+  await waitFor(() => expect(ImagePicker.launchImageLibraryAsync).toHaveBeenCalled());
+  await waitFor(async () => expect(JSON.parse((await AsyncStorage.getItem('@caneguard/pending-picker-launch')) as string)).toEqual(first));
+  expect(screen.queryByText('Remove photo')).toBeNull();
+});

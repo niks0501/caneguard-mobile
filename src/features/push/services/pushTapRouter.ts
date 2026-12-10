@@ -1,4 +1,5 @@
 import type { MobileNotification } from '@/features/notifications/domain/notificationTypes';
+import { farmerInquiryRoute } from '@/features/notifications/domain/farmerInquiryRoute';
 import {
   farmerAdviceRoute,
   notificationDestinationRoute,
@@ -7,7 +8,7 @@ import {
 import { updatesFilterForCategory, type PushPayload } from '@/features/push/domain/pushPayload';
 
 export interface PushTapDeps {
-  /** A farmer's push opens the read-only advice page; it never reaches inspector screens. */
+  /** Farmer pushes open owned inquiries or read-only advice, never inspector screens. */
   audience?: 'farmer' | 'inspector';
   /** Looks one cached notification up (after the refresh below). */
   findNotification: (notificationId: string) => Promise<MobileNotification | null>;
@@ -67,6 +68,18 @@ export async function routePushTap(payload: PushPayload, deps: PushTapDeps): Pro
     openUpdates(deps, 'all');
     deps.notifyNotOnPhone();
     return 'updates-not-on-phone';
+  }
+
+  if (deps.audience === 'farmer' && notification.eventType === 'farmer_inquiry_reply') {
+    const route = farmerInquiryRoute(notification);
+    if (!route) {
+      openUpdates(deps, 'all');
+      deps.notifyNotOnPhone();
+      return 'updates-not-on-phone';
+    }
+    void deps.markRead(notification.id).catch(() => undefined);
+    deps.navigate(route);
+    return 'item';
   }
 
   // Acknowledge first, best effort: a failed read never blocks opening the item.

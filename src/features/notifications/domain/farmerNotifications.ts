@@ -4,7 +4,7 @@ import type {
 } from '@/features/notifications/domain/notificationTypes';
 
 /** The only event types the office sends to a farmer. */
-export const FARMER_EVENT_TYPES = ['advisory_available', 'office_review_completed'] as const;
+export const FARMER_EVENT_TYPES = ['advisory_available', 'office_review_completed', 'farmer_inquiry_reply'] as const;
 
 export type FarmerNotificationFilter = 'all' | 'advisories' | 'unread';
 export const FARMER_NOTIFICATION_FILTERS: readonly FarmerNotificationFilter[] = [

@@ -117,8 +117,10 @@ export const NotificationRow = memo(function NotificationRow({
   // The stripe flags something still waiting; once read it has done its job.
   const urgent = presentation.priority === 'urgent' && unread;
   const hasDetail = Boolean(notification.content || notification.advisory);
-  const actionable =
-    hasDetail || (destination !== undefined && destination.kind !== 'unavailable');
+  const isFarmerInquiry = audience === 'farmer' && notification.eventType === 'farmer_inquiry_reply';
+  const actionable = isFarmerInquiry
+    ? destination?.kind === 'farmer_inquiry'
+    : hasDetail || (destination !== undefined && destination.kind !== 'unavailable');
   const meta =
     destination?.kind === 'unavailable'
       ? copy.notOnPhone
@@ -128,7 +130,7 @@ export const NotificationRow = memo(function NotificationRow({
 
   const primary = primaryNotificationAction(notification);
   // A button that can only end in "not on this phone" is not offered.
-  const showPrimary = primary !== null && (hasDetail || destination?.kind !== 'unavailable');
+  const showPrimary = primary !== null && (isFarmerInquiry ? actionable : (hasDetail || destination?.kind !== 'unavailable'));
 
   const items = useMemo(
     () => group ? [group.newest, ...group.others] : [notification],

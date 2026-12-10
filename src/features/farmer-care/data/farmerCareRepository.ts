@@ -266,9 +266,10 @@ export function markFarmerInquirySent(
   id: string,
   remote: { remoteId: string; status: string; replies: FarmerInquiryReply[] },
   syncedAt: string,
+  attemptedAt?: string,
 ): void {
   const owner = requireOwnerIdentity(ownerIdentity);
-  database
+  const result = database
     .update(farmerInquiries)
     .set({
       syncStatus: 'synced',
@@ -279,9 +280,10 @@ export function markFarmerInquirySent(
       lastSyncedAt: syncedAt,
       updatedAt: syncedAt,
     })
-    .where(and(eq(farmerInquiries.id, id), eq(farmerInquiries.ownerIdentity, owner)))
+    .where(and(eq(farmerInquiries.id, id), eq(farmerInquiries.ownerIdentity, owner),
+      ...(attemptedAt ? [eq(farmerInquiries.syncStatus, 'syncing'), eq(farmerInquiries.lastSyncAttemptAt, attemptedAt)] : [])))
     .run();
-  emitSyncRecordsChanged();
+  if (result.changes > 0) emitSyncRecordsChanged();
 }
 
 /** The request goes back to waiting. Used for signal loss, a paused office, or any answer that says "later". */
@@ -291,14 +293,16 @@ export function markFarmerInquiryWaiting(
   id: string,
   errorCode: string,
   at: string,
+  attemptedAt?: string,
 ): void {
   const owner = requireOwnerIdentity(ownerIdentity);
-  database
+  const result = database
     .update(farmerInquiries)
     .set({ syncStatus: 'pending', lastSyncErrorCode: errorCode, lastSyncAttemptAt: at, updatedAt: at })
-    .where(and(eq(farmerInquiries.id, id), eq(farmerInquiries.ownerIdentity, owner)))
+    .where(and(eq(farmerInquiries.id, id), eq(farmerInquiries.ownerIdentity, owner),
+      ...(attemptedAt ? [eq(farmerInquiries.syncStatus, 'syncing'), eq(farmerInquiries.lastSyncAttemptAt, attemptedAt)] : [])))
     .run();
-  emitSyncRecordsChanged();
+  if (result.changes > 0) emitSyncRecordsChanged();
 }
 
 /** The office will never accept this request as it stands: shown to the farmer, who can ask again. */
@@ -308,14 +312,48 @@ export function markFarmerInquiryFailed(
   id: string,
   errorCode: string,
   at: string,
+  attemptedAt?: string,
 ): void {
   const owner = requireOwnerIdentity(ownerIdentity);
-  database
+  const result = database
     .update(farmerInquiries)
     .set({ syncStatus: 'failed', lastSyncErrorCode: errorCode, lastSyncAttemptAt: at, updatedAt: at })
-    .where(and(eq(farmerInquiries.id, id), eq(farmerInquiries.ownerIdentity, owner)))
+    .where(and(eq(farmerInquiries.id, id), eq(farmerInquiries.ownerIdentity, owner),
+      ...(attemptedAt ? [eq(farmerInquiries.syncStatus, 'syncing'), eq(farmerInquiries.lastSyncAttemptAt, attemptedAt)] : [])))
     .run();
-  emitSyncRecordsChanged();
+  if (result.changes > 0) emitSyncRecordsChanged();
+}
+
+/** Cache an office request that has no matching row on this phone. Empty scan IDs mean no local scan. */
+export function cacheRemoteFarmerInquiry(
+  database: CaneGuardDatabase,
+  ownerIdentity: string,
+  remote: { remoteId: string; clientUuid: string | null; status: string; replies: FarmerInquiryReply[]; photoCount?: number | null; barangay?: string; landmark?: string | null; concern?: string | null; createdAt?: string | null },
+  at: string,
+): void {
+  const owner = requireOwnerIdentity(ownerIdentity);
+  const existing = database.select().from(farmerInquiries).where(and(
+    eq(farmerInquiries.ownerIdentity, owner),
+    or(eq(farmerInquiries.remoteId, remote.remoteId), ...(remote.clientUuid ? [eq(farmerInquiries.id, remote.clientUuid)] : [])),
+  )).all();
+  if (existing.length > 0) {
+    // A matching client UUID confirms that the office received this exact local submission.
+    for (const row of existing) {
+      if (!row.remoteId && remote.clientUuid === row.id) {
+        markFarmerInquirySent(database, owner, row.id, remote, at);
+      }
+    }
+    applyFarmerInquiryRemoteState(database, owner, remote.remoteId, remote, at);
+    return;
+  }
+  const result = database.insert(farmerInquiries).values({
+    id: remote.remoteId, ownerIdentity: owner, scanRecordId: '', scanChainId: '',
+    barangay: remote.barangay ?? '', landmark: remote.landmark ?? null, concern: remote.concern ?? null,
+    syncStatus: 'synced', remoteId: remote.remoteId, remoteStatus: remote.status,
+    repliesJson: JSON.stringify(remote.replies), lastSyncedAt: at,
+    createdAt: remote.createdAt ?? '', updatedAt: at,
+  }).onConflictDoNothing().run();
+  if (result.changes > 0) emitSyncRecordsChanged();
 }
 
 /** Mirrors the office's progress and replies onto a request the office already holds. */
@@ -327,34 +365,28 @@ export function applyFarmerInquiryRemoteState(
   at: string,
 ): void {
   const owner = requireOwnerIdentity(ownerIdentity);
-  // Conservative: only a known server count below the limit lifts a PHOTO_LIMIT refusal. Closed and
-  // gone requests stay final, and an unknown count (older server, no list) changes nothing.
-  if (typeof remote.photoCount === 'number' && remote.photoCount < FARMER_INQUIRY_PHOTO_LIMIT) {
-    database
-      .update(farmerInquiries)
-      .set({ photoRefusalCode: null })
-      .where(
-        and(
-          eq(farmerInquiries.remoteId, remoteId),
-          eq(farmerInquiries.ownerIdentity, owner),
-          eq(farmerInquiries.photoRefusalCode, PHOTO_LIMIT_CODE),
-        ),
-      )
-      .run();
+  const rows = database.select().from(farmerInquiries).where(and(
+    eq(farmerInquiries.remoteId, remoteId), eq(farmerInquiries.ownerIdentity, owner),
+  )).all();
+  const repliesJson = JSON.stringify(remote.replies);
+  let changed = false;
+  for (const row of rows) {
+    // Each joined row keeps its own refusal and never regresses its own reply history.
+    if ((row.remoteStatus === 'replied' && remote.status !== 'replied') ||
+        (row.remoteStatus === 'reviewing' && remote.status === 'new') ||
+        (remote.status === 'replied' && remote.replies.length < parseReplies(row.repliesJson).length)) continue;
+    const clearRefusal = row.photoRefusalCode === PHOTO_LIMIT_CODE &&
+      typeof remote.photoCount === 'number' && remote.photoCount < FARMER_INQUIRY_PHOTO_LIMIT;
+    if (row.syncStatus === 'synced' && row.remoteStatus === remote.status &&
+        row.repliesJson === repliesJson && !clearRefusal) continue;
+    const result = database.update(farmerInquiries).set({
+      syncStatus: 'synced', remoteStatus: remote.status, repliesJson,
+      photoRefusalCode: clearRefusal ? null : row.photoRefusalCode,
+      lastSyncedAt: at, updatedAt: at,
+    }).where(and(eq(farmerInquiries.id, row.id), eq(farmerInquiries.ownerIdentity, owner))).run();
+    changed ||= result.changes > 0;
   }
-  const result = database
-    .update(farmerInquiries)
-    .set({
-      syncStatus: 'synced',
-      remoteStatus: remote.status,
-      repliesJson: JSON.stringify(remote.replies),
-      lastSyncedAt: at,
-      updatedAt: at,
-    })
-    .where(and(eq(farmerInquiries.remoteId, remoteId), eq(farmerInquiries.ownerIdentity, owner)))
-    .run();
-  // An office reply must re-render a screen that is already open.
-  if (result.changes > 0) emitSyncRecordsChanged();
+  if (changed) emitSyncRecordsChanged();
 }
 
 /** Removes a request that never reached the office. A sent request stays as the farmer's record. */

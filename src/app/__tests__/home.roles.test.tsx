@@ -136,6 +136,12 @@ describe('HomeScreen by role (P1-5)', () => {
     expect(screen.getByText('Mag-sign in')).toBeOnTheScreen();
   });
 
+  it('hides server-backed request history during personal-scan grace (CAW-132)', async () => {
+    mockFarmerGrace = true;
+    await render(<HomeScreen />);
+    expect(screen.queryByText('Your requests')).toBeNull();
+  });
+
   it('shows no Sign in button when the farmer is not in offline grace', async () => {
     await render(<HomeScreen />);
     expect(screen.queryByTestId('home.farmer-grace-sign-in')).toBeNull();

@@ -4,6 +4,7 @@ import { useCallback, useRef } from 'react';
 import { useToast } from '@/components/ui/Toast';
 import { OFFICE_UPDATE_NOT_ON_PHONE, OFFICE_UPDATE_STILL_OPENING } from '@/constants/copy';
 import type { MobileNotification } from '@/features/notifications/domain/notificationTypes';
+import { farmerInquiryRoute } from '@/features/notifications/domain/farmerInquiryRoute';
 import {
   farmerAdviceRoute,
   notificationDestinationRoute,
@@ -31,7 +32,7 @@ export function useOpenMobileNotification({
   resolveAgain,
   audience = 'inspector',
 }: {
-  /** A farmer's every item opens the read-only advice page, never an inspector screen. */
+  /** Farmers open their own inquiry replies or read-only case advice, never inspector screens. */
   audience?: 'farmer' | 'inspector';
   destinations: Map<string, NotificationDestination>;
   markRead: (notificationId: string) => Promise<void>;
@@ -45,9 +46,16 @@ export function useOpenMobileNotification({
   return useCallback(
     async (notification: MobileNotification) => {
       if (audience === 'farmer') {
+        const route = notification.eventType === 'farmer_inquiry_reply'
+          ? farmerInquiryRoute(notification)
+          : farmerAdviceRoute(notification.id);
+        if (!route) {
+          showToast(OFFICE_UPDATE_NOT_ON_PHONE, 'info');
+          return;
+        }
         void markRead(notification.id);
         onClose();
-        router.push(farmerAdviceRoute(notification.id) as never);
+        router.push(route as never);
         return;
       }
       let destination = destinations.get(notification.id);

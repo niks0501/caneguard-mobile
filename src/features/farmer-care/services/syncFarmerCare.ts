@@ -18,7 +18,7 @@ import {
 } from '@/features/farmer-care/api/farmerCareApi';
 import {
   FARMER_INQUIRY_STALE_SYNCING_MS,
-  applyFarmerInquiryRemoteState,
+  cacheRemoteFarmerInquiry,
   findFarmerInquiryPhotoSendCandidates,
   findFarmerInquirySendCandidates,
   listFarmerInquiries,
@@ -44,6 +44,7 @@ import {
   type SubmissionImagePreparationInput,
 } from '@/features/records/services/submissionImageStorage';
 import { SyncError, toSyncError } from '@/features/sync/errors/syncErrors';
+import { inquiryReadIsCurrent } from '@/features/farmer-care/services/inquiryReadGeneration';
 
 export interface FarmerCareApi {
   submit(submission: FarmerInquirySubmission, token: string): Promise<RemoteFarmerInquiry>;
@@ -124,6 +125,7 @@ export function resetFarmerCareHolds(): void {
  */
 export async function syncFarmerCare(options: SyncFarmerCareOptions): Promise<SyncFarmerCareResult> {
   const { database, ownerIdentity, token } = options;
+  const isInquiryReadCurrent = inquiryReadIsCurrent(database, ownerIdentity);
   const api = options.api ?? defaultApi;
   const now = options.nowMs ?? Date.now;
   const imageExists = options.imageExists ?? ((uri: string) => new File(uri).exists);
@@ -165,14 +167,14 @@ export async function syncFarmerCare(options: SyncFarmerCareOptions): Promise<Sy
         });
       } catch (error: unknown) {
         const code = error instanceof SyncError ? error.code : 'INVALID_LOCAL_RECORD';
-        markFarmerInquiryFailed(database, ownerIdentity, candidate.id, code, attemptedAt);
+        markFarmerInquiryFailed(database, ownerIdentity, candidate.id, code, attemptedAt, attemptedAt);
         result.failed += 1;
         continue;
       }
 
       try {
         const remote = await api.submit(submission, token);
-        markFarmerInquirySent(database, ownerIdentity, candidate.id, remote, new Date(now()).toISOString());
+        markFarmerInquirySent(database, ownerIdentity, candidate.id, remote, new Date(now()).toISOString(), attemptedAt);
         result.sent += 1;
       } catch (error: unknown) {
         const at = new Date(now()).toISOString();
@@ -185,6 +187,7 @@ export async function syncFarmerCare(options: SyncFarmerCareOptions): Promise<Sy
             candidate.id,
             { remoteId: openUuid, status: 'new', replies: [] },
             at,
+            attemptedAt,
           );
           result.sent += 1;
           continue;
@@ -192,7 +195,7 @@ export async function syncFarmerCare(options: SyncFarmerCareOptions): Promise<Sy
         const limit = error instanceof ApiHttpError && error.status === 429 ? readInquiryLimit(error.body) : null;
         if (limit) {
           // An explicit cap, not a signal problem: say so, and hold only inquiries (guidance still downloads).
-          markFarmerInquiryWaiting(database, ownerIdentity, candidate.id, INQUIRY_LIMIT_CODE, at);
+          markFarmerInquiryWaiting(database, ownerIdentity, candidate.id, INQUIRY_LIMIT_CODE, at, attemptedAt);
           result.waiting += 1;
           result.inquiryLimited = true;
           const waitMs = limit.retryAfterMs ?? (error instanceof ApiHttpError ? error.retryAfterMs : null);
@@ -202,7 +205,7 @@ export async function syncFarmerCare(options: SyncFarmerCareOptions): Promise<Sy
         }
         const syncError = toSyncError(error, { endpoint: 'report' });
         if (isLater(syncError)) {
-          markFarmerInquiryWaiting(database, ownerIdentity, candidate.id, syncError.code, at);
+          markFarmerInquiryWaiting(database, ownerIdentity, candidate.id, syncError.code, at, attemptedAt);
           result.waiting += 1;
           if (syncError.retryAfterMs) {
             inquiryHoldsUntilMs.set(ownerIdentity, now() + jitter(syncError.retryAfterMs));
@@ -213,7 +216,7 @@ export async function syncFarmerCare(options: SyncFarmerCareOptions): Promise<Sy
             globalStopped = true;
           }
         } else {
-          markFarmerInquiryFailed(database, ownerIdentity, candidate.id, syncError.code, at);
+          markFarmerInquiryFailed(database, ownerIdentity, candidate.id, syncError.code, at, attemptedAt);
           result.failed += 1;
         }
       }
@@ -234,8 +237,8 @@ export async function syncFarmerCare(options: SyncFarmerCareOptions): Promise<Sy
     if (photos.globalStop) globalStopped = true;
   }
 
-  if (!inquiryStopped && !globalStopped) {
-    result.newlyAnswered = await refreshRemoteState(database, ownerIdentity, token, api, now);
+  if (!globalStopped) {
+    result.newlyAnswered = await refreshRemoteState(database, ownerIdentity, token, api, now, isInquiryReadCurrent);
   }
   if (options.refreshAdvisories && !globalStopped && !advisoryHeld) {
     const refreshed = await refreshAdvisories(database, ownerIdentity, token, api, now, options.canApplyAdvisories);
@@ -435,16 +438,14 @@ async function refreshRemoteState(
   token: string,
   api: FarmerCareApi,
   now: () => number,
+  isCurrent: () => boolean,
 ): Promise<number> {
+  if (!isCurrent()) return 0;
   const openIds = new Set(
     listFarmerInquiries(database, ownerIdentity).flatMap(
       (item) => item.remoteId && item.remoteStatus !== 'replied' ? [item.remoteId] : [],
     ),
   );
-  if (openIds.size === 0) {
-    missingInquiryOffsets.delete(ownerIdentity);
-    return 0;
-  }
   try {
     const remote = new Map((await api.fetchInquiries(token)).map((row) => [row.remoteId, row]));
     const missing = [...openIds].filter((uuid) => !remote.has(uuid));
@@ -465,22 +466,11 @@ async function refreshRemoteState(
     } else {
       missingInquiryOffsets.delete(ownerIdentity);
     }
-    let answered = 0;
+    if (!isCurrent()) return 0;
     const at = new Date(now()).toISOString();
-    const current = listFarmerInquiries(database, ownerIdentity);
-    const answeredIds = new Set(current.filter((item) => item.remoteStatus === 'replied').map((item) => item.remoteId));
-    const reviewingIds = new Set(current.filter((item) => item.remoteStatus === 'reviewing').map((item) => item.remoteId));
-    for (const uuid of openIds) {
-      const match = remote.get(uuid);
-      if (match?.remoteId !== uuid || answeredIds.has(uuid) || (match.status === 'new' && reviewingIds.has(uuid))) continue;
-      if (match.status === 'replied') answered += 1;
-      applyFarmerInquiryRemoteState(
-        database,
-        ownerIdentity,
-        match.remoteId,
-        { status: match.status, replies: match.replies, photoCount: match.photoCount },
-        at,
-      );
+    const answered = [...openIds].filter((uuid) => remote.get(uuid)?.status === 'replied').length;
+    for (const inquiry of remote.values()) {
+      cacheRemoteFarmerInquiry(database, ownerIdentity, inquiry, at);
     }
     return answered;
   } catch {

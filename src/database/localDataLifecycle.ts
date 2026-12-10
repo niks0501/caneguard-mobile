@@ -39,6 +39,7 @@ import {
 } from '@/features/records/services/scanImageStorage';
 import { isLiveScanImage } from '@/features/records/services/liveScanImages';
 import { invalidateMobileNotificationsRefresh } from '@/features/notifications/services/refreshMobileNotifications';
+import { beginInquiryClear, endInquiryClear } from '@/features/farmer-care/services/inquiryReadGeneration';
 import {
   beginAuthorityReviewClear,
   endAuthorityReviewClear,
@@ -288,6 +289,7 @@ export async function clearLocalDataForOwner(
   const owner = requireOwnerIdentity(ownerIdentity);
   invalidateFieldValidationAssignmentsRefresh(database, owner);
   invalidateMobileNotificationsRefresh(database, owner);
+  beginInquiryClear(database, owner);
   beginAuthorityReviewClear(database, owner);
   try {
     const targets = await readCleanupTargets(database, owner);
@@ -387,6 +389,7 @@ export async function clearLocalDataForOwner(
     if (progressError) throw progressError;
     return { deletedRows, imageCleanupErrors };
   } finally {
+    endInquiryClear(database, owner);
     endAuthorityReviewClear(database, owner);
   }
 }

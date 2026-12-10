@@ -1,5 +1,6 @@
 import type { CaneGuardDatabase } from '@/database/database';
 import type { MobileNotification } from '@/features/notifications/domain/notificationTypes';
+import { farmerInquiryRoute } from '@/features/notifications/domain/farmerInquiryRoute';
 import {
   findCachedFieldValidationAssignment,
   findCachedFieldValidationAssignmentForCase,
@@ -13,6 +14,7 @@ export type NotificationDestination =
   | { kind: 'field_survey'; surveyId: string }
   /** A farmer's read-only advice page; there is no case screen for farmers. */
   | { kind: 'farmer_advice'; notificationId: string }
+  | { kind: 'farmer_inquiry'; inquiryId: string }
   /** The add-details sheet itself, for a request whose report is no longer on this phone. */
   | { kind: 'detail_request'; requestUuid: string }
   | { kind: 'unavailable' };
@@ -40,11 +42,15 @@ export async function resolveNotificationDestination(
     MobileNotification,
     'assignmentUuid' | 'caseUuid' | 'referenceCode'
   > &
-    Partial<Pick<MobileNotification, 'eventType' | 'id'>>,
+    Partial<Pick<MobileNotification, 'eventType' | 'id' | 'actions'>>,
   options?: { fetchVisitsOnMiss?: () => Promise<void>; audience?: 'farmer' | 'inspector' },
 ): Promise<NotificationDestination> {
-  // A farmer's case targets always open the advice page, never an inspector screen.
+  // Farmer inquiry destinations come only from the validated owner-scoped inbox action.
   if (options?.audience === 'farmer') {
+    if (notification.eventType === 'farmer_inquiry_reply') {
+      const route = farmerInquiryRoute({ eventType: notification.eventType, actions: notification.actions });
+      return route ? { kind: 'farmer_inquiry', inquiryId: route.params.id } : { kind: 'unavailable' };
+    }
     return notification.id
       ? { kind: 'farmer_advice', notificationId: notification.id }
       : { kind: 'unavailable' };
@@ -144,11 +150,15 @@ export function notificationDestinationRoute(
   destination: NotificationDestination,
 ):
   | { pathname: '/farmer-advice'; params: { id: string } }
+  | { pathname: '/farmer-requests'; params: { id: string } }
   | { pathname: '/field-validation'; params: { assignmentId: string } }
   | { pathname: '/field-report'; params: { scanRecordId: string } }
   | { pathname: '/field-survey'; params: { surveyId: string } }
   | { pathname: '/field-report-detail-request'; params: { requestUuid: string } }
   | null {
+  if (destination.kind === 'farmer_inquiry') {
+    return { pathname: '/farmer-requests', params: { id: destination.inquiryId } };
+  }
   if (destination.kind === 'farmer_advice') {
     return farmerAdviceRoute(destination.notificationId);
   }

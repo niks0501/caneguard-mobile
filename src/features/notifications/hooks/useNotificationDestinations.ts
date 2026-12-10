@@ -51,7 +51,7 @@ export function useNotificationDestinations(
   const identityKey = notifications
     .map(
       (notification) =>
-        `${notification.id}:${notification.caseUuid ?? ''}:${notification.referenceCode ?? ''}:${notification.assignmentUuid ?? ''}`,
+        `${notification.id}:${notification.eventType}:${notification.caseUuid ?? ''}:${notification.referenceCode ?? ''}:${notification.assignmentUuid ?? ''}:${JSON.stringify(notification.actions ?? [])}`,
     )
     .join('|');
 

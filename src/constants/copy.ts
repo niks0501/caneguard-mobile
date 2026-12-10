@@ -1026,6 +1026,7 @@ export type FarmerCopyBlock = {
       read_advisory: string;
       view_result: string;
       open_weekly_report: string;
+      open_inquiry: string;
     };
     /** "Why am I seeing this?" in the row's action sheet. `{reference_code}` is the case code. */
     why: {
@@ -1416,6 +1417,7 @@ export type FarmerCopyBlock = {
     deleteRecords: RecordDeleteCopy;
   };
   care: {
+    requests: { title: string; empty: string; loading: string; unavailable: string; retry: string; open: string; back: string };
     ask: {
       action: string;
       actionHint: string;
@@ -1567,7 +1569,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       actions: {
         open_assignment: 'Open visit', answer_request: 'Answer request', review_case: 'Review case',
         finish_review: 'Finish review', read_answer: 'Read answer', read_advisory: 'Read advisory',
-        view_result: 'View result', open_weekly_report: 'Open weekly report',
+        view_result: 'View result', open_weekly_report: 'Open weekly report', open_inquiry: 'Open request',
       },
       why: {
         item: 'Why am I seeing this?', itemLabel: 'Why am I seeing this update?',
@@ -1578,6 +1580,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
           farmer: "The office sent this about a case you're linked to as the farmer.",
         },
         reasons: {
+          farmer_inquiry_reply: { inspector: 'The office replied to a farmer request.', farmer: 'The office replied to your request.' },
           follow_up_due: { inspector: "You're assigned to visit {reference_code}, and its target date has passed." },
           follow_up_reminder: { inspector: "You're assigned to visit {reference_code} soon, to check whether the office advice worked." },
           field_validation_assigned: { inspector: "You're assigned to visit {reference_code}." },
@@ -2173,6 +2176,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       },
     },
     care: {
+      requests: { title: 'Your requests', empty: 'You have no requests yet.', loading: 'Loading request', unavailable: 'This request is not available. Check your connection and try again.', retry: 'Try again', open: 'View request', back: 'All requests' },
       ask: {
         action: 'Ask the office to look',
         actionHint: 'Optional. Your scan stays on your phone until you ask.',
@@ -2332,7 +2336,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       actions: {
         open_assignment: 'Buksan ang pagbisita', answer_request: 'Sagutin ang hiling', review_case: 'Suriin ang kaso',
         finish_review: 'Tapusin ang pagsusuri', read_answer: 'Basahin ang sagot', read_advisory: 'Basahin ang payo',
-        view_result: 'Tingnan ang resulta', open_weekly_report: 'Buksan ang lingguhang ulat',
+        view_result: 'Tingnan ang resulta', open_weekly_report: 'Buksan ang lingguhang ulat', open_inquiry: 'Buksan ang hiling',
       },
       why: {
         item: 'Bakit ko ito nakikita?', itemLabel: 'Bakit ko nakikita ang update na ito?',
@@ -2343,6 +2347,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
           farmer: 'Ipinadala ito ng opisina tungkol sa kasong konektado sa inyo bilang magsasaka.',
         },
         reasons: {
+          farmer_inquiry_reply: { inspector: 'Sumagot ang opisina sa hiling ng magsasaka.', farmer: 'Sumagot ang opisina sa iyong hiling.' },
           follow_up_due: { inspector: 'Nakatalaga sa iyo ang pagbisita sa {reference_code}, at lumampas na ang target na petsa.' },
           follow_up_reminder: { inspector: 'Nakatalaga sa iyo ang malapit nang pagbisita sa {reference_code} para tingnan kung gumana ang payo ng opisina.' },
           field_validation_assigned: { inspector: 'Nakatalaga ka na bumisita sa {reference_code}.' },
@@ -2940,6 +2945,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       },
     },
     care: {
+      requests: { title: 'Mga hiling mo', empty: 'Wala ka pang hiling.', loading: 'Kinukuha ang hiling', unavailable: 'Hindi available ang hiling na ito. Suriin ang koneksyon at subukan muli.', retry: 'Subukan muli', open: 'Tingnan ang hiling', back: 'Lahat ng hiling' },
       ask: {
         action: 'Humingi ng tulong sa opisina',
         actionHint: 'Opsyonal. Nasa telepono mo lang ang scan hangga\u2019t hindi ka humihingi ng tulong.',

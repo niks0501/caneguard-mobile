@@ -9,6 +9,7 @@ import {
   listNotificationStateChanges,
 } from '@/features/notifications/data/notificationStateOutboxRepository';
 import { isVisibleNotification } from '@/features/notifications/domain/notificationCapabilities';
+import { farmerInquiryRoute } from '@/features/notifications/domain/farmerInquiryRoute';
 import type {
   MobileNotification,
   MobileNotificationUpdate,
@@ -96,7 +97,13 @@ async function executeRefresh(options: {
     options.ownerIdentity,
     'notifications',
   );
-  const since = held?.version ?? null;
+  // A checkpoint can hide actions discarded by an older client. Without one, the
+  // next read is already full, so there is no need to inspect the cache first.
+  const cached = held ? await listCachedMobileNotifications(options.database, options.ownerIdentity) : [];
+  const needsInquiryActions = cached.some((item) =>
+    item.eventType === 'farmer_inquiry_reply' && !farmerInquiryRoute(item),
+  );
+  const since = needsInquiryActions ? null : held?.version ?? null;
   const response = await fetchAllMobileNotifications({
     token: options.token,
     since,

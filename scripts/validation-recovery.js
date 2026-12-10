@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { requireUnclaimedEmulator } = require('./validation-device-claims');
+const { privateStateRoot } = require('./validation-state-path');
 
 function checked(command, args, allowed = [0]) {
   const result = spawnSync(command, args, { encoding: 'utf8', timeout: 30000, maxBuffer: 32 * 1024 * 1024 });
@@ -12,9 +13,18 @@ function checked(command, args, allowed = [0]) {
 function recoveryIdentity(journal, record, worktree, evidenceRoot) {
   if (!/^validation-[0-9a-f-]{36}$/.test(journal.session || '') || !/^emulator-\d+$/.test(journal.serial || '') ||
       record.session !== journal.session || record.device?.serial !== journal.serial || record.worktree !== worktree ||
-      typeof record.stateDir !== 'string' || record.stateDir !== path.join(evidenceRoot, journal.session) ||
+      typeof record.stateDir !== 'string' || ![path.join(evidenceRoot, journal.session), path.join(privateStateRoot(worktree), journal.session)].includes(record.stateDir) ||
       !Number.isInteger(record.supervisorPid) || !/^\d+$/.test(record.supervisorStart || '')) {
     throw new Error('The cleanup journal does not match this worktree and its run evidence.');
+  }
+}
+
+function assertOwnedStateDirectory(stateDir, parent) {
+  for (const dir of [parent, stateDir]) {
+    const stat = fs.lstatSync(dir);
+    if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o777) !== 0o700 || fs.realpathSync(dir) !== dir) {
+      throw new Error('The driver state directory and its parent must be private, owned directories without symlinks.');
+    }
   }
 }
 
@@ -30,8 +40,15 @@ async function recoverJournal({ journalPath, recordPath, evidenceRoot, worktree,
   const journal = JSON.parse(fs.readFileSync(journalPath, 'utf8'));
   const record = JSON.parse(fs.readFileSync(recordPath, 'utf8'));
   recoveryIdentity(journal, record, worktree, runDir);
-  const state = fs.lstatSync(record.stateDir);
-  if (!state.isDirectory() || fs.readdirSync(record.stateDir).length) throw new Error('The recorded driver state directory is not empty.');
+  const privateRoot = privateStateRoot(worktree);
+  if (record.stateDir === path.join(privateRoot, journal.session)) {
+    assertOwnedStateDirectory(record.stateDir, privateRoot);
+    const runtime = fs.lstatSync(path.dirname(privateRoot));
+    if (!runtime.isDirectory() || runtime.uid !== process.getuid() || (runtime.mode & 0o777) !== 0o700 || fs.realpathSync(path.dirname(privateRoot)) !== path.dirname(privateRoot)) throw new Error('The user runtime directory must be private and owned.');
+  } else {
+    const state = fs.lstatSync(record.stateDir);
+    if (!state.isDirectory() || state.uid !== process.getuid() || (state.mode & 0o777) !== 0o700 || fs.realpathSync(record.stateDir) !== record.stateDir) throw new Error('The legacy driver state directory must be private and owned.');
+  }
   try {
     const stat = fs.readFileSync(`/proc/${record.supervisorPid}/stat`, 'utf8');
     if (stat.slice(stat.lastIndexOf(')') + 1).trim().split(/\s+/)[19] === record.supervisorStart) throw new Error('The recorded supervisor is still running.');
@@ -58,12 +75,13 @@ async function recoverJournal({ journalPath, recordPath, evidenceRoot, worktree,
   const listeners = checked('ss', ['-H', '-ltn']);
   if (listeners.split('\n').some((line) => ports.some((p) => new RegExp(`(?:^|\\s)\\S+:${p}\\s`).test(line)))) throw new Error('An emulator or paired runtime port is still listening.');
   for (const p of ports) await requireFreePort(p);
-  const archive = path.join(runDir, `cleanup-journal-${journal.session}.json`);
-  const proof = path.join(runDir, `cleanup-proof-${journal.session}.json`);
-  if (fs.existsSync(archive) || fs.existsSync(proof)) throw new Error('Recovery evidence already exists.');
-  fs.writeFileSync(proof, JSON.stringify({ session: journal.session, serial: journal.serial, processScope: `uid ${uid}`, unreadableSameUserPids: unreadable, checks: ['matching worktree and run record', 'recorded supervisor absent', 'empty driver state directory', 'no same-user process command line or open file names the session or state directory', 'no active or stale claims', 'emulator absent', 'emulator and paired ports free'] }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-  fs.renameSync(journalPath, archive);
+  const archive = path.join(runDir, `cleanup-archive-${journal.session}`);
+  fs.mkdirSync(archive, { mode: 0o700 });
+  const proof = path.join(archive, 'proof.json');
+  fs.writeFileSync(proof, JSON.stringify({ session: journal.session, serial: journal.serial, processScope: `uid ${uid}`, unreadableSameUserPids: unreadable, checks: ['matching worktree and run record', 'owned private driver state directory without symlinks', 'recorded supervisor absent', 'no same-user process command line or open file names the session or state directory', 'no active or stale claims', 'emulator absent', 'emulator and paired ports free'] }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+  checked('mv', ['--', record.stateDir, path.join(archive, 'driver-state')]);
+  fs.renameSync(journalPath, path.join(archive, 'journal.json'));
   return { archive, proof };
 }
 
-module.exports = { assertNoSessionReferences, recoverJournal, recoveryIdentity };
+module.exports = { assertNoSessionReferences, assertOwnedStateDirectory, recoverJournal, recoveryIdentity };

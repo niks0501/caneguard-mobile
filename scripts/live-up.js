@@ -23,6 +23,7 @@ const { inspectApk, listVerifiedApks, projectCacheRoot } = require('./validation
 const { VALIDATION_API, PAIRED_API, VALIDATION_PACKAGE: APP_PACKAGE } = require('./android-validation-identity');
 const { ownedDriverCloseArgs, scopedRequest, startRunDriver, requestRunDriver } = require('./validation-run-driver');
 const { recoverJournal } = require('./validation-recovery');
+const { privateStateRoot } = require('./validation-state-path');
 
 const REPO_ROOT = fs.realpathSync(path.join(__dirname, '..'));
 const METRO_PORT = 8081;
@@ -372,7 +373,7 @@ function driverStateRoot(worktree = REPO_ROOT) {
   const parent = `/run/user/${process.getuid()}`;
   const stat = fs.lstatSync(parent);
   if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o077)) throw new Error('The user runtime directory must be private.');
-  const root = path.join(parent, 'caneguard-validation-' + crypto.createHash('sha256').update(worktree).digest('hex').slice(0, 16));
+  const root = privateStateRoot(worktree);
   try { fs.mkdirSync(root, { mode: 0o700 }); } catch (error) { if (error.code !== 'EEXIST') throw error; }
   const rootStat = fs.lstatSync(root);
   if (!rootStat.isDirectory() || rootStat.uid !== process.getuid() || (rootStat.mode & 0o077)) throw new Error('The validation driver state root must be private.');

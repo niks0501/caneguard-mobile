@@ -153,7 +153,8 @@ export const PICKER_RESCUE_UNREADABLE_KEY = '@caneguard/rescued-picker-photo.unr
  * The stored rescues. An index that cannot be read at all (storage failure) throws, never reads as
  * empty. One whose text is malformed is set aside whole under PICKER_RESCUE_UNREADABLE_KEY and a fresh
  * index starts, so entries are never overwritten and one bad write cannot block pickers for good;
- * cleanup treats the set-aside text as unknown entries and deletes no follow-up photo while it exists.
+ * cleanup protects only the copies the set-aside text names for that farmer, and removing a farmer's local
+ * data drops set-aside text that names only them.
  */
 async function readRescues(): Promise<RescueMap> {
   const raw = await AsyncStorage.getItem(PICKER_RESCUE_KEY);
@@ -190,15 +191,17 @@ async function writeRescues(map: RescueMap): Promise<void> {
 }
 
 /** Puts the entry in the map unless a newer photo for the same farmer, request and round is already there. */
-function mergeNewest(map: RescueMap, entry: Rescue): void {
+function mergeNewest(map: RescueMap, entry: Rescue): boolean {
   const name = rescueName(entry.launch);
-  if ((map[name]?.at ?? -1) <= entry.at) map[name] = entry;
+  if ((map[name]?.at ?? -1) > entry.at) return false;
+  map[name] = entry;
+  return true;
 }
 
 async function addRescue(entry: Rescue): Promise<void> {
   const map = await readRescues();
-  mergeNewest(map, entry);
-  await writeRescues(map);
+  // A newer photo for this draft is already stored: nothing to write.
+  if (mergeNewest(map, entry)) await writeRescues(map);
 }
 
 /**
@@ -231,7 +234,7 @@ export function listPickerRescues(owner: string): Promise<Rescue[]> {
       const map = await readRescues();
       for (const [id, entry] of staged) {
         if (entry.launch.owner !== owner) continue;
-        try { mergeNewest(map, entry); await writeRescues(map); staged.delete(id); } catch { /* Retried on the next pass. */ }
+        try { if (mergeNewest(map, entry)) await writeRescues(map); staged.delete(id); } catch { /* Retried on the next pass. */ }
       }
       indexed = Object.values(map).filter((entry) => entry.launch.owner === owner);
     } catch (error) { failure = error; }
@@ -292,16 +295,34 @@ async function rescueStoredRespond(stored: Stored & { launch: RespondLaunch }, t
   return result;
 }
 
-/** Managed copies this farmer's rescued photos still need, so cleanup cannot delete them. Throws when the index is unreadable. */
+async function readSetAside(): Promise<string[]> {
+  const raw = await AsyncStorage.getItem(PICKER_RESCUE_UNREADABLE_KEY);
+  if (raw === null) return [];
+  try { const list = JSON.parse(raw) as unknown; return Array.isArray(list) ? list.filter((item): item is string => typeof item === 'string') : []; } catch { return []; }
+}
+
+/** The owners a set-aside text names, found by looking for owner fields since it cannot be parsed. */
+const setAsideOwners = (raw: string): Set<string> => new Set([...raw.matchAll(/"owner"\s*:\s*"([^"\\]*)"/g)].map((match) => match[1]));
+
+/** Managed copies of this farmer that set-aside index text still names; only those are protected, not other farmers' photos. */
+async function setAsideCopies(owner: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const raw of await readSetAside()) {
+    for (const match of raw.matchAll(/"managedUri"\s*:\s*"([^"\\]+)"/g)) {
+      if (match[1].includes(`/followup-photos/${owner}/`)) found.push(match[1]);
+    }
+  }
+  return found;
+}
+
+/** Managed copies this farmer's rescued photos still need, so cleanup cannot delete them. Throws when the index cannot be read at all. */
 export function listRescuedPhotoUris(owner: string): Promise<string[]> {
   return serialized(async () => {
     const held = [...staged.values()].filter((entry) => entry.launch.owner === owner && entry.managedUri).map((entry) => entry.managedUri as string);
     const indexed = await readRescues();
-    // Set-aside index text may name copies nobody can see: cleanup must delete none until it is resolved.
-    if ((await AsyncStorage.getItem(PICKER_RESCUE_UNREADABLE_KEY)) !== null) throw new Error('A rescued photo index was set aside unread.');
     return [...Object.values(indexed)
       .filter((entry) => entry.launch.owner === owner && entry.managedUri)
-      .map((entry) => entry.managedUri as string), ...held];
+      .map((entry) => entry.managedUri as string), ...held, ...await setAsideCopies(owner)];
   });
 }
 
@@ -331,6 +352,16 @@ export function discardRescuedPhotos(owner: string): Promise<string[]> {
         delete map[name];
       }
       await writeRescues(map);
+    } catch (error) { failure ??= error; }
+    try {
+      // Set-aside text that names only this farmer goes with their data; text naming anyone else stays for them.
+      const all = await readSetAside();
+      const remaining = all.filter((raw) => ![...setAsideOwners(raw)].every((name) => name === owner));
+      if (remaining.length !== all.length) {
+        uris.push(...await setAsideCopies(owner));
+        if (remaining.length === 0) await AsyncStorage.removeItem(PICKER_RESCUE_UNREADABLE_KEY);
+        else await AsyncStorage.setItem(PICKER_RESCUE_UNREADABLE_KEY, JSON.stringify(remaining));
+      }
     } catch (error) { failure ??= error; }
     if (failure) throw failure;
     return uris;

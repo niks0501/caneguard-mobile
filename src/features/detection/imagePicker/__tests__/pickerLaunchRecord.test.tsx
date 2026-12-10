@@ -601,8 +601,42 @@ describe('after Android recreates the activity in the same runtime', () => {
     expect(JSON.parse((await AsyncStorage.getItem(runtime.PICKER_RESCUE_UNREADABLE_KEY)) ?? '[]')).toEqual(['{not json']);
     const restarted = freshRuntime();
     expect(await restarted.listPickerRescues('farmer-a')).toMatchObject([{ id: 'dead-process', managedUri: 'file:///managed/kept.jpg' }]);
-    // Cleanup deletes no follow-up photo while set-aside text may name copies it cannot see.
-    await expect(restarted.listRescuedPhotoUris('farmer-a')).rejects.toThrow();
+  });
+
+  it('protects only the copies set-aside text names for that farmer, and drops text that names only a removed farmer', async () => {
+    const runtime = freshRuntime();
+    const named = (owner: string, file: string) => `file:///documents/caneguard/followup-photos/${owner}/${file}.jpg`;
+    const solo = `{"x":{"id":"1","launch":{"owner":"farmer-a"},"managedUri":"${named('farmer-a', 'aaaa')}"`;
+    const mixed = `{"x":{"launch":{"owner":"farmer-a"},"managedUri":"${named('farmer-a', 'bbbb')}"},"y":{"launch":{"owner":"farmer-b"},"managedUri":"${named('farmer-b', 'cccc')}"`;
+    await AsyncStorage.setItem(runtime.PICKER_RESCUE_UNREADABLE_KEY, JSON.stringify([solo, mixed]));
+    expect(await runtime.listRescuedPhotoUris('farmer-a')).toEqual([named('farmer-a', 'aaaa'), named('farmer-a', 'bbbb')]);
+    expect(await runtime.listRescuedPhotoUris('farmer-b')).toEqual([named('farmer-b', 'cccc')]);
+    expect(await runtime.listRescuedPhotoUris('farmer-c')).toEqual([]);
+    // Removing farmer A drops the text naming only them and leaves farmer B's recoverable photo.
+    await runtime.discardRescuedPhotos('farmer-a');
+    expect(JSON.parse((await AsyncStorage.getItem(runtime.PICKER_RESCUE_UNREADABLE_KEY)) as string)).toEqual([mixed]);
+    expect(await runtime.listRescuedPhotoUris('farmer-b')).toEqual([named('farmer-b', 'cccc')]);
+  });
+
+  it('retires a staged photo that a newer stored one supersedes without writing the index', async () => {
+    const runtime = freshRuntime();
+    const older = { canceled: false, assets: [{ ...photo.assets![0], uri: 'file:///cache/older.jpg' }] } as ImagePicker.ImagePickerResult;
+    const newer = { canceled: false, assets: [{ ...photo.assets![0], uri: 'file:///cache/newer.jpg' }] } as ImagePicker.ImagePickerResult;
+    await AsyncStorage.setItem(runtime.PICKER_LAUNCH_KEY, JSON.stringify({ ...respond, token: 'pick-a' }));
+    jest.mocked(ImagePicker.getPendingResultAsync).mockReset().mockResolvedValueOnce(older).mockResolvedValue(null);
+    jest.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error('storage full'));
+    await runtime.launchPicker({ flow: 'validation' }, async () => cancelled);
+    await AsyncStorage.setItem(runtime.PICKER_LAUNCH_KEY, JSON.stringify({ ...respond, token: 'pick-b' }));
+    jest.mocked(ImagePicker.getPendingResultAsync).mockReset().mockResolvedValueOnce(newer).mockResolvedValue(null);
+    await runtime.launchPicker({ flow: 'validation' }, async () => cancelled);
+    // The list pass must not rewrite the index for the superseded stage.
+    jest.mocked(AsyncStorage.setItem).mockClear();
+    const [entry] = await runtime.listPickerRescues('farmer-a');
+    expect(AsyncStorage.setItem).not.toHaveBeenCalled();
+    expect(entry).toMatchObject({ id: 'pick-b', result: newer });
+    // Once B is done, the retired stage cannot come back.
+    await runtime.completePickerRescue(entry);
+    expect(await runtime.listPickerRescues('farmer-a')).toEqual([]);
   });
 
   it('keeps a failed managed copy retryable: the entry holds the cache uri and no managed one', async () => {

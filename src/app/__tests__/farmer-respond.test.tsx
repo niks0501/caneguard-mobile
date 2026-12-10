@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 import { Platform } from 'react-native';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { useLocalSearchParams } from 'expo-router';
 import type { DatabaseSync } from 'node:sqlite';
 
@@ -97,13 +97,29 @@ describe('a rescue still waiting for this draft', () => {
     expect(listFarmerFollowups(mockDatabase, FARMER_A, inquiryId)[0].photoUri).toBeNull();
   });
 
-  it('leaves the saved photo alone when the rescue cannot be invalidated, so no replay can contradict an edit', async () => {
+  it('leaves the saved photo alone and shows the failure when the rescue cannot be invalidated, so no replay can contradict an edit', async () => {
     saveFarmerFollowupDraft(mockDatabase, FARMER_A, inquiryId, roundId, { body: '', photoUri: 'file:///managed/seeded.jpg' });
     await render(<FarmerRespondScreen />);
     jest.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error('storage full'));
     await fireEvent.press(screen.getByText('Remove photo'));
-    await waitFor(() => expect(screen.getByText('Remove photo')).toBeOnTheScreen());
+    await waitFor(() => expect(screen.getByText(FARMER_COPY.en.care.followup.saveFailed)).toBeOnTheScreen());
     expect(listFarmerFollowups(mockDatabase, FARMER_A, inquiryId)[0].photoUri).toBe('file:///managed/seeded.jpg');
+  });
+
+  it('never sends the photo the farmer is removing: Send and the pickers wait until the removal commits', async () => {
+    saveFarmerFollowupDraft(mockDatabase, FARMER_A, inquiryId, roundId, { body: 'The leaf has spots.', photoUri: 'file:///managed/seeded.jpg' });
+    await render(<FarmerRespondScreen />);
+    let finish: () => void = () => undefined;
+    jest.mocked(AsyncStorage.setItem).mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+    await fireEvent.press(screen.getByText('Remove photo'));
+    // The delayed storage step is pending: Send does nothing, and a second pick does not start.
+    await fireEvent.press(screen.getByText('Send'));
+    await fireEvent.press(screen.getByText('Choose photo'));
+    expect(listFarmerFollowups(mockDatabase, FARMER_A, inquiryId)[0].sendState).toBe('draft');
+    expect(ImagePicker.launchImageLibraryAsync).not.toHaveBeenCalled();
+    await act(async () => { finish(); });
+    await waitFor(() => expect(screen.queryByText('Remove photo')).toBeNull());
+    expect(listFarmerFollowups(mockDatabase, FARMER_A, inquiryId)[0]).toMatchObject({ photoUri: null, sendState: 'draft' });
   });
 });
 

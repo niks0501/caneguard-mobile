@@ -79,16 +79,34 @@ it('keeps a rescued photo waiting for its draft but removes an unrelated orphan'
   } finally { await AsyncStorage.clear(); mockFiles.clear(); native.close(); }
 });
 
-// CAW-143 review: an unreadable rescue index is not an empty one, so cleanup keeps follow-up photos until it can be read.
-it('does not delete follow-up photos while the rescue index cannot be read', async () => {
+// CAW-143 review: set-aside index text protects only the copies it names for this farmer.
+it('keeps only the follow-up photos that set-aside index text names for this farmer', async () => {
+  const { database, native } = openFarmerTestDatabase();
+  const prefix = `file:///documents/caneguard/followup-photos/${FARMER_A}/`;
+  const named = `${prefix}0d3c1c5e-9a53-4d4e-a6a0-5f1a7e3b2c11.jpg`;
+  const unnamed = `${prefix}51214146-7439-48e0-aef4-d0e003f194b4.jpg`;
+  try {
+    await AsyncStorage.clear();
+    mockFiles.clear();
+    mockFiles.add(named);
+    mockFiles.add(unnamed);
+    await AsyncStorage.setItem('@caneguard/rescued-picker-photo.unreadable', JSON.stringify([`{broken "managedUri":"${named}"`]));
+    await purgeExpiredLocalData(database, FARMER_A, new Date('2026-12-10T00:00:00.000Z'));
+    expect(mockFiles.has(named)).toBe(true);
+    expect(mockFiles.has(unnamed)).toBe(false);
+  } finally { await AsyncStorage.clear(); mockFiles.clear(); native.close(); }
+});
+
+it('does not delete follow-up photos while the rescue index cannot be read at all', async () => {
   const { database, native } = openFarmerTestDatabase();
   const uri = `file:///documents/caneguard/followup-photos/${FARMER_A}/0d3c1c5e-9a53-4d4e-a6a0-5f1a7e3b2c11.jpg`;
+  const original = jest.mocked(AsyncStorage.getItem).getMockImplementation();
   try {
     await AsyncStorage.clear();
     mockFiles.clear();
     mockFiles.add(uri);
-    await AsyncStorage.setItem('@caneguard/rescued-picker-photo', '{not json');
+    jest.mocked(AsyncStorage.getItem).mockImplementation(async (key: string) => { if (key === '@caneguard/rescued-picker-photo') throw new Error('storage unavailable'); return original ? original(key) : null; });
     await purgeExpiredLocalData(database, FARMER_A, new Date('2026-12-10T00:00:00.000Z'));
     expect(mockFiles.has(uri)).toBe(true);
-  } finally { await AsyncStorage.clear(); mockFiles.clear(); native.close(); }
+  } finally { jest.mocked(AsyncStorage.getItem).mockImplementation(original as never); await AsyncStorage.clear(); mockFiles.clear(); native.close(); }
 });

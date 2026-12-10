@@ -45,6 +45,8 @@ function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) 
   const bodyRef = useRef(body);
   const photoRef = useRef(photo);
   const [busy, setBusy] = useState(false);
+  // One photo edit at a time, read synchronously so Send and the other buttons cannot slip in mid-edit.
+  const editing = useRef(false);
   const [error, setError] = useState(false);
   // Android can commit an interrupted camera photo at startup; edits and Send wait for it.
   const [recovered, setRecovered] = useState(Platform.OS !== 'android' || !ownerIdentity || !inquiryId || !roundId);
@@ -71,7 +73,8 @@ function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) 
     } catch { return false; }
   };
   const pick = async (camera: boolean) => {
-    if (!ownerIdentity || !access.current) return;
+    if (!ownerIdentity || !access.current || editing.current) return;
+    editing.current = true;
     setBusy(true);
     try {
       if (!inquiryId || !roundId) return;
@@ -95,20 +98,29 @@ function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) 
         }
       } finally { releaseLiveScanImage(uri); }
     } catch { if (access.current) setError(true); } finally {
+      editing.current = false;
       if (access.current) setBusy(false);
     }
   };
   const remove = async () => {
+    if (editing.current) return;
     if (!ownerIdentity || !inquiryId || !roundId) { setError(true); return; }
-    try { await spendFollowupRescues(database, ownerIdentity, inquiryId, roundId); } catch { setError(true); return; }
-    if (!access.current || !save(bodyRef.current, null)) { setError(true); return; }
-    const previous = photoRef.current;
-    photoRef.current = null;
-    setPhoto(null);
-    try { deleteFarmerFollowupPhoto(ownerIdentity, previous); } catch { /* Orphan cleanup retries later. */ }
+    editing.current = true;
+    setBusy(true);
+    try {
+      try { await spendFollowupRescues(database, ownerIdentity, inquiryId, roundId); } catch { setError(true); return; }
+      if (!access.current || !save(bodyRef.current, null)) { setError(true); return; }
+      const previous = photoRef.current;
+      photoRef.current = null;
+      setPhoto(null);
+      try { deleteFarmerFollowupPhoto(ownerIdentity, previous); } catch { /* Orphan cleanup retries later. */ }
+    } finally {
+      editing.current = false;
+      if (access.current) setBusy(false);
+    }
   };
   const send = () => {
-    if (!access.current || !ownerIdentity || !queueFarmerFollowupResponse(database, ownerIdentity, inquiryId, roundId)) { setError(true); return; }
+    if (editing.current || !access.current || !ownerIdentity || !queueFarmerFollowupResponse(database, ownerIdentity, inquiryId, roundId)) { setError(true); return; }
     router.back();
     void syncNow();
   };

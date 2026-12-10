@@ -735,6 +735,12 @@ async function up(argv, deps = {}) {
       fs.rmSync(journal);
     }
     ownsJournal = true;
+    // Session-bound provenance, saved before any resource starts, so recovery never depends on
+    // the per-revision run record that a later start overwrites.
+    const recoveryDir = path.join(paths.dir, manifest.session);
+    fs.mkdirSync(recoveryDir, { recursive: true, mode: 0o700 });
+    writeJsonAtomic(path.join(recoveryDir, 'run.json'), { session: manifest.session, device: { serial: device.serial }, worktree: REPO_ROOT,
+      stateDir: manifest.stateDir, supervisorPid: manifest.supervisorPid, supervisorStart: manifest.supervisorStart });
     const booted = await waitFor(() => {
       const result = run(ADB, ['-s', device.serial, 'shell', 'getprop', 'sys.boot_completed']);
       return result.ok && result.stdout.trim() === '1';
@@ -745,7 +751,7 @@ async function up(argv, deps = {}) {
     }
 
     // 2. Verify the validation signer and cache before selecting an APK.
-    const { fingerprint, decision } = planValidationClient({ run, serial: device.serial, paired, cacheRoot, env: driverEnv, checkInterrupted });
+    const { fingerprint, decision } = planValidationClient({ run, serial: device.serial, paired, cacheRoot, checkInterrupted });
     manifest.fingerprint = fingerprint;
     manifest.devClient = { action: decision.action, reason: decision.reason, apkSha: decision.apk?.sha ?? null };
     if (decision.action === 'install-cached') {
@@ -962,7 +968,8 @@ async function ad(args) {
  * Chooses the validation client for the effective environment: computes the fingerprint,
  * checks the installed APK against the mode's signer, and picks reuse, install or build.
  */
-function planValidationClient({ run, serial, paired, cacheRoot, env, checkInterrupted = () => {}, deps = {} }) {
+function planValidationClient({ run, serial, paired, cacheRoot, baseEnv = process.env, checkInterrupted = () => {}, deps = {} }) {
+  const env = validationEnvForMode(paired, baseEnv);
   const signer = deps.signerDigest ?? signerDigest;
   const listApks = deps.listVerifiedApks ?? listVerifiedApks;
   const buildInputs = deps.nativeBuildInputs ?? nativeBuildInputs;
@@ -993,7 +1000,7 @@ function planValidationClient({ run, serial, paired, cacheRoot, env, checkInterr
   }
   checkInterrupted();
   const decision = decideClientAction({ cached, installedSha: installed?.sha256 ?? null });
-  if (decision.action === 'install-cached' && paired) requireDisposablePairedTarget(serial, deps.env ?? process.env);
+  if (decision.action === 'install-cached' && paired) requireDisposablePairedTarget(serial, baseEnv);
   if (decision.action === 'build') {
     throw new LiveUpError('NATIVE_DELTA', decision.reason + '. Fingerprint ' + fingerprint + '.', 'npm run live:build' + (paired ? ' -- --paired' : ''));
   }

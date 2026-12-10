@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { archiveJournal, recoveryPorts, assertNoSessionReferences, assertOwnedStateDirectory, recoveryIdentity } = require('../validation-recovery');
+const { archiveJournal, requireRecoverableState, recoveryPorts, assertNoSessionReferences, assertOwnedStateDirectory, recoveryIdentity } = require('../validation-recovery');
 const { privateStateRoot } = require('../validation-state-path');
 
 describe('paired validation cleanup recovery ownership', () => {
@@ -74,28 +74,65 @@ describe('journal archive staging', () => {
     const { root, stateDir, journalPath, archive } = setup();
     try {
       const interrupted = (from, to) => { fs.mkdirSync(to); throw new Error('copy interrupted'); };
-      expect(() => archiveJournal({ journalPath, archive, stateDir, proofBody: '{}\n', ops: { rename: crossDevice, copyTree: interrupted } })).toThrow(/copy interrupted/);
+      expect(() => archiveJournal({ journalPath, archive, stateDir, session, proofBody: '{}\n', ops: { rename: crossDevice, copyTree: interrupted } })).toThrow(/copy interrupted/);
       expect(fs.existsSync(journalPath)).toBe(true);
       expect(fs.existsSync(path.join(stateDir, 'daemon.json'))).toBe(true);
       expect(fs.existsSync(path.join(archive, 'driver-state'))).toBe(false);
-      archiveJournal({ journalPath, archive, stateDir, proofBody: '{}\n', ops: { rename: crossDevice, copyTree: (from, to) => fs.cpSync(from, to, { recursive: true }) } });
+      archiveJournal({ journalPath, archive, stateDir, session, proofBody: '{}\n', ops: { rename: crossDevice, copyTree: (from, to) => fs.cpSync(from, to, { recursive: true }) } });
       expect(fs.readFileSync(path.join(archive, 'driver-state', 'sessions', 'one.json'), 'utf8')).toBe('{}\n');
       expect(fs.existsSync(stateDir)).toBe(false);
       expect(fs.existsSync(journalPath)).toBe(false);
       expect(JSON.parse(fs.readFileSync(path.join(archive, 'journal.json'), 'utf8')).session).toBe(session);
-      expect(fs.existsSync(path.join(archive, 'complete.json'))).toBe(true);
+      expect(JSON.parse(fs.readFileSync(path.join(archive, 'stage.json'), 'utf8')).session).toBe(session);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 
   it('finishes when only the final removals were interrupted', () => {
     const { root, stateDir, journalPath, archive } = setup();
     try {
-      archiveJournal({ journalPath, archive, stateDir, proofBody: '{}\n' });
+      archiveJournal({ journalPath, archive, stateDir, session, proofBody: '{}\n' });
       fs.mkdirSync(stateDir, { recursive: true });
       fs.writeFileSync(journalPath, JSON.stringify({ session, serial: 'emulator-5554' }));
-      archiveJournal({ journalPath, archive, stateDir, proofBody: '{}\n' });
+      archiveJournal({ journalPath, archive, stateDir, session, proofBody: '{}\n' });
       expect(fs.existsSync(journalPath)).toBe(false);
       expect(fs.existsSync(path.join(archive, 'driver-state', 'daemon.json'))).toBe(true);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
+  // CAW-143 review: a resumed archive must not trust a directory it cannot verify.
+  it('refuses to remove the source when the staged state was altered', () => {
+    const { root, stateDir, journalPath, archive } = setup();
+    try {
+      archiveJournal({ journalPath, archive, stateDir, session, proofBody: '{}\n' });
+      fs.mkdirSync(stateDir, { recursive: true });
+      fs.writeFileSync(journalPath, JSON.stringify({ session, serial: 'emulator-5554' }));
+      fs.writeFileSync(path.join(archive, 'driver-state', 'daemon.json'), 'tampered');
+      expect(() => archiveJournal({ journalPath, archive, stateDir, session, proofBody: '{}\n' })).toThrow(/completion record/);
+      expect(fs.existsSync(stateDir)).toBe(true);
+      expect(fs.existsSync(journalPath)).toBe(true);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('refuses an unrecorded stage that differs from the original state', () => {
+    const { root, stateDir, journalPath, archive } = setup();
+    try {
+      fs.mkdirSync(path.join(archive, 'driver-state'), { recursive: true, mode: 0o700 });
+      expect(() => archiveJournal({ journalPath, archive, stateDir, session, proofBody: '{}\n' })).toThrow(/cannot be verified/);
+      expect(fs.existsSync(path.join(stateDir, 'daemon.json'))).toBe(true);
+      expect(fs.existsSync(journalPath)).toBe(true);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
+  // A startup interrupted before the driver opened has no driver state to archive.
+  it('archives a run interrupted before the driver opened and retries once the journal remains', () => {
+    const { root, stateDir, journalPath, archive } = setup();
+    try {
+      fs.rmSync(stateDir, { recursive: true });
+      expect(() => requireRecoverableState({ stateExists: false, staged: false, driverAttempted: false })).not.toThrow();
+      expect(() => requireRecoverableState({ stateExists: false, staged: false, driverAttempted: true })).toThrow(/missing/);
+      archiveJournal({ journalPath, archive, stateDir, session, proofBody: '{}\n' });
+      expect(JSON.parse(fs.readFileSync(path.join(archive, 'stage.json'), 'utf8'))).toEqual({ session, stateDigest: null });
+      expect(fs.existsSync(journalPath)).toBe(false);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 });

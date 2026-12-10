@@ -55,8 +55,10 @@ To recover a cleanup journal after a stopped run, set `CANEGUARD_LIVE_EVIDENCE_D
 Recovery takes the device lane, matches the run to this worktree, and refuses unless the recorded supervisor, session references, claims, emulator and runtime listeners are absent.
 It also requires Metro and the journaled mode's fixture ports to be free: the paired fixture ports for a paired run, the default stub port for an ordinary run, and every candidate for an older journal that names no mode.
 It records the same-user inspection scope and inaccessible process IDs, and archives the journal with the proof rather than deleting it.
-The archive is staged first: a verified copy of the journal and driver state, then a completion marker, and only then the original journal is removed.
-If recovery is interrupted, or the state moves across filesystems, run the same recover command again; the original journal stays until the archive is complete.
+Every run also saves a session-bound `run.json` under its own session folder in the evidence directory before it starts any resource, so a start interrupted before READY, even before the driver opened, can be recovered with that file; a later start of the same revision does not overwrite it.
+A run that never opened its driver has no driver state, and recovery archives it without one.
+The archive is staged first: a verified copy of the journal and driver state, then one completion record that binds the staged state to the session and its digest, and only then the original state and journal are removed.
+If recovery is interrupted, or the state moves across filesystems, run the same recover command again; each retry checks the staged state against that record, and the original journal stays until the archive is complete.
 It refuses inaccessible same-user processes that cannot be identified or could be the driver.
 
 ## Isolated paired runtime
@@ -80,49 +82,12 @@ A paired SQLite journey does not prove MySQL locking or production database conf
 
 ### Approved paired scenarios for the farmer follow-up proof round
 
-Run these before any reviewer or merge decision, on a disposable emulator and the disposable fixture only:
+Run these after code clearance, never before the review decision, on a disposable emulator and the disposable fixture only:
 
 1. Native camera recovery: take a follow-up photo with the camera, destroy the activity before the result returns, and confirm the photo returns to the same draft with its text.
 2. Gallery: attach one gallery photo to the same kind of draft and confirm the preview and managed copy.
 3. Offline queue and restart: send offline, confirm the queued label, restart the app, then reconnect and confirm one acknowledged send reusing one idempotency key.
-4. A fresh reviewer ask: create a new ask on the Web side, confirm it reaches the original Android request, answer it, and confirm the same Web row shows the response and returns through the final reply.
+4. A fresh reviewer ask: create a new ask from Office Updates on the Web side, confirm it reaches the original Android request while that request stays open, answer it, and confirm the same Web row shows the response and the request stays open until the final reply closes it.
 
 The seeded fixture row cannot prove scenario 4 because the ask was created before the run.
 Web and API acceptance, and the reviewer viewer, belong to the Web project's own proof.
-
-## Local report scenario
-
-The stub's mobile scenario is opt-in and loopback-only.
-It provides a fake field reporter and five fixed report identities with stable local receipts.
-Sign in to the validation app with the fake account configured for the stub.
-When the emulator is offline, the developer-only Storage diagnostics screen exposes **Create validation reports** for that account and validation package only.
-The button creates finalized pending reports using the app's database and managed image storage.
-Confirm the five reports remain pending and that there are no receipts while offline.
-Reconnect and observe the app's normal sync and the stub's receipts.
-Read `/__validation__/receipts` with the fake reporter's bearer token; other accounts cannot inspect or create receipts.
-After recording the results, disconnect again and use **Remove validation reports** to remove only the fixture identities and their owned media.
-The control refuses unexpected related data or reports still syncing.
-Record the original connectivity state, restore it after the check, and do not change another device's network state.
-If interrupted, clean the same fixtures before seeding a fresh replay; do not clear app data to recover them.
-
-A screen or stub response alone does not prove the complete reconnect journey.
-Establish the journey interactively in Mode A before adding `.agent-device/flows/android-validation/reconnect.ad`.
-The focused Mode B entry point is `npm run live:ad -- replay reconnect` once that flow is checked in.
-It uses the active validation session and supplies `VALIDATION_PACKAGE`, `VALIDATION_SERIAL`, `VALIDATION_SCENARIO` and `VALIDATION_REPORT_IDS`.
-Do not use the general `e2e:flow` runner, which does not bind that validation session.
-The scoped flow may assert or navigate, but does not open or close the session, change connectivity, or replace another app's data.
-Stage and confirm connectivity with the emulator owner, and check the receipt result separately.
-After a divergence, resume once with **the reported step and plan digest** if the plan is unchanged and the state is understood.
-Report an unavailable device step as inconclusive.
-
-## Evidence and interpretation
-
-By default, run records live under `.agent-device/test-artifacts/live/<revision>[-dirty]/` and `live/latest` points to the most recent record.
-`CANEGUARD_LIVE_EVIDENCE_DIR` moves this root to a private evidence directory.
-The record and transcript name the selected device, package, fingerprint, APK hash, bundle check, owned mappings and command outcomes.
-Keep screenshots and other proof with that run, and do not commit evidence or generated caches.
-
-Record cold preparation, each warm reload and scheduler queue time separately.
-Confirm from the run and build logs that warm JavaScript-only reloads ran no Gradle build and no install.
-An unavailable device, failed cleanup, stale claim, missing proof or incomplete journey is inconclusive, not a pass.
-The separate web validation route remains available for web behavior, but it cannot establish native Android behavior.

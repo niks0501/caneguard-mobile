@@ -46,7 +46,7 @@ async function recoverJournal({ journalPath, recordPath, evidenceRoot, worktree,
   const archivedState = path.join(archive, 'driver-state');
   const stateExists = fs.existsSync(record.stateDir);
   // A retry may find the state already moved into the staged archive.
-  if (!stateExists && !fs.existsSync(archivedState)) throw new Error('The recorded driver state directory is missing and no staged archive holds it.');
+  requireRecoverableState({ stateExists, staged: fs.existsSync(archivedState), driverAttempted: journal.driverAttempted });
   const privateRoot = privateStateRoot(worktree);
   if (!stateExists) {
     // Nothing left to check: the owned directory was already staged.
@@ -86,7 +86,7 @@ async function recoverJournal({ journalPath, recordPath, evidenceRoot, worktree,
   for (const p of ports) await requireFreePort(p);
   const proof = path.join(archive, 'proof.json');
   const proofBody = JSON.stringify({ session: journal.session, serial: journal.serial, processScope: `uid ${uid}`, unreadableSameUserPids: unreadable, checks: ['matching worktree and run record', 'owned private driver state directory without symlinks', 'recorded supervisor absent', 'no same-user process command line or open file names the session or state directory', 'no active or stale claims', 'emulator absent', 'emulator, Metro and the journaled mode\'s fixture ports free'] }, null, 2) + '\n';
-  archiveJournal({ journalPath, archive, stateDir: record.stateDir, proofBody });
+  archiveJournal({ journalPath, archive, stateDir: record.stateDir, session: journal.session, proofBody });
   return { archive, proof };
 }
 
@@ -114,14 +114,28 @@ function treeDigest(root) {
   return hash.digest('hex');
 }
 
+/** A run stopped before its driver opened never created driver state, so only that case may lack it. */
+function requireRecoverableState({ stateExists, staged, driverAttempted }) {
+  if (stateExists || staged || driverAttempted !== true) return;
+  throw new Error('The recorded driver state directory is missing and no staged archive holds it.');
+}
+
+function assertPrivateOwned(target, what) {
+  const stat = fs.lstatSync(target);
+  if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o777) !== 0o700) throw new Error(`The staged ${what} must be a private directory owned by this user.`);
+}
+
 /**
  * Stages a complete archive before the original journal is removed, so an interrupted
- * run, or a copy across filesystems, can be retried from the same journal.
+ * run, or a copy across filesystems, can be retried from the same journal. stage.json is
+ * the single completion record: it binds the staged state to the session and its digest,
+ * and every retry checks it before the source or journal is removed.
  */
-function archiveJournal({ journalPath, archive, stateDir, proofBody, ops = {} }) {
+function archiveJournal({ journalPath, archive, stateDir, session, proofBody, ops = {} }) {
   const rename = ops.rename ?? fs.renameSync;
   const copyTree = ops.copyTree ?? ((from, to) => checked('cp', ['-a', '--', from, to]));
   fs.mkdirSync(archive, { recursive: true, mode: 0o700 });
+  assertPrivateOwned(archive, 'archive');
   const proof = path.join(archive, 'proof.json');
   if (!fs.existsSync(proof)) fs.writeFileSync(proof, proofBody, { flag: 'wx', mode: 0o600 });
   const staged = path.join(archive, 'journal.json');
@@ -129,24 +143,37 @@ function archiveJournal({ journalPath, archive, stateDir, proofBody, ops = {} })
   fs.chmodSync(staged, 0o600);
   if (!fs.readFileSync(journalPath).equals(fs.readFileSync(staged))) throw new Error('The staged journal copy does not match the original.');
   const archivedState = path.join(archive, 'driver-state');
-  if (fs.existsSync(stateDir)) {
-    if (!fs.existsSync(archivedState)) {
-      const partial = path.join(archive, 'driver-state.partial');
-      fs.rmSync(partial, { recursive: true, force: true });
-      try {
-        rename(stateDir, archivedState);
-      } catch (error) {
-        if (error.code !== 'EXDEV') throw error;
-        copyTree(stateDir, partial);
-        if (treeDigest(stateDir) !== treeDigest(partial)) throw new Error('The staged driver state copy does not match the original.');
-        fs.renameSync(partial, archivedState);
-      }
+  const stage = path.join(archive, 'stage.json');
+  const recorded = fs.existsSync(stage) ? JSON.parse(fs.readFileSync(stage, 'utf8')) : null;
+  if (recorded && recorded.session !== session) throw new Error('The staged archive belongs to a different session.');
+  const stateNow = fs.existsSync(stateDir);
+  if (fs.existsSync(archivedState)) {
+    assertPrivateOwned(archivedState, 'driver state');
+    const digest = treeDigest(archivedState);
+    if (recorded) {
+      if (recorded.stateDigest !== digest) throw new Error('The staged driver state does not match its completion record.');
+    } else if (stateNow && treeDigest(stateDir) === digest) {
+      fs.writeFileSync(stage, JSON.stringify({ session, stateDigest: digest }) + '\n', { mode: 0o600 });
+    } else {
+      throw new Error('The staged driver state cannot be verified against the original.');
     }
-    // The verified copy is complete; removing the owned original is safe to retry.
-    fs.rmSync(stateDir, { recursive: true, force: true });
+  } else if (stateNow) {
+    const partial = path.join(archive, 'driver-state.partial');
+    fs.rmSync(partial, { recursive: true, force: true });
+    try {
+      rename(stateDir, archivedState);
+    } catch (error) {
+      if (error.code !== 'EXDEV') throw error;
+      copyTree(stateDir, partial);
+      if (treeDigest(stateDir) !== treeDigest(partial)) throw new Error('The staged driver state copy does not match the original.');
+      fs.renameSync(partial, archivedState);
+    }
+    fs.writeFileSync(stage, JSON.stringify({ session, stateDigest: treeDigest(archivedState) }) + '\n', { mode: 0o600 });
+  } else {
+    fs.writeFileSync(stage, JSON.stringify({ session, stateDigest: null }) + '\n', { mode: 0o600 });
   }
-  fs.writeFileSync(path.join(archive, 'complete.json'), JSON.stringify({ stagedState: fs.existsSync(archivedState) }) + '\n', { mode: 0o600 });
+  fs.rmSync(stateDir, { recursive: true, force: true });
   fs.rmSync(journalPath);
 }
 
-module.exports = { archiveJournal, recoveryPorts, assertNoSessionReferences, assertOwnedStateDirectory, recoverJournal, recoveryIdentity };
+module.exports = { archiveJournal, requireRecoverableState, recoveryPorts, assertNoSessionReferences, assertOwnedStateDirectory, recoverJournal, recoveryIdentity };

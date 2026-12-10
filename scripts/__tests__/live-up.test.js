@@ -148,23 +148,23 @@ describe('live-up paired build and start boundary', () => {
       nativeBuildInputs: () => [],
       listVerifiedApks: (cacheRoot, expected) => (cacheRoot === built[0].cacheRoot && expected.fingerprint === built[0].fingerprint
         ? [{ file: '/cache/app.apk', sha: 'apk-sha', mtimeMs: 1 }] : []),
-      env: { CANEGUARD_PAIRED_DISPOSABLE_SERIAL: serial },
     };
-    const startEnv = validationEnvForMode(true, baseEnv);
-    const plan = planValidationClient({ run: fakeRun(startSeen), serial, paired: true, cacheRoot: built[0].cacheRoot, env: startEnv, deps });
+    const disposable = { ...baseEnv, CANEGUARD_PAIRED_DISPOSABLE_SERIAL: serial };
+    // Startup passes only the mode; the planner derives the environment itself.
+    const plan = planValidationClient({ run: fakeRun(startSeen), serial, paired: true, cacheRoot: built[0].cacheRoot, baseEnv: disposable, deps });
     expect(plan.fingerprint).toBe(built[0].fingerprint);
     expect(plan.decision).toMatchObject({ action: 'install-cached', apk: { sha: 'apk-sha' } });
     expect(startSeen[0].EXPO_PUBLIC_API_BASE_URL).toBe(buildSeen[0].EXPO_PUBLIC_API_BASE_URL);
     expect(startSeen[0].CANEGUARD_ANDROID_PAIRED_VALIDATION).toBe('1');
 
-    expect(() => planValidationClient({ run: fakeRun([]), serial, paired: true, cacheRoot: built[0].cacheRoot, env: startEnv, deps: { ...deps, env: {} } }))
+    expect(() => planValidationClient({ run: fakeRun([]), serial, paired: true, cacheRoot: built[0].cacheRoot, baseEnv, deps }))
       .toThrow(/task-owned disposable emulator/);
   }));
 
   it('names the paired build command when the paired cache holds no matching APK', () => withCache((root, cache) => {
     let caught;
     try {
-      planValidationClient({ run: fakeRun([]), serial, paired: true, cacheRoot: cache, env: validationEnvForMode(true, {}), deps: { signerDigest: () => 'cert', nativeBuildInputs: () => [], listVerifiedApks: () => [] } });
+      planValidationClient({ run: fakeRun([]), serial, paired: true, cacheRoot: cache, baseEnv: {}, deps: { signerDigest: () => 'cert', nativeBuildInputs: () => [], listVerifiedApks: () => [] } });
     } catch (error) { caught = error; }
     expect(caught).toMatchObject({ code: 'NATIVE_DELTA', fix: 'npm run live:build -- --paired' });
   }));

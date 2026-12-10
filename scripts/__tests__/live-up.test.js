@@ -6,6 +6,7 @@ const path = require('node:path');
 const {
   EXIT,
   buildValidationEnv,
+  validationEnvForMode,
   decideClientAction,
   describeDeviceSelectionFailure,
   evidencePaths,
@@ -70,6 +71,11 @@ describe('live-up paired supervisor', () => {
 
 // Paired validation is restricted to the emulator's loopback alias, never a production host.
 describe('live-up paired API origin', () => {
+  it('uses the same isolated origin for paired build and runtime fingerprinting', () => {
+    expect(validationEnvForMode(true, {}).EXPO_PUBLIC_API_BASE_URL).toBe('http://10.0.2.2:8089');
+    expect(validationEnvForMode(false, {}).EXPO_PUBLIC_API_BASE_URL).not.toBe('http://10.0.2.2:8089');
+  });
+
   it('uses only the fixed isolated origin when paired mode is selected', () => {
     const env = buildValidationEnv({ apiBaseUrl: 'http://10.0.2.2:8089', today: '2026-12-10', baseEnv: {}, paired: true });
     expect(env.EXPO_PUBLIC_API_BASE_URL).toBe('http://10.0.2.2:8089');

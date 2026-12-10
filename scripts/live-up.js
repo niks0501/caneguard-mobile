@@ -365,6 +365,10 @@ function makeRunner(transcript) {
   };
 }
 
+function validationEnvForMode(paired, baseEnv = process.env) {
+  return buildValidationEnv({ apiBaseUrl: paired ? PAIRED_API : VALIDATION_API, today: REFERENCE_TIME.slice(0, 10), baseEnv, paired });
+}
+
 function generateFingerprint(run, env, cwd = REPO_ROOT) {
   const bin = path.join(cwd, 'node_modules', '.bin', 'fingerprint');
   if (!fs.existsSync(bin)) {
@@ -652,7 +656,7 @@ async function up(argv, deps = {}) {
     }
     manifest.device = device;
     serial = device.serial;
-    driverEnv = buildValidationEnv({ apiBaseUrl: stubUrl, today: REFERENCE_TIME.slice(0, 10), paired });
+    driverEnv = validationEnvForMode(paired);
     try {
       requireUnclaimedEmulator((command, args) => run(command, args, { env: driverEnv }), device.serial);
     } catch (error) {
@@ -923,7 +927,7 @@ function build(paired = false) {
   const paths = evidencePaths(revision);
   const run = makeRunner(createTranscript(paths, revision));
   try {
-    const env = buildValidationEnv({ apiBaseUrl: VALIDATION_API, today: REFERENCE_TIME.slice(0, 10) });
+    const env = validationEnvForMode(paired);
     const result = buildValidationApk({
       root: REPO_ROOT,
       cacheRoot: paired ? pairedCacheRoot() : projectCacheRoot(REPO_ROOT),
@@ -982,6 +986,7 @@ module.exports = {
   EXIT,
   METRO_PORT,
   buildValidationEnv,
+  validationEnvForMode,
   decideClientAction,
   describeDeviceSelectionFailure,
   evidencePaths,

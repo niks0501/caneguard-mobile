@@ -21,7 +21,7 @@ export type PickerLaunch =
 
 export type PickerFlow = PickerLaunch['flow'];
 
-type Stored = { launch: PickerLaunch; token: string | null; result?: ImagePicker.ImagePickerResult };
+type Stored = { launch: PickerLaunch; token: string | null };
 
 function parseLaunch(parsed: Record<string, unknown> | null): PickerLaunch | null {
   if (!parsed || typeof parsed !== 'object') return null;
@@ -44,9 +44,7 @@ function parse(value: string | null): Stored | null {
   try {
     const parsed = JSON.parse(value) as Record<string, unknown> | null;
     const launch = parseLaunch(parsed);
-    if (!launch) return null;
-    const result = parsed?.result && typeof parsed.result === 'object' ? (parsed.result as unknown as ImagePicker.ImagePickerResult) : undefined;
-    return { launch, token: typeof parsed?.token === 'string' ? parsed.token : null, ...(result ? { result } : {}) };
+    return launch ? { launch, token: typeof parsed?.token === 'string' ? parsed.token : null } : null;
   } catch { return null; }
 }
 
@@ -103,7 +101,9 @@ type Flight = {
   token: string | null;
   /** Settles the waiting caller as cancelled once the launch is confirmed lost. */
   abandon: () => void;
-  /** Set when the record must outlive the abandoned call so recovery can claim the photo. */
+  /** The signed-in farmer when the launch started, so only that session is told of a loss. */
+  owner: string | null;
+  /** Set when the record must outlive the abandoned call because the native pending read failed. */
   keepRecord?: boolean;
   /** Removes the retry listener when the flight ends or is abandoned. */
   release?: () => void;
@@ -119,50 +119,76 @@ let flight: Flight | null = null;
 let staleRefusal = false;
 
 export type RootMountOutcome = 'none' | 'kept' | 'lost';
+export type RootMountResult = { outcome: RootMountOutcome; owner: string | null };
+
+/** The signed-in farmer's id, set by the app root so a launch remembers whose it was. */
+let sessionOwner: string | null = null;
+export function setPickerSessionOwner(owner: string | null): void { sessionOwner = owner; }
+
+/**
+ * A photo found for a Respond launch when Android recreated the activity. It is kept apart from the
+ * launch record, so no other launch can clear it, until Respond recovery has saved its managed copy
+ * and calls completePickerRescue. Scan and Field Validation photos are not retained: they have no
+ * owner or draft to attach to, so a lost one is reported and retaken, and Scan's own unverified
+ * warning covers anything left in the native slot.
+ */
+export const PICKER_RESCUE_KEY = '@caneguard/rescued-picker-photo';
+type Rescue = { launch: Extract<PickerLaunch, { flow: 'respond' }>; result: ImagePicker.ImagePickerResult };
+
+async function readRescue(): Promise<Rescue | null> {
+  try {
+    const parsed = JSON.parse((await AsyncStorage.getItem(PICKER_RESCUE_KEY)) ?? 'null') as Record<string, unknown> | null;
+    const launch = parseLaunch(parsed && typeof parsed === 'object' ? (parsed.launch as Record<string, unknown>) : null);
+    return launch?.flow === 'respond' && parsed?.result && typeof parsed.result === 'object' ? { launch, result: parsed.result as ImagePicker.ImagePickerResult } : null;
+  } catch { return null; }
+}
+
+/** Called by the owning flow once the rescued photo has its managed copy (or is definitively unusable). */
+export function completePickerRescue(): Promise<void> {
+  return serialized(() => AsyncStorage.removeItem(PICKER_RESCUE_KEY));
+}
 
 /**
  * Called once each time the app root mounts. A normal picker return never remounts the root, so a
  * launch still in flight when it mounts again means Android destroyed the activity while the
  * picker was open and recreated it in this same JavaScript runtime. Observed on an emulator with
  * Don't keep activities on: the original native call never settles and the photo was lost.
- * The waiting caller is settled as cancelled so its buttons work again. If the pending slot does
- * hold this launch's photo it is kept for the flow's recovery ('kept', no message); otherwise the
- * record is removed and the launch is 'lost', so the app can say once that the photo was not saved.
+ * The waiting caller is settled as cancelled so its buttons work again. A Respond photo that the
+ * pending slot does hold is kept for its draft ('kept', no message); a failed native read also
+ * says nothing, since a photo may exist. Otherwise the record is removed and the launch is 'lost',
+ * so the app can say once that the photo was not saved, to the farmer who started it.
  * 'none' means nothing was in flight: a fresh process, a foreground return or a rerender.
  */
-export async function abandonLaunchOnRootMount(): Promise<RootMountOutcome> {
+export async function abandonLaunchOnRootMount(): Promise<RootMountResult> {
   const dead = flight;
-  if (!dead) return 'none';
+  if (!dead) return { outcome: 'none', owner: null };
   let outcome: RootMountOutcome = 'lost';
-  try {
-    await serialized(async () => {
-      if (flight !== dead) { outcome = 'none'; return; }
-      // A validation launch has no recovery, so a photo found for one is not attributable to a draft.
-      const result = dead.launch.flow === 'validation' ? null : ((await ImagePicker.getPendingResultAsync()) as ImagePicker.ImagePickerResult | null);
-      if (result && !result.canceled && dead.token !== null) {
-        // The photo is written with its launch record: it survives a later launch and a process kill
-        // until its own flow claims it.
-        try {
-          await AsyncStorage.setItem(PICKER_LAUNCH_KEY, JSON.stringify({ ...dead.launch, token: dead.token, result }));
-          outcome = 'kept';
-          return;
-        } catch { /* Not stored, so it is lost: fall through to confirm the loss. */ }
+  await serialized(async () => {
+    if (flight !== dead) { outcome = 'none'; return; }
+    try {
+      let readFailed = false;
+      let found: ImagePicker.ImagePickerResult | null = null;
+      if (dead.launch.flow === 'respond') {
+        try { found = (await ImagePicker.getPendingResultAsync()) as ImagePicker.ImagePickerResult | null; } catch { readFailed = true; }
       }
-      if (dead.token !== null) await removeIfCurrent(dead.token);
-    });
-  } catch {
-    // The native read failed, so a photo may exist: keep the record for recovery and say nothing.
-    outcome = 'kept';
-  } finally {
-    if (flight === dead) {
+      if (found && !found.canceled) {
+        try {
+          await AsyncStorage.setItem(PICKER_RESCUE_KEY, JSON.stringify({ launch: dead.launch, result: found }));
+          outcome = 'kept';
+        } catch { /* Not stored, so it is lost. */ }
+      } else if (readFailed) {
+        outcome = 'kept';
+        dead.keepRecord = true;
+      }
+      if (!dead.keepRecord && dead.token !== null) await removeIfCurrent(dead.token);
+    } catch { /* The next launch overwrites the record. */ } finally {
       flight = null;
       // Native's own open flag is stale after any abandoned launch, whatever happened to the photo.
       staleRefusal = true;
-      if (outcome !== 'lost') dead.keepRecord = true;
       dead.abandon();
     }
-  }
-  return outcome;
+  });
+  return { outcome, owner: dead.owner };
 }
 
 /** Opens the picker; the first launch after an abandoned one retries once if native refused it without leaving the app. */
@@ -175,7 +201,8 @@ async function openOnce<T extends { canceled: boolean }>(open: () => Promise<T>,
   try {
     const first = await open();
     // A picker that really opened takes the app out of the foreground; a refusal returns without that.
-    return first.canceled && !left ? await open() : first;
+    // An abandoned call that settles late must not open a picker over a newer launch.
+    return first.canceled && !left && flight === mine ? await open() : first;
   } finally {
     mine.release?.();
   }
@@ -186,26 +213,23 @@ async function openOnce<T extends { canceled: boolean }>(open: () => Promise<T>,
  * while an earlier one is unsettled, and a pending native result never belongs to a launch that
  * is still unsettled in this runtime. So a launch made while another is in flight is refused here
  * first: nothing is written and nothing is opened, and the earlier record stays untouched.
- * A photo kept for its own flow after a recreation (stored with its record) also refuses the launch until that flow claims it. Otherwise the old pending result is drained, the new record is written before the native call,
+ * Otherwise the old pending result is drained, the new record is written before the native call,
  * and the record is removed again once the call settles (if no later launch has replaced it).
  */
 export async function launchPicker<T extends { canceled: boolean }>(launch: PickerLaunch, open: () => Promise<T>): Promise<T> {
   if (flight) return { canceled: true, assets: null } as unknown as T;
   let abandon: () => void = () => undefined;
   const abandoned = new Promise<T>((resolve) => { abandon = () => resolve({ canceled: true, assets: null } as unknown as T); });
-  const mine: Flight = { launch, token: null, abandon };
+  const mine: Flight = { launch, token: null, owner: sessionOwner, abandon };
   flight = mine;
   try {
     mine.token = await serialized(async () => {
-      // A photo kept for its own flow outlives every other launch until that flow claims it.
-      if ((await readStored())?.result) return null;
       await ImagePicker.getPendingResultAsync();
       await removeRecord();
       const created = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
       await AsyncStorage.setItem(PICKER_LAUNCH_KEY, JSON.stringify({ ...launch, token: created }));
       return created;
     });
-    if (mine.token === null) return { canceled: true, assets: null } as unknown as T;
     const native = openOnce(open, mine);
     native.catch(() => undefined);
     return await Promise.race([native, abandoned]);
@@ -227,7 +251,7 @@ export async function launchPicker<T extends { canceled: boolean }>(launch: Pick
 export type PickerClaim<F extends PickerFlow> =
   | { kind: 'none'; result: ImagePicker.ImagePickerResult | null }
   | { kind: 'other' }
-  | { kind: 'mine'; launch: Extract<PickerLaunch, { flow: F }>; result: ImagePicker.ImagePickerResult | null };
+  | { kind: 'mine'; launch: Extract<PickerLaunch, { flow: F }>; result: ImagePicker.ImagePickerResult | null; rescued?: boolean };
 
 /**
  * The one consumer of Android's pending result. A flow only takes it when the record names
@@ -236,6 +260,11 @@ export type PickerClaim<F extends PickerFlow> =
  */
 export function claimPickerLaunch<F extends PickerFlow>(flow: F): Promise<PickerClaim<F>> {
   return serialized(async () => {
+    // A photo rescued for Respond stays available, whatever launches are open, until Respond completes it.
+    if (flow === 'respond') {
+      const rescue = await readRescue();
+      if (rescue) return { kind: 'mine', launch: rescue.launch as Extract<PickerLaunch, { flow: F }>, result: rescue.result, rescued: true };
+    }
     // A launch still unsettled in this runtime owns the next result: leave it unread.
     if (flight) return { kind: 'other' };
     const stored = await readStored();
@@ -249,7 +278,7 @@ export function claimPickerLaunch<F extends PickerFlow>(flow: F): Promise<Picker
       return { kind: 'other' };
     }
     if (stored.launch.flow !== flow) return { kind: 'other' };
-    const result = stored.result ?? ((await ImagePicker.getPendingResultAsync()) as ImagePicker.ImagePickerResult | null);
+    const result = (await ImagePicker.getPendingResultAsync()) as ImagePicker.ImagePickerResult | null;
     await removeIfCurrent(stored.token);
     return { kind: 'mine', launch: stored.launch as Extract<PickerLaunch, { flow: F }>, result };
   });

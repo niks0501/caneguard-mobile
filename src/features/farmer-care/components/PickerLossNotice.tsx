@@ -3,7 +3,7 @@ import { Platform } from 'react-native';
 
 import { useToast } from '@/components/ui/Toast';
 import { useAuth } from '@/features/auth/hooks/useAuth';
-import { abandonLaunchOnRootMount } from '@/features/detection/imagePicker/pickerLaunchRecord';
+import { abandonLaunchOnRootMount, setPickerSessionOwner } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import { useLanguagePreference } from '@/providers/LanguagePreferenceProvider';
 import { FARMER_COPY } from '@/constants/copy';
 
@@ -15,19 +15,22 @@ import { FARMER_COPY } from '@/constants/copy';
  */
 export function PickerLossNotice() {
   const { showToast } = useToast();
-  const { status } = useAuth();
+  const { status, user } = useAuth();
+  const userId = user?.uuid ?? null;
   const { language, isHydrated } = useLanguagePreference();
-  const [lost, setLost] = useState(false);
+  // The farmer whose photo was lost; only that signed-in session is told.
+  const [lost, setLost] = useState<string | null>(null);
   const shown = useRef(false);
+  useEffect(() => { setPickerSessionOwner(userId); }, [userId]);
   useEffect(() => {
     if (Platform.OS !== 'android') return;
-    void abandonLaunchOnRootMount().then((outcome) => { if (outcome === 'lost') setLost(true); }).catch(() => undefined);
+    void abandonLaunchOnRootMount().then(({ outcome, owner }) => { if (outcome === 'lost' && owner) setLost(owner); }).catch(() => undefined);
     // Once per root mount: later session or language changes must not look for a loss again.
   }, []);
   useEffect(() => {
-    if (!lost || shown.current || !isHydrated || status === 'restoring') return;
+    if (!lost || shown.current || !isHydrated || status !== 'authenticated' || userId !== lost) return;
     shown.current = true;
     showToast({ message: FARMER_COPY[language].care.followup.photoNotSaved, type: 'info' });
-  }, [lost, isHydrated, status, language, showToast]);
+  }, [lost, isHydrated, status, userId, language, showToast]);
   return null;
 }

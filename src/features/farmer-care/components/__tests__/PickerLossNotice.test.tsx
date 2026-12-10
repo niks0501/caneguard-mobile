@@ -9,21 +9,23 @@ const mockAbandon = jest.fn();
 let mockLanguage: 'en' | 'tl' = 'en';
 let mockHydrated = true;
 let mockStatus = 'authenticated';
+let mockUser: string | null = 'farmer-a';
+let mockOwner: string | null = 'farmer-a';
 jest.mock('@/components/ui/Toast', () => ({ useToast: () => ({ showToast: mockShowToast }) }));
-jest.mock('@/features/detection/imagePicker/pickerLaunchRecord', () => ({ abandonLaunchOnRootMount: () => mockAbandon() }));
+jest.mock('@/features/detection/imagePicker/pickerLaunchRecord', () => ({ abandonLaunchOnRootMount: () => mockAbandon(), setPickerSessionOwner: jest.fn() }));
 jest.mock('@/providers/LanguagePreferenceProvider', () => ({
   useLanguagePreference: () => ({ language: mockLanguage, isHydrated: mockHydrated }),
 }));
-jest.mock('@/features/auth/hooks/useAuth', () => ({ useAuth: () => ({ status: mockStatus }) }));
+jest.mock('@/features/auth/hooks/useAuth', () => ({ useAuth: () => ({ status: mockStatus, user: mockUser ? { uuid: mockUser } : null }) }));
 
 const originalOS = Platform.OS;
-afterEach(() => { Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS }); mockShowToast.mockClear(); mockAbandon.mockReset(); mockLanguage = 'en'; mockHydrated = true; mockStatus = 'authenticated'; });
+afterEach(() => { Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS }); mockShowToast.mockClear(); mockAbandon.mockReset(); mockLanguage = 'en'; mockHydrated = true; mockStatus = 'authenticated'; mockUser = 'farmer-a'; mockOwner = 'farmer-a'; });
 
 // CAW-143: a picker lost to Android recreating the activity is reported once, in the farmer's language.
 describe('PickerLossNotice', () => {
   it('says the photo was not saved, once, when a launch was lost', async () => {
     Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
-    mockAbandon.mockResolvedValue('lost');
+    mockAbandon.mockImplementation(async () => ({ outcome: 'lost', owner: mockOwner }));
     const view = await render(<PickerLossNotice />);
     await waitFor(() => expect(mockShowToast).toHaveBeenCalledTimes(1));
     expect(mockShowToast).toHaveBeenCalledWith({ message: 'The photo was not saved. Please take it again.', type: 'info' });
@@ -34,14 +36,14 @@ describe('PickerLossNotice', () => {
   it('uses the Tagalog wording for a Tagalog farmer', async () => {
     Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
     mockLanguage = 'tl';
-    mockAbandon.mockResolvedValue('lost');
+    mockAbandon.mockImplementation(async () => ({ outcome: 'lost', owner: mockOwner }));
     await render(<PickerLossNotice />);
     await waitFor(() => expect(mockShowToast).toHaveBeenCalledWith({ message: 'Hindi na-save ang larawan. Pakikuha ulit.', type: 'info' }));
   });
 
   it('stays silent on a normal start or return', async () => {
     Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
-    mockAbandon.mockResolvedValue('none');
+    mockAbandon.mockResolvedValue({ outcome: 'none', owner: null });
     await render(<PickerLossNotice />);
     await waitFor(() => expect(mockAbandon).toHaveBeenCalledTimes(1));
     expect(mockShowToast).not.toHaveBeenCalled();
@@ -49,7 +51,7 @@ describe('PickerLossNotice', () => {
 
   it('waits for the session and the saved language before it speaks', async () => {
     Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
-    mockAbandon.mockResolvedValue('lost');
+    mockAbandon.mockImplementation(async () => ({ outcome: 'lost', owner: mockOwner }));
     mockHydrated = false;
     mockStatus = 'restoring';
     mockLanguage = 'tl';
@@ -67,9 +69,25 @@ describe('PickerLossNotice', () => {
     expect(mockShowToast).toHaveBeenCalledTimes(1);
   });
 
+  it('tells only the farmer who lost the photo, not another account or a signed-out screen', async () => {
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    mockAbandon.mockImplementation(async () => ({ outcome: 'lost', owner: mockOwner }));
+    mockStatus = 'unauthenticated';
+    mockUser = null;
+    const view = await render(<PickerLossNotice />);
+    await waitFor(() => expect(mockAbandon).toHaveBeenCalledTimes(1));
+    mockStatus = 'authenticated';
+    mockUser = 'farmer-b';
+    await view.rerender(<PickerLossNotice />);
+    expect(mockShowToast).not.toHaveBeenCalled();
+    mockUser = 'farmer-a';
+    await view.rerender(<PickerLossNotice />);
+    await waitFor(() => expect(mockShowToast).toHaveBeenCalledTimes(1));
+  });
+
   it('stays silent when the lost launch kept its photo for recovery', async () => {
     Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
-    mockAbandon.mockResolvedValue('kept');
+    mockAbandon.mockResolvedValue({ outcome: 'kept', owner: 'farmer-a' });
     await render(<PickerLossNotice />);
     await waitFor(() => expect(mockAbandon).toHaveBeenCalledTimes(1));
     expect(mockShowToast).not.toHaveBeenCalled();
@@ -77,7 +95,7 @@ describe('PickerLossNotice', () => {
 
   it('does not ask again when the app rerenders after sign-in or navigation', async () => {
     Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
-    mockAbandon.mockResolvedValue('none');
+    mockAbandon.mockResolvedValue({ outcome: 'none', owner: null });
     const view = await render(<PickerLossNotice />);
     await waitFor(() => expect(mockAbandon).toHaveBeenCalledTimes(1));
     await view.rerender(<PickerLossNotice />);

@@ -55,3 +55,34 @@ it('removes the copied photo if the session changes before the draft write', asy
   expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0].photoUri).toBeNull();
   expect(deleteFarmerFollowupPhoto).toHaveBeenCalledWith(FARMER_A, 'file:///managed/leaf.jpg');
 });
+
+// CAW-143 review: a photo rescued after Android recreated the activity stays stored until its managed copy is saved.
+describe('a photo rescued when Android recreated the activity', () => {
+  const photo = { canceled: false, assets: [{ uri: 'file:///picker/leaf.jpg', width: 640, height: 480 }] };
+  const rescue = (owner: string) => AsyncStorage.setItem('@caneguard/rescued-picker-photo', JSON.stringify({ launch: { flow: 'respond', owner, inquiryId, roundId }, result: photo }));
+  const rescued = () => AsyncStorage.getItem('@caneguard/rescued-picker-photo');
+
+  it('is removed once the managed copy is on the draft', async () => {
+    await rescue(FARMER_A);
+    await recoverFollowupPicker(database, FARMER_A, () => true);
+    expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0]).toMatchObject({ body: 'The leaf has spots.', photoUri: 'file:///managed/leaf.jpg' });
+    expect(await rescued()).toBeNull();
+  });
+
+  it('is kept when copying the photo fails, so recovery can retry', async () => {
+    await rescue(FARMER_A);
+    jest.mocked(saveFarmerFollowupPhoto).mockRejectedValueOnce(new Error('cache file evicted'));
+    await expect(recoverFollowupPicker(database, FARMER_A, () => true)).rejects.toThrow('cache file evicted');
+    expect(await rescued()).not.toBeNull();
+    await recoverFollowupPicker(database, FARMER_A, () => true);
+    expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0].photoUri).toBe('file:///managed/leaf.jpg');
+    expect(await rescued()).toBeNull();
+  });
+
+  it('is kept for its own farmer when another account signs in first', async () => {
+    await rescue('another-owner');
+    await recoverFollowupPicker(database, FARMER_A, () => true);
+    expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0].photoUri).toBeNull();
+    expect(await rescued()).not.toBeNull();
+  });
+});

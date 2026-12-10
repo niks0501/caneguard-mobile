@@ -32,6 +32,7 @@ import { emitSyncRecordsChanged } from '@/features/sync/services/syncEvents';
 const selectionVersions = new Map<string, number>();
 const selectionWrites = new Map<string, Promise<void>>();
 const profileWrites = new Map<string, Promise<void>>();
+const followupWakeTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 function selectionVersion(owner: string): number {
   return selectionVersions.get(owner) ?? 0;
@@ -58,7 +59,7 @@ export function isSupportedFarmerBarangay(value: string | null): boolean {
 /** The farmer's own requests and downloaded guidance, kept current as they change. */
 export function useFarmerCare() {
   const database = useCaneGuardDatabase();
-  const { session, user } = useAuth();
+  const { session, user, isSessionCurrent } = useAuth();
   const revision = useSyncRecordsRevision();
   const ownerIdentity = user?.uuid ?? null;
   const token = session?.token ?? null;
@@ -94,7 +95,7 @@ export function useFarmerCare() {
   }, [advisories, isFarmer, ownerIdentity, revision]);
 
   const syncNow = useCallback(
-    async (options: { refreshAdvisories?: boolean; forceAdvisories?: boolean } = {}) => {
+    async function runSync(options: { refreshAdvisories?: boolean; forceAdvisories?: boolean } = {}) {
       if (!isFarmer || !ownerIdentity || !token) return null;
       const shouldStartSpinner = options.refreshAdvisories === true;
       let spinnerStarted = false;
@@ -114,7 +115,17 @@ export function useFarmerCare() {
           setRefreshingAdvisories(true);
         }
         const result = await syncFarmerCare({ database, ownerIdentity, token, refreshAdvisories, canApplyAdvisories });
-        await syncFarmerFollowups(database, ownerIdentity, token, Date.now());
+        const sessionStillCurrent = () => isSessionCurrent?.(token, ownerIdentity) ?? true;
+        if (sessionStillCurrent()) await syncFarmerFollowups(database, ownerIdentity, token, Date.now(), undefined, sessionStillCurrent, (deadline) => {
+          const previous = followupWakeTimers.get(ownerIdentity);
+          if (previous) clearTimeout(previous);
+          const timer = setTimeout(() => {
+            if (followupWakeTimers.get(ownerIdentity) !== timer) return;
+            followupWakeTimers.delete(ownerIdentity);
+            if (sessionStillCurrent()) void runSync();
+          }, Math.min(2_147_483_647, Math.max(0, deadline - Date.now())));
+          followupWakeTimers.set(ownerIdentity, timer);
+        });
         // Record freshness only when guidance actually downloaded.
         if (refreshAdvisories && result.advisoriesRefreshed) {
           await enqueueOwnerWork(selectionWrites, ownerIdentity, async () => {
@@ -134,7 +145,7 @@ export function useFarmerCare() {
         }
       }
     },
-    [database, isFarmer, ownerIdentity, token],
+    [database, isFarmer, ownerIdentity, token, isSessionCurrent],
   );
 
   return {

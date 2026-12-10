@@ -1,7 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import waiting from './fixtures/farmer-inquiry-followup-waiting.json';
 import answered from './fixtures/farmer-inquiry-followup-answered.json';
 import type { CaneGuardDatabase } from '@/database/database';
+import { farmerInquiries } from '@/database/schema';
 import { fetchFarmerInquiry } from '@/features/farmer-care/api/farmerCareApi';
 import { cacheFarmerFollowups, claimFarmerFollowupResponses, listFarmerFollowups, queueFarmerFollowupResponse, saveFarmerFollowupDraft } from '@/features/farmer-care/data/farmerFollowupRepository';
 import { syncFarmerFollowups } from '@/features/farmer-care/services/syncFarmerFollowups';
@@ -16,6 +20,7 @@ jest.mock('@/features/shared/api/apiClient', () => ({ ...jest.requireActual('@/f
 describe('farmer follow-up send', () => {
   let database: CaneGuardDatabase;
   let native: DatabaseSync;
+  let tempFolder: string | null = null;
   const inquiryId = waiting.data.uuid;
   const roundId = waiting.data.followups[0].uuid;
   beforeEach(async () => {
@@ -27,7 +32,7 @@ describe('farmer follow-up send', () => {
     saveFarmerFollowupDraft(database, FARMER_A, inquiryId, roundId, { body: '', photoUri: 'file:///leaf.jpg' });
     queueFarmerFollowupResponse(database, FARMER_A, inquiryId, roundId);
   });
-  afterEach(() => native.close());
+  afterEach(() => { native.close(); if (tempFolder) rmSync(tempFolder, { recursive: true }); tempFolder = null; });
 
   it('retains its key after a lost acknowledgement and marks sent only after a Laravel response', async () => {
     jest.mocked(apiRequest).mockRejectedValueOnce(new Error('offline'));
@@ -62,6 +67,28 @@ describe('farmer follow-up send', () => {
     expect(request.get('client_uuid')).toBe(original.clientUuid);
   });
 
+  it('reopens SQLite and sends the interrupted response with its original payload and key', async () => {
+    const round = JSON.parse(listFarmerFollowups(database, FARMER_A, inquiryId)[0].roundJson);
+    native.close();
+    tempFolder = mkdtempSync(join(tmpdir(), 'farmer-followup-'));
+    const path = join(tempFolder, 'profile.sqlite');
+    ({ database, native } = openFarmerTestDatabase(path));
+    cacheFarmerFollowups(database, FARMER_A, inquiryId, [round]);
+    saveFarmerFollowupDraft(database, FARMER_A, inquiryId, roundId, { body: 'The leaf is dry', photoUri: 'file:///leaf.jpg' });
+    queueFarmerFollowupResponse(database, FARMER_A, inquiryId, roundId);
+    const original = listFarmerFollowups(database, FARMER_A, inquiryId)[0];
+    claimFarmerFollowupResponses(database, FARMER_A, '2026-12-10T01:00:00Z', '');
+    native.close();
+    ({ database, native } = openFarmerTestDatabase(path, false));
+    jest.mocked(apiRequest).mockResolvedValueOnce(answered);
+    await syncFarmerFollowups(database, FARMER_A, 'token', Date.parse('2026-12-10T01:00:01Z'), () => true);
+    const form = jest.mocked(apiRequest).mock.calls.at(-1)?.[1]?.body as FormData;
+    expect(form.get('client_uuid')).toBe(original.clientUuid);
+    expect(form.get('body')).toBe('The leaf is dry');
+    expect(form.getAll('photo')).toHaveLength(1);
+    expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0].sendState).toBe('sent');
+  });
+
   it('does not reclaim an in-flight photo when another refresh starts later', async () => {
     let acknowledge!: (value: typeof answered) => void;
     jest.mocked(apiRequest).mockImplementationOnce(() => new Promise((resolve) => { acknowledge = resolve; }));
@@ -81,6 +108,44 @@ describe('farmer follow-up send', () => {
     const calls = jest.mocked(apiRequest).mock.calls.length;
     await syncFarmerFollowups(database, FARMER_A, 'token', Date.parse('2026-12-10T01:01:00Z'), () => true);
     expect(jest.mocked(apiRequest)).toHaveBeenCalledTimes(calls);
+  });
+
+  it('does not start a photo upload after the originating session ends', async () => {
+    const calls = jest.mocked(apiRequest).mock.calls.length;
+    await syncFarmerFollowups(database, FARMER_A, 'token', Date.parse('2026-12-10T01:00:00Z'), () => true, () => false);
+    expect(jest.mocked(apiRequest)).toHaveBeenCalledTimes(calls);
+    expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0].sendState).toBe('pending');
+  });
+
+  it('does not apply an acknowledgement after its session ends', async () => {
+    let resolve!: (value: typeof answered) => void;
+    let activeSession = true;
+    jest.mocked(apiRequest).mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    const pending = syncFarmerFollowups(database, FARMER_A, 'token', Date.parse('2026-12-10T01:00:00Z'), () => true, () => activeSession);
+    activeSession = false;
+    resolve(answered);
+    await pending;
+    expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0].sendState).toBe('sending');
+  });
+
+  it('does not send an unattempted response after the parent inquiry closes', async () => {
+    database.insert(farmerInquiries).values({ id: inquiryId, ownerIdentity: FARMER_A, scanRecordId: '', scanChainId: '', barangay: '', remoteId: inquiryId, remoteStatus: 'replied', syncStatus: 'synced', createdAt: '2026-12-01', updatedAt: '2026-12-01' }).run();
+    const calls = jest.mocked(apiRequest).mock.calls.length;
+    await syncFarmerFollowups(database, FARMER_A, 'token', Date.parse('2026-12-10T01:00:00Z'), () => true);
+    expect(jest.mocked(apiRequest)).toHaveBeenCalledTimes(calls);
+    expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0].sendState).toBe('failed');
+  });
+
+  it('replays the same key after an uncertain attempt even when the inquiry later closes', async () => {
+    jest.mocked(apiRequest).mockRejectedValueOnce(new Error('connection lost'));
+    await syncFarmerFollowups(database, FARMER_A, 'token', Date.parse('2026-12-10T01:00:00Z'), () => true);
+    const key = listFarmerFollowups(database, FARMER_A, inquiryId)[0].clientUuid;
+    database.insert(farmerInquiries).values({ id: inquiryId, ownerIdentity: FARMER_A, scanRecordId: '', scanChainId: '', barangay: '', remoteId: inquiryId, remoteStatus: 'replied', syncStatus: 'synced', createdAt: '2026-12-01', updatedAt: '2026-12-01' }).run();
+    jest.mocked(apiRequest).mockResolvedValueOnce(answered);
+    await syncFarmerFollowups(database, FARMER_A, 'token', Date.parse('2026-12-10T01:01:00Z'), () => true);
+    const form = jest.mocked(apiRequest).mock.calls.at(-1)?.[1]?.body as FormData;
+    expect(form.get('client_uuid')).toBe(key);
+    expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0].sendState).toBe('sent');
   });
 
   it('does not upload a locally known withdrawn round', async () => {

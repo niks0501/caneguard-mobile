@@ -9,10 +9,11 @@ import { Spacing } from '@/constants/theme';
 import { useCaneGuardDatabase } from '@/database/DatabaseProvider';
 import { ClampedText } from '@/components/ui/ClampedText';
 import { useAuth } from '@/features/auth/hooks/useAuth';
-import { listFarmerFollowups, queueFarmerFollowupResponse, saveFarmerFollowupDraft } from '@/features/farmer-care/data/farmerFollowupRepository';
+import { isFarmerFollowupInquiryClosed, listFarmerFollowups, queueFarmerFollowupResponse, saveFarmerFollowupDraft } from '@/features/farmer-care/data/farmerFollowupRepository';
 import { useFarmerCare } from '@/features/farmer-care/hooks/useFarmerCare';
 import { deleteFarmerFollowupPhoto, saveFarmerFollowupPhoto } from '@/features/farmer-care/services/farmerFollowupPhoto';
 import { useTheme } from '@/hooks/use-theme';
+import { releaseLiveScanImage } from '@/features/records/services/liveScanImages';
 import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
 
 export default function FarmerRespondScreen() {
@@ -58,12 +59,14 @@ function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) 
         : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'] });
       if (!access.current || result.canceled || !result.assets[0]) return;
       const uri = await saveFarmerFollowupPhoto(ownerIdentity, result.assets[0].uri);
-      if (!access.current) { deleteFarmerFollowupPhoto(ownerIdentity, uri); return; }
-      if (!save(bodyRef.current, uri)) { deleteFarmerFollowupPhoto(ownerIdentity, uri); setError(true); return; }
-      deleteFarmerFollowupPhoto(ownerIdentity, photoRef.current);
-      photoRef.current = uri;
-      setPhoto(uri);
-      setError(false);
+      try {
+        if (!access.current) { deleteFarmerFollowupPhoto(ownerIdentity, uri); return; }
+        if (!save(bodyRef.current, uri)) { deleteFarmerFollowupPhoto(ownerIdentity, uri); setError(true); return; }
+        deleteFarmerFollowupPhoto(ownerIdentity, photoRef.current);
+        photoRef.current = uri;
+        setPhoto(uri);
+        setError(false);
+      } finally { releaseLiveScanImage(uri); }
     } catch { if (access.current) setError(true); } finally { if (access.current) setBusy(false); }
   };
   const remove = () => {
@@ -84,7 +87,7 @@ function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) 
     prompt = round?.prompt ?? '';
     waiting = round?.state === 'waiting';
   } catch { /* Ignore corrupt cached text. */ }
-  const editable = row?.sendState === 'draft' && waiting;
+  const editable = row?.sendState === 'draft' && waiting && Boolean(ownerIdentity && !isFarmerFollowupInquiryClosed(database, ownerIdentity, inquiryId));
   return <SheetScreen title={copy.respond} cancelLabel={copy.cancel} onCancel={() => router.back()} onSubmit={send}
     submitLabel={copy.send} submitLoadingLabel={copy.send} submitLoading={busy} submitDisabled={!editable || busy || (!body.trim() && !photo)} errorMessage={error ? copy.saveFailed : null}>
     <View style={{ gap: Spacing.md }}>

@@ -8,7 +8,7 @@ import { claimFarmerFollowupResponses, recoverFarmerFollowupClaims, settleFarmer
 import { ApiHttpError } from '@/features/shared/api/apiClient';
 import { deleteFarmerFollowupPhoto, isFarmerFollowupPhotoUri } from '@/features/farmer-care/services/farmerFollowupPhoto';
 import { inquiryReadIsCurrent } from '@/features/farmer-care/services/inquiryReadGeneration';
-import { farmerInquiryIsHeld, holdFarmerInquiryUntil } from '@/features/farmer-care/services/inquirySyncHold';
+import { farmerInquiryIsHeld, holdFarmerInquiryUntil, inquiryHoldsUntilMs } from '@/features/farmer-care/services/inquirySyncHold';
 
 // One worker per database and owner: on process restart there is no live owner of a stored claim.
 const active = new WeakMap<CaneGuardDatabase, Set<string>>();
@@ -17,12 +17,16 @@ const active = new WeakMap<CaneGuardDatabase, Set<string>>();
 export async function syncFarmerFollowups(
   database: CaneGuardDatabase, owner: string, token: string, nowMs: number,
   imageExists: (uri: string) => boolean = (uri) => isFarmerFollowupPhotoUri(owner, uri) && new File(uri).exists,
+  sessionIsCurrent: () => boolean = () => true,
+  onHold?: (deadline: number) => void,
 ): Promise<void> {
   let owners = active.get(database);
   if (!owners) { owners = new Set(); active.set(database, owners); }
-  if (owners.has(owner) || farmerInquiryIsHeld(owner, nowMs)) return;
+  if (!sessionIsCurrent() || owners.has(owner)) return;
+  if (farmerInquiryIsHeld(owner, nowMs)) { onHold?.(inquiryHoldsUntilMs.get(owner)!); return; }
   owners.add(owner);
-  const isCurrent = inquiryReadIsCurrent(database, owner);
+  const isReadCurrent = inquiryReadIsCurrent(database, owner);
+  const isCurrent = () => sessionIsCurrent() && isReadCurrent();
   const startedAt = Date.now();
   try {
     if (!isCurrent()) return;
@@ -40,6 +44,7 @@ export async function syncFarmerFollowups(
         }
       }
       try {
+        if (!isCurrent()) return;
         const remote = await submitFarmerFollowupAnswer(row.inquiryId, row.roundId, {
           clientUuid: row.clientUuid, body: row.body, imageUri: row.photoUri,
         }, token);
@@ -67,7 +72,10 @@ export async function syncFarmerFollowups(
         const permanent = status === 403 || status === 404 || status === 409;
         settleFarmerFollowupResponse(database, owner, row, attempt, permanent ? 'failed' : 'pending', permanent ? String(status) : null);
         if (!permanent) {
-          if (error instanceof ApiHttpError && error.retryAfterMs) holdFarmerInquiryUntil(owner, nowMs + Math.max(0, Date.now() - startedAt) + error.retryAfterMs);
+          if (error instanceof ApiHttpError && error.retryAfterMs) {
+            holdFarmerInquiryUntil(owner, nowMs + Math.max(0, Date.now() - startedAt) + error.retryAfterMs);
+            onHold?.(inquiryHoldsUntilMs.get(owner)!);
+          }
           return;
         }
       }

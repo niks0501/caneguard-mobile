@@ -3,7 +3,7 @@ import { randomUUID } from 'expo-crypto';
 
 import type { CaneGuardDatabase } from '@/database/database';
 import { requireOwnerIdentity } from '@/database/ownerIdentity';
-import { farmerFollowupResponses } from '@/database/schema';
+import { farmerFollowupResponses, farmerInquiries } from '@/database/schema';
 import type { FarmerInquiryFollowup } from '@/features/farmer-care/domain/farmerCareTypes';
 import { emitSyncRecordsChanged } from '@/features/sync/services/syncEvents';
 
@@ -50,13 +50,21 @@ export function listFarmerFollowups(database: CaneGuardDatabase, ownerIdentity: 
   return rows.sort((a, b) => number(a) - number(b));
 }
 
+/** A cached final reply closes the inquiry even when its list omits round details. */
+export function isFarmerFollowupInquiryClosed(database: Pick<CaneGuardDatabase, 'select'>, ownerIdentity: string, inquiryId: string): boolean {
+  return database.select({ status: farmerInquiries.remoteStatus }).from(farmerInquiries).where(and(
+    eq(farmerInquiries.ownerIdentity, requireOwnerIdentity(ownerIdentity)), eq(farmerInquiries.remoteId, inquiryId),
+    eq(farmerInquiries.remoteStatus, 'replied'),
+  )).all().length > 0;
+}
+
 /** Draft edits cannot change a payload once Send has committed it to the outbox. */
 export function saveFarmerFollowupDraft(
   database: CaneGuardDatabase, ownerIdentity: string, inquiryId: string, roundId: string,
   input: { body: string; photoUri: string | null },
 ): boolean {
   const current = listFarmerFollowups(database, ownerIdentity, inquiryId).find((item) => item.roundId === roundId);
-  if (!current || !isWaiting(current)) return false;
+  if (!current || !isWaiting(current) || isFarmerFollowupInquiryClosed(database, ownerIdentity, inquiryId)) return false;
   const changed = database.update(farmerFollowupResponses).set({
     body: input.body, photoUri: input.photoUri, updatedAt: new Date().toISOString(),
   }).where(and(
@@ -76,7 +84,7 @@ export function queueFarmerFollowupResponse(
   database: CaneGuardDatabase, ownerIdentity: string, inquiryId: string, roundId: string,
 ): boolean {
   const row = listFarmerFollowups(database, ownerIdentity, inquiryId).find((item) => item.roundId === roundId);
-  if (!row || (!row.body.trim() && !row.photoUri) || row.body.length > 500) return false;
+  if (!row || (!row.body.trim() && !row.photoUri) || row.body.length > 500 || isFarmerFollowupInquiryClosed(database, ownerIdentity, inquiryId)) return false;
   let round: FarmerInquiryFollowup;
   try { round = JSON.parse(row.roundJson) as FarmerInquiryFollowup; } catch { return false; }
   if (round.state !== 'waiting') return false;
@@ -93,7 +101,7 @@ export function queueFarmerFollowupResponse(
 
 /** A process-local sync lock ensures no live attempt owns these claims at recovery. */
 export function recoverFarmerFollowupClaims(database: CaneGuardDatabase, ownerIdentity: string): void {
-  database.update(farmerFollowupResponses).set({ sendState: 'pending', attemptedAt: null }).where(and(
+  database.update(farmerFollowupResponses).set({ sendState: 'pending' }).where(and(
     eq(farmerFollowupResponses.ownerIdentity, requireOwnerIdentity(ownerIdentity)),
     eq(farmerFollowupResponses.sendState, 'sending'),
   )).run();
@@ -109,7 +117,7 @@ export function claimFarmerFollowupResponses(database: CaneGuardDatabase, ownerI
     for (const row of rows) {
       let state: FarmerInquiryFollowup['state'];
       try { state = (JSON.parse(row.roundJson) as FarmerInquiryFollowup).state; } catch { state = 'withdrawn'; }
-      if (state === 'withdrawn') {
+      if ((state !== 'waiting' || isFarmerFollowupInquiryClosed(tx, owner, row.inquiryId)) && !row.attemptedAt) {
         tx.update(farmerFollowupResponses).set({ sendState: 'failed', errorCode: 'WITHDRAWN' }).where(and(
           eq(farmerFollowupResponses.ownerIdentity, owner), eq(farmerFollowupResponses.inquiryId, row.inquiryId),
           eq(farmerFollowupResponses.roundId, row.roundId), eq(farmerFollowupResponses.sendState, 'pending'),
@@ -132,7 +140,7 @@ export function settleFarmerFollowupResponse(
   database: CaneGuardDatabase, ownerIdentity: string, row: ResponseRow, attemptedAt: string,
   state: 'sent' | 'pending' | 'failed' | 'draft', errorCode: string | null,
 ): boolean {
-  const changed = database.update(farmerFollowupResponses).set({ sendState: state, errorCode, ...(state === 'draft' ? { clientUuid: randomUUID() } : {}), updatedAt: new Date().toISOString() }).where(and(
+  const changed = database.update(farmerFollowupResponses).set({ sendState: state, errorCode, ...(state === 'draft' ? { clientUuid: randomUUID(), attemptedAt: null } : {}), updatedAt: new Date().toISOString() }).where(and(
     eq(farmerFollowupResponses.ownerIdentity, requireOwnerIdentity(ownerIdentity)),
     eq(farmerFollowupResponses.inquiryId, row.inquiryId), eq(farmerFollowupResponses.roundId, row.roundId),
     eq(farmerFollowupResponses.sendState, 'sending'), eq(farmerFollowupResponses.attemptedAt, attemptedAt),

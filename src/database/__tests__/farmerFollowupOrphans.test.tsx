@@ -1,0 +1,41 @@
+import { purgeExpiredLocalData } from '@/database/localDataLifecycle';
+import { farmerFollowupResponses } from '@/database/schema';
+import { holdLiveScanImage, releaseLiveScanImage } from '@/features/records/services/liveScanImages';
+import { FARMER_A, openFarmerTestDatabase } from '../../../test/farmerCareTestDatabase';
+
+const mockFiles = new Set<string>();
+jest.mock('expo-file-system', () => {
+  const join = (parts: (string | { uri: string })[]) => parts.map((part) => typeof part === 'string' ? part : part.uri).map((part) => part.replace(/\/$/, '')).join('/');
+  class File {
+    uri: string;
+    constructor(...parts: (string | { uri: string })[]) { this.uri = join(parts); }
+    get exists() { return mockFiles.has(this.uri); }
+    delete() { mockFiles.delete(this.uri); }
+  }
+  class Directory {
+    uri: string;
+    constructor(...parts: (string | { uri: string })[]) { this.uri = `${join(parts)}/`; }
+    get exists() { return [...mockFiles].some((uri) => uri.startsWith(this.uri)); }
+    list() { return [...mockFiles].filter((uri) => uri.startsWith(this.uri)).map((uri) => new File(uri)); }
+  }
+  return { Directory, File, Paths: { document: { uri: 'file:///documents' } } };
+});
+
+// CAW-138: cleanup retains unsent and active picker photos but removes private orphans.
+it('sweeps an orphan while keeping retained and active follow-up photos', async () => {
+  const { database, native } = openFarmerTestDatabase();
+  const prefix = `file:///documents/caneguard/followup-photos/${FARMER_A}/`;
+  const retained = `${prefix}a66e3cc9-6c21-4c66-98e2-f63eb0b2ff17.jpg`;
+  const orphan = `${prefix}51214146-7439-48e0-aef4-d0e003f194b4.jpg`;
+  const active = `${prefix}41576d8a-3d6a-49f5-8d04-0b2971757ea6.jpg`;
+  try {
+    mockFiles.clear();
+    [retained, orphan, active].forEach((uri) => mockFiles.add(uri));
+    holdLiveScanImage(active);
+    database.insert(farmerFollowupResponses).values({ ownerIdentity: FARMER_A, inquiryId: 'inquiry', roundId: 'round', roundJson: '{}', clientUuid: 'key', sendState: 'draft', photoUri: retained, updatedAt: '2026-01-01' }).run();
+    await purgeExpiredLocalData(database, FARMER_A, new Date('2026-12-10T00:00:00.000Z'));
+    expect(mockFiles.has(retained)).toBe(true);
+    expect(mockFiles.has(active)).toBe(true);
+    expect(mockFiles.has(orphan)).toBe(false);
+  } finally { releaseLiveScanImage(active); native.close(); mockFiles.clear(); }
+});

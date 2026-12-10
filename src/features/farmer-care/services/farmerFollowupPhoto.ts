@@ -3,6 +3,7 @@ import { randomUUID } from 'expo-crypto';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 
 import { requireOwnerIdentity } from '@/database/ownerIdentity';
+import { holdLiveScanImage, releaseLiveScanImage } from '@/features/records/services/liveScanImages';
 
 function directory(owner: string): Directory {
   return new Directory(Paths.document, 'caneguard', 'followup-photos', requireOwnerIdentity(owner));
@@ -14,11 +15,13 @@ export async function saveFarmerFollowupPhoto(owner: string, sourceUri: string):
   const folder = directory(owner);
   folder.create({ intermediates: true, idempotent: true });
   const destination = new File(folder, `${randomUUID()}.jpg`);
+  holdLiveScanImage(destination.uri);
   try {
     await new File(resized.uri).copy(destination);
     if (!destination.exists || !destination.size || destination.size > 5 * 1024 * 1024) throw new Error('Photo is too large.');
     return destination.uri;
   } catch (error) {
+    releaseLiveScanImage(destination.uri);
     if (destination.exists) destination.delete();
     throw error;
   } finally {
@@ -38,9 +41,16 @@ export function clearFarmerFollowupPhotos(owner: string): void {
 }
 
 export function isFarmerFollowupPhotoUri(owner: string, uri: string): boolean {
-  const prefix = `${directory(owner).uri}/`;
+  const prefix = `${directory(owner).uri.replace(/\/+$/, '')}/`;
   const name = uri.startsWith(prefix) ? uri.slice(prefix.length) : '';
   return /^[0-9a-f-]{36}\.jpg$/i.test(name);
+}
+
+export function listFarmerFollowupPhotoUris(owner: string): string[] {
+  const folder = directory(owner);
+  if (!folder.exists) return [];
+  return folder.list().filter((entry): entry is File => entry instanceof File)
+    .map((entry) => entry.uri).filter((uri) => isFarmerFollowupPhotoUri(owner, uri));
 }
 
 /** Only delete a direct child of this account's dedicated photo directory. */

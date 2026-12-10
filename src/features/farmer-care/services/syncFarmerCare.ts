@@ -448,7 +448,12 @@ async function refreshRemoteState(
   );
   try {
     const remote = new Map((await api.fetchInquiries(token)).map((row) => [row.remoteId, row]));
-    const missing = [...openIds].filter((uuid) => !remote.has(uuid));
+    // List responses can omit round detail, including changed or new asks.
+    // Rotate the bounded detail reads rather than treating an omitted array as unchanged.
+    const missing = [...new Set([...openIds, ...remote.keys()])].filter((uuid) => {
+      const summary = remote.get(uuid);
+      return !summary || (summary.status !== 'replied' && summary.followups === undefined);
+    });
     if (missing.length > 0) {
       const offset = (missingInquiryOffsets.get(ownerIdentity) ?? 0) % missing.length;
       const count = Math.min(MAX_INQUIRY_DETAIL_READS, missing.length);

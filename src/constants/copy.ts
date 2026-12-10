@@ -1419,7 +1419,7 @@ export type FarmerCopyBlock = {
   };
   care: {
     requests: { title: string; empty: string; loading: string; unavailable: string; retry: string; open: string; back: string };
-    followup: { respond: string; answer: string; camera: string; gallery: string; remove: string; send: string; cancel: string; queued: string; sent: string; failed: string; saveFailed: string; missingInfo: string; missingPhoto: string; withdrawn: string; rejected: string; roundLabel: string; photoLabel: string; requestedInformation: string; requestedPhoto: string; requestedBoth: string };
+    followup: { respond: string; answer: string; camera: string; gallery: string; remove: string; send: string; cancel: string; queued: string; sent: string; failed: string; saveFailed: string; missingInfo: string; missingPhoto: string; withdrawn: string; rejected: string; unsentResponse: string; roundLabel: string; photoLabel: string; requestedInformation: string; requestedPhoto: string; requestedBoth: string };
     ask: {
       action: string;
       actionHint: string;
@@ -2180,7 +2180,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
     },
     care: {
       requests: { title: 'Your requests', empty: 'You have no requests yet.', loading: 'Loading request', unavailable: 'This request is not available. Check your connection and try again.', retry: 'Try again', open: 'View request', back: 'All requests' },
-      followup: { respond: 'Respond', answer: 'Your response', camera: 'Take photo', gallery: 'Choose photo', remove: 'Remove photo', send: 'Send', cancel: 'Close', queued: 'Waiting to send', sent: 'Sent to the office', failed: 'This response could not be sent. The request may have changed.', saveFailed: 'Could not save your response. Try again.', missingInfo: 'Information not provided', missingPhoto: 'Photo not provided', withdrawn: 'The office withdrew this request.', rejected: 'The photo or response could not be accepted. Change it and send again.', roundLabel: 'Follow-up round', photoLabel: 'Follow-up photo', requestedInformation: 'Information requested', requestedPhoto: 'Photo requested', requestedBoth: 'Information and photo requested'  },
+      followup: { respond: 'Respond', answer: 'Your response', camera: 'Take photo', gallery: 'Choose photo', remove: 'Remove photo', send: 'Send', cancel: 'Close', queued: 'Waiting to send', sent: 'Sent to the office', failed: 'This response could not be sent. The request may have changed.', saveFailed: 'Could not save your response. Try again.', missingInfo: 'Information not provided', missingPhoto: 'Photo not provided', withdrawn: 'The office withdrew this request.', rejected: 'The photo or response could not be accepted. Change it and send again.', unsentResponse: 'Your unsent response', roundLabel: 'Follow-up round', photoLabel: 'Follow-up photo', requestedInformation: 'Information requested', requestedPhoto: 'Photo requested', requestedBoth: 'Information and photo requested'  },
       ask: {
         action: 'Ask the office to look',
         actionHint: 'Optional. Your scan stays on your phone until you ask.',
@@ -2951,7 +2951,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
     },
     care: {
       requests: { title: 'Mga hiling mo', empty: 'Wala ka pang hiling.', loading: 'Kinukuha ang hiling', unavailable: 'Hindi available ang hiling na ito. Suriin ang koneksyon at subukan muli.', retry: 'Subukan muli', open: 'Tingnan ang hiling', back: 'Lahat ng hiling' },
-      followup: { respond: 'Sumagot', answer: 'Sagot mo', camera: 'Kumuha ng larawan', gallery: 'Pumili ng larawan', remove: 'Alisin ang larawan', send: 'Ipadala', cancel: 'Isara', queued: 'Naghihintay na maipadala', sent: 'Naipadala sa opisina', failed: 'Hindi naipadala ang sagot. Maaaring nagbago ang hiling.', saveFailed: 'Hindi na-save ang sagot. Subukan muli.', missingInfo: 'Walang ibinigay na impormasyon', missingPhoto: 'Walang ibinigay na larawan', withdrawn: 'Binawi ng opisina ang hiling na ito.', rejected: 'Hindi tinanggap ang larawan o sagot. Baguhin ito at ipadala muli.', roundLabel: 'Yugto ng follow-up', photoLabel: 'Larawang ipinadala', requestedInformation: 'Impormasyon ang hinihingi', requestedPhoto: 'Larawan ang hinihingi', requestedBoth: 'Impormasyon at larawan ang hinihingi'  },
+      followup: { respond: 'Sumagot', answer: 'Sagot mo', camera: 'Kumuha ng larawan', gallery: 'Pumili ng larawan', remove: 'Alisin ang larawan', send: 'Ipadala', cancel: 'Isara', queued: 'Naghihintay na maipadala', sent: 'Naipadala sa opisina', failed: 'Hindi naipadala ang sagot. Maaaring nagbago ang hiling.', saveFailed: 'Hindi na-save ang sagot. Subukan muli.', missingInfo: 'Walang ibinigay na impormasyon', missingPhoto: 'Walang ibinigay na larawan', withdrawn: 'Binawi ng opisina ang hiling na ito.', rejected: 'Hindi tinanggap ang larawan o sagot. Baguhin ito at ipadala muli.', unsentResponse: 'Hindi mo pa naipadalang sagot', roundLabel: 'Yugto ng follow-up', photoLabel: 'Larawang ipinadala', requestedInformation: 'Impormasyon ang hinihingi', requestedPhoto: 'Larawan ang hinihingi', requestedBoth: 'Impormasyon at larawan ang hinihingi'  },
       ask: {
         action: 'Humingi ng tulong sa opisina',
         actionHint: 'Opsyonal. Nasa telepono mo lang ang scan hangga\u2019t hindi ka humihingi ng tulong.',

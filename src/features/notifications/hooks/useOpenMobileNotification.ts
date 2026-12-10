@@ -4,7 +4,7 @@ import { useCallback, useRef } from 'react';
 import { useToast } from '@/components/ui/Toast';
 import { OFFICE_UPDATE_NOT_ON_PHONE, OFFICE_UPDATE_STILL_OPENING } from '@/constants/copy';
 import type { MobileNotification } from '@/features/notifications/domain/notificationTypes';
-import { farmerInquiryRoute } from '@/features/notifications/domain/farmerInquiryRoute';
+import { farmerInquiryRoute, isFarmerInquiryEvent } from '@/features/notifications/domain/farmerInquiryRoute';
 import {
   farmerAdviceRoute,
   notificationDestinationRoute,
@@ -46,7 +46,7 @@ export function useOpenMobileNotification({
   return useCallback(
     async (notification: MobileNotification) => {
       if (audience === 'farmer') {
-        const route = notification.eventType === 'farmer_inquiry_reply'
+        const route = isFarmerInquiryEvent(notification.eventType)
           ? farmerInquiryRoute(notification)
           : farmerAdviceRoute(notification.id);
         if (!route) {

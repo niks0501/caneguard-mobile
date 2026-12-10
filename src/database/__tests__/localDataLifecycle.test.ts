@@ -164,6 +164,7 @@ const MIGRATIONS = [
   '0049_cane_truckload_cross_check.sql',
   '0048_farmer_link_legacy_marker.sql',
   '0055_farmer_inquiry_photo_refusal.sql',
+  '0056_farmer_followup_responses.sql',
 ] as const;
 
 function readMigration(filename: string): string {

@@ -130,6 +130,7 @@ export function AppNavigator() {
           <Stack.Screen name="notification-details" />
           <Stack.Screen name="farmer-advice" />
           <Stack.Screen name="farmer-requests" />
+          <Stack.Screen name="farmer-respond" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.85, 1], sheetGrabberVisible: true }} />
           <Stack.Screen name="notifications" />
           <Stack.Screen name="settings" />
           <Stack.Screen name="notification-settings" />

@@ -15,6 +15,7 @@ export function notificationReason(
   audience: NotificationAudience,
   copy: WhyCopy,
 ): string {
+  if (notification.eventType === 'farmer_inquiry_followup') return copy.inquiryFollowup[audience];
   const entry = Object.hasOwn(copy.reasons, notification.eventType)
     ? copy.reasons[notification.eventType]
     : null;

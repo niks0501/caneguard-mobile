@@ -1037,6 +1037,7 @@ export type FarmerCopyBlock = {
       settingsLabel: string;
       thisCase: string;
       fallback: { farmer: string; inspector: string };
+      inquiryFollowup: { farmer: string; inspector: string };
       reasons: Record<string, { inspector: string; farmer?: string }>;
     };
     /** The quiet "Updated 5m ago" line above the inbox. */
@@ -1418,6 +1419,7 @@ export type FarmerCopyBlock = {
   };
   care: {
     requests: { title: string; empty: string; loading: string; unavailable: string; retry: string; open: string; back: string };
+    followup: { respond: string; answer: string; camera: string; gallery: string; remove: string; send: string; cancel: string; queued: string; sent: string; failed: string; saveFailed: string; missingInfo: string; missingPhoto: string; withdrawn: string; photoLabel: string; requestedInformation: string; requestedPhoto: string; requestedBoth: string };
     ask: {
       action: string;
       actionHint: string;
@@ -1575,6 +1577,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         item: 'Why am I seeing this?', itemLabel: 'Why am I seeing this update?',
         title: 'Why you got this', settings: 'Notification settings', settingsLabel: 'Open notification settings',
         thisCase: 'this case',
+        inquiryFollowup: { farmer: 'The office asked for more information about your request.', inspector: 'The office asked for more information.' },
         fallback: {
           inspector: "You got this because it's about a case you're linked to.",
           farmer: "The office sent this about a case you're linked to as the farmer.",
@@ -2177,6 +2180,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
     },
     care: {
       requests: { title: 'Your requests', empty: 'You have no requests yet.', loading: 'Loading request', unavailable: 'This request is not available. Check your connection and try again.', retry: 'Try again', open: 'View request', back: 'All requests' },
+      followup: { respond: 'Respond', answer: 'Your response', camera: 'Take photo', gallery: 'Choose photo', remove: 'Remove photo', send: 'Send', cancel: 'Close', queued: 'Waiting to send', sent: 'Sent to the office', failed: 'This response could not be sent. The request may have changed.', saveFailed: 'Could not save your response. Try again.', missingInfo: 'Information not provided', missingPhoto: 'Photo not provided', withdrawn: 'The office withdrew this request.', photoLabel: 'Follow-up photo', requestedInformation: 'Information requested', requestedPhoto: 'Photo requested', requestedBoth: 'Information and photo requested'  },
       ask: {
         action: 'Ask the office to look',
         actionHint: 'Optional. Your scan stays on your phone until you ask.',
@@ -2342,6 +2346,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         item: 'Bakit ko ito nakikita?', itemLabel: 'Bakit ko nakikita ang update na ito?',
         title: 'Bakit ito dumating', settings: 'Mga setting ng abiso', settingsLabel: 'Buksan ang mga setting ng abiso',
         thisCase: 'kasong ito',
+        inquiryFollowup: { farmer: 'Humingi ang opisina ng dagdag na impormasyon tungkol sa hiling mo.', inspector: 'Humingi ng dagdag na impormasyon ang opisina.' },
         fallback: {
           inspector: 'Dumating ito dahil tungkol ito sa kasong konektado sa iyo.',
           farmer: 'Ipinadala ito ng opisina tungkol sa kasong konektado sa inyo bilang magsasaka.',
@@ -2946,6 +2951,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
     },
     care: {
       requests: { title: 'Mga hiling mo', empty: 'Wala ka pang hiling.', loading: 'Kinukuha ang hiling', unavailable: 'Hindi available ang hiling na ito. Suriin ang koneksyon at subukan muli.', retry: 'Subukan muli', open: 'Tingnan ang hiling', back: 'Lahat ng hiling' },
+      followup: { respond: 'Sumagot', answer: 'Sagot mo', camera: 'Kumuha ng larawan', gallery: 'Pumili ng larawan', remove: 'Alisin ang larawan', send: 'Ipadala', cancel: 'Isara', queued: 'Naghihintay na maipadala', sent: 'Naipadala sa opisina', failed: 'Hindi naipadala ang sagot. Maaaring nagbago ang hiling.', saveFailed: 'Hindi na-save ang sagot. Subukan muli.', missingInfo: 'Walang ibinigay na impormasyon', missingPhoto: 'Walang ibinigay na larawan', withdrawn: 'Binawi ng opisina ang hiling na ito.', photoLabel: 'Larawang ipinadala', requestedInformation: 'Impormasyon ang hinihingi', requestedPhoto: 'Larawan ang hinihingi', requestedBoth: 'Impormasyon at larawan ang hinihingi'  },
       ask: {
         action: 'Humingi ng tulong sa opisina',
         actionHint: 'Opsyonal. Nasa telepono mo lang ang scan hangga\u2019t hindi ka humihingi ng tulong.',

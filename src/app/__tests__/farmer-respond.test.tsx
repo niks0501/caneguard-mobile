@@ -1,0 +1,39 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { useLocalSearchParams } from 'expo-router';
+import type { DatabaseSync } from 'node:sqlite';
+
+import FarmerRespondScreen from '@/app/farmer-respond';
+import type { CaneGuardDatabase } from '@/database/database';
+import { cacheFarmerFollowups, listFarmerFollowups } from '@/features/farmer-care/data/farmerFollowupRepository';
+import { FARMER_A, openFarmerTestDatabase } from '../../../test/farmerCareTestDatabase';
+
+let mockDatabase: CaneGuardDatabase;
+let native: DatabaseSync;
+const inquiryId = '41576d8a-3d6a-49f5-8d04-0b2971757ea6';
+const roundId = '01a25ba6-448b-70b0-8559-53882346aaa5';
+jest.mock('expo-crypto', () => jest.requireActual('node:crypto'));
+jest.mock('@/database/DatabaseProvider', () => ({ useCaneGuardDatabase: () => mockDatabase }));
+jest.mock('@/providers/LanguagePreferenceProvider', () => ({ useFarmerCopy: () => jest.requireActual('@/constants/copy').FARMER_COPY.en }));
+jest.mock('@/features/farmer-care/hooks/useFarmerCare', () => ({ useFarmerCare: () => ({ ownerIdentity: jest.requireActual('../../../test/farmerCareTestDatabase').FARMER_A, syncNow: jest.fn() }) }));
+jest.mock('expo-image-picker', () => ({ launchImageLibraryAsync: jest.fn(async () => ({ canceled: false, assets: [{ uri: 'file:///picker/leaf.jpg' }] })), launchCameraAsync: jest.fn() }));
+jest.mock('@/features/farmer-care/services/farmerFollowupPhoto', () => ({ saveFarmerFollowupPhoto: jest.fn(async () => 'file:///managed/leaf.jpg'), deleteFarmerFollowupPhoto: jest.fn() }));
+
+beforeEach(() => {
+  ({ database: mockDatabase, native } = openFarmerTestDatabase());
+  (useLocalSearchParams as jest.Mock).mockReturnValue({ inquiryId, roundId });
+  cacheFarmerFollowups(mockDatabase, FARMER_A, inquiryId, [{ id: roundId, round: 1, requested: 'both', prompt: 'Show the underside of the leaf.', state: 'waiting', createdAt: null, answeredAt: null, withdrawnAt: null, answer: null, missingInformation: false, missingPhoto: false, hasPhoto: false }]);
+});
+afterEach(() => native.close());
+
+// CAW-138: a farmer can save a draft with text and one photo, then explicitly queue both.
+it('saves the response and selected photo in the same queued round', async () => {
+  await render(<FarmerRespondScreen />);
+  expect(screen.getByText('Show the underside of the leaf.')).toBeOnTheScreen();
+  await fireEvent.changeText(screen.getByLabelText('Your response'), 'The spots appeared last week.');
+  await fireEvent.press(screen.getByText('Choose photo'));
+  await waitFor(() => expect(screen.getByText('Remove photo')).toBeOnTheScreen());
+  await fireEvent.press(screen.getByText('Send'));
+  expect(listFarmerFollowups(mockDatabase, FARMER_A, inquiryId)[0]).toMatchObject({
+    body: 'The spots appeared last week.', photoUri: 'file:///managed/leaf.jpg', sendState: 'pending',
+  });
+});

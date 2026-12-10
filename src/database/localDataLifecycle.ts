@@ -6,6 +6,7 @@ import { requireOwnerIdentity } from '@/database/ownerIdentity';
 import {
   aerialAnalysisOutbox,
   farmerAdvisories,
+  farmerFollowupResponses,
   farmerInquiries,
   farmerInquiryPhotos,
   fieldReportDetailRequests,
@@ -40,6 +41,7 @@ import {
 import { isLiveScanImage } from '@/features/records/services/liveScanImages';
 import { invalidateMobileNotificationsRefresh } from '@/features/notifications/services/refreshMobileNotifications';
 import { beginInquiryClear, endInquiryClear } from '@/features/farmer-care/services/inquiryReadGeneration';
+import { clearFarmerFollowupPhotos } from '@/features/farmer-care/services/farmerFollowupPhoto';
 import {
   beginAuthorityReviewClear,
   endAuthorityReviewClear,
@@ -127,6 +129,8 @@ function readRemovalPreview(
     .from(farmerInquiries)
     .where(eq(farmerInquiries.ownerIdentity, owner))
     .all();
+  const followupResponses = database.select().from(farmerFollowupResponses)
+    .where(eq(farmerFollowupResponses.ownerIdentity, owner)).all();
   const detailAnswers = database
     .select({ syncStatus: fieldReportDetailResponses.syncStatus })
     .from(fieldReportDetailResponses)
@@ -158,7 +162,8 @@ function readRemovalPreview(
   const unsentVisits = visits.filter((row) => row.syncStatus !== 'synced').length;
   const unsentAerialUploads = aerialUploads.filter((row) => row.syncStatus !== 'synced').length;
   const unsentDetailAnswers = detailAnswers.filter((row) => row.syncStatus !== 'synced').length;
-  const unsentFarmerRequests = farmerRequests.filter((row) => row.syncStatus !== 'synced').length;
+  const unsentFarmerRequests = farmerRequests.filter((row) => row.syncStatus !== 'synced').length +
+    followupResponses.filter((row) => row.sendState !== 'sent' && (row.body.trim() !== '' || row.photoUri !== null)).length;
   const unsentBoundaries = boundaries.filter((row) => row.status !== 'synced').length;
   const reportSyncStatusByScanId = new Map(
     reports.map((row) => [row.scanRecordId, row.syncStatus]),
@@ -171,6 +176,7 @@ function readRemovalPreview(
     visits.some((row) => row.syncStatus === 'syncing') ||
     aerialUploads.some((row) => row.syncStatus === 'syncing') ||
     farmerRequests.some((row) => row.syncStatus === 'syncing') ||
+    followupResponses.some((row) => row.sendState === 'sending') ||
     detailAnswers.some((row) => row.syncStatus === 'syncing') ||
     boundaries.some((row) => row.status === 'syncing');
 
@@ -192,6 +198,7 @@ function readRemovalPreview(
       visits.length +
       aerialUploads.length +
       farmerRequests.length +
+      followupResponses.length +
       farmerGuidance.length +
       boundaries.length +
       scans.length +
@@ -319,6 +326,10 @@ export async function clearLocalDataForOwner(
           .where(eq(aerialAnalysisOutbox.ownerIdentity, owner))
           .run().changes;
         deletedRows += transaction
+          .delete(farmerFollowupResponses)
+          .where(eq(farmerFollowupResponses.ownerIdentity, owner))
+          .run().changes;
+        deletedRows += transaction
           .delete(farmerInquiryPhotos)
           .where(eq(farmerInquiryPhotos.ownerIdentity, owner))
           .run().changes;
@@ -379,7 +390,12 @@ export async function clearLocalDataForOwner(
     clearOwnerMobileDataStore(database, owner);
     resetAdvisoryRefreshClock();
     const homeBarangayError = await clearOwnerHomeBarangay(owner);
+    let followupPhotoError: StorageError | null = null;
+    try { clearFarmerFollowupPhotos(owner); } catch (error) {
+      followupPhotoError = toStorageError(error, 'DELETE_FAILED', 'Clearing response photos failed.');
+    }
     const imageCleanupErrors = [
+      ...(followupPhotoError ? [followupPhotoError] : []),
       ...(homeBarangayError ? [homeBarangayError] : []),
       ...cleanupImages(targets, owner),
       ...sweepOrphanedOwnerImages(database, owner),

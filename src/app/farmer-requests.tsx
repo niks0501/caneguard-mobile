@@ -12,6 +12,7 @@ import { FarmerGraceSignInButton } from '@/features/auth/components/FarmerGraceS
 import { fetchFarmerInquiries, fetchFarmerInquiry } from '@/features/farmer-care/api/farmerCareApi';
 import { inquiryReadIsCurrent } from '@/features/farmer-care/services/inquiryReadGeneration';
 import { FarmerInquiryTracker } from '@/features/farmer-care/components/FarmerInquiryTracker';
+import { FarmerFollowupHistory } from '@/features/farmer-care/components/FarmerFollowupHistory';
 import { cacheRemoteFarmerInquiry } from '@/features/farmer-care/data/farmerCareRepository';
 import { useFarmerCare } from '@/features/farmer-care/hooks/useFarmerCare';
 import { inquiryStage, isFarmerConcern } from '@/features/farmer-care/domain/farmerCareTypes';
@@ -69,6 +70,7 @@ export default function FarmerRequestsScreen() {
                 {!loading ? <AppButton onPress={() => setAttempt((value) => value + 1)}>{copy.care.requests.retry}</AppButton> : null}
               </View>
             )}
+            {inquiry?.remoteId && ownerIdentity ? <FarmerFollowupHistory owner={ownerIdentity} inquiryId={inquiry.remoteId} /> : null}
             {inquiry && failed ? <View style={styles.state}><Text style={{ color: theme.text }}>{copy.care.requests.unavailable}</Text><AppButton onPress={() => setAttempt((value) => value + 1)}>{copy.care.requests.retry}</AppButton></View> : null}
             <AppButton variant="secondary" onPress={() => router.setParams({ id: undefined })}>{copy.care.requests.back}</AppButton>
           </>

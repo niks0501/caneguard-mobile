@@ -1,6 +1,6 @@
 import type { CaneGuardDatabase } from '@/database/database';
 import type { MobileNotification } from '@/features/notifications/domain/notificationTypes';
-import { farmerInquiryRoute } from '@/features/notifications/domain/farmerInquiryRoute';
+import { farmerInquiryRoute, isFarmerInquiryEvent } from '@/features/notifications/domain/farmerInquiryRoute';
 import {
   findCachedFieldValidationAssignment,
   findCachedFieldValidationAssignmentForCase,
@@ -47,7 +47,7 @@ export async function resolveNotificationDestination(
 ): Promise<NotificationDestination> {
   // Farmer inquiry destinations come only from the validated owner-scoped inbox action.
   if (options?.audience === 'farmer') {
-    if (notification.eventType === 'farmer_inquiry_reply') {
+    if (isFarmerInquiryEvent(notification.eventType)) {
       const route = farmerInquiryRoute({ eventType: notification.eventType, actions: notification.actions });
       return route ? { kind: 'farmer_inquiry', inquiryId: route.params.id } : { kind: 'unavailable' };
     }

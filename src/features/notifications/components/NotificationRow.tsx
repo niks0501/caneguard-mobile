@@ -9,6 +9,7 @@ import ReanimatedSwipeable, {
 import { Radius, Spacing, Typography } from '@/constants/theme';
 import { NotificationActionSheet } from '@/features/notifications/components/NotificationActionSheet';
 import { primaryNotificationAction } from '@/features/notifications/domain/notificationActions';
+import { isFarmerInquiryEvent } from '@/features/notifications/domain/farmerInquiryRoute';
 import type { NotificationGroup } from '@/features/notifications/domain/notificationGroups';
 import {
   presentationOf,
@@ -117,7 +118,7 @@ export const NotificationRow = memo(function NotificationRow({
   // The stripe flags something still waiting; once read it has done its job.
   const urgent = presentation.priority === 'urgent' && unread;
   const hasDetail = Boolean(notification.content || notification.advisory);
-  const isFarmerInquiry = audience === 'farmer' && notification.eventType === 'farmer_inquiry_reply';
+  const isFarmerInquiry = audience === 'farmer' && isFarmerInquiryEvent(notification.eventType);
   const actionable = isFarmerInquiry
     ? destination?.kind === 'farmer_inquiry'
     : hasDetail || (destination !== undefined && destination.kind !== 'unavailable');

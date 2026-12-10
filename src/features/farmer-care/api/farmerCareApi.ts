@@ -1,6 +1,6 @@
 import { File } from 'expo-file-system';
 
-import { FARMER_AI_LABELS, type FarmerInquiryReply } from '@/features/farmer-care/domain/farmerCareTypes';
+import { FARMER_AI_LABELS, type FarmerInquiryFollowup, type FarmerInquiryReply } from '@/features/farmer-care/domain/farmerCareTypes';
 import type { FarmerAdvisoryItem } from '@/features/farmer-care/data/farmerCareRepository';
 import { ApiTransportError, apiRequest } from '@/features/shared/api/apiClient';
 
@@ -9,6 +9,8 @@ export interface RemoteFarmerInquiry {
   clientUuid: string | null;
   status: string;
   replies: FarmerInquiryReply[];
+  /** Undefined on list responses and older servers. */
+  followups?: FarmerInquiryFollowup[];
   /** Photos the office holds for this request, or null when the response did not list them. */
   photoCount?: number | null;
   barangay?: string;
@@ -104,6 +106,32 @@ export async function submitFarmerInquiryPhoto(
   if (!parsed) {
     throw new ApiTransportError('The photo response did not include the request.');
   }
+  return parsed;
+}
+
+export function buildFarmerFollowupAnswerForm(
+  submission: { clientUuid: string; body: string; imageUri: string | null },
+  createImageFile: (uri: string) => Blob = (uri) => new File(uri) as unknown as Blob,
+): FormData {
+  const form = new FormData();
+  form.append('client_uuid', submission.clientUuid);
+  if (submission.body.trim()) form.append('body', submission.body.trim());
+  if (submission.imageUri) form.append('photo', createImageFile(submission.imageUri));
+  return form;
+}
+
+export async function submitFarmerFollowupAnswer(
+  inquiryId: string,
+  roundId: string,
+  submission: { clientUuid: string; body: string; imageUri: string | null },
+  token: string,
+): Promise<RemoteFarmerInquiry> {
+  const response = await apiRequest<unknown>(
+    `/api/v1/mobile/farmer/inquiries/${encodeURIComponent(inquiryId)}/followups/${encodeURIComponent(roundId)}/answer`,
+    { method: 'POST', body: buildFarmerFollowupAnswerForm(submission), token, timeoutMs: 90_000 },
+  );
+  const parsed = parseInquiry(readData(response));
+  if (!parsed || parsed.remoteId !== inquiryId) throw new ApiTransportError('The answer response did not match the request.');
   return parsed;
 }
 
@@ -236,8 +264,23 @@ function parseInquiry(raw: unknown): RemoteFarmerInquiry | null {
       })
     : [];
   const photoCount = Array.isArray(row.photos) ? row.photos.length : null;
+  const followups = Array.isArray(row.followups) ? row.followups.flatMap((raw): FarmerInquiryFollowup[] => {
+    if (!raw || typeof raw !== 'object') return [];
+    const value = raw as Record<string, unknown>;
+    if (typeof value.uuid !== 'string' || !Number.isInteger(value.round) ||
+      !['information', 'photo', 'both'].includes(str(value.requested)) ||
+      !['waiting', 'answered', 'withdrawn'].includes(str(value.state)) || typeof value.prompt !== 'string') return [];
+    return [{
+      id: value.uuid, round: value.round as number,
+      requested: value.requested as FarmerInquiryFollowup['requested'], prompt: value.prompt,
+      state: value.state as FarmerInquiryFollowup['state'], createdAt: nonBlank(value.created_at),
+      answeredAt: nonBlank(value.answered_at), withdrawnAt: nonBlank(value.withdrawn_at),
+      answer: nonBlank(value.answer), missingInformation: value.missing_information === true,
+      missingPhoto: value.missing_photo === true, hasPhoto: value.photo != null,
+    }];
+  }) : undefined;
   return {
-    remoteId, clientUuid: str(row.client_uuid) || null, status, replies, photoCount,
+    remoteId, clientUuid: str(row.client_uuid) || null, status, replies, photoCount, followups,
     barangay: str(row.barangay), landmark: nonBlank(row.landmark), concern: nonBlank(row.concern),
     createdAt: nonBlank(row.created_at),
   };

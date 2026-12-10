@@ -22,6 +22,7 @@ import {
   resetAdvisoryRefreshClock,
 } from '@/features/farmer-care/services/advisoryRefreshClock';
 import { syncFarmerCare } from '@/features/farmer-care/services/syncFarmerCare';
+import { syncFarmerFollowups } from '@/features/farmer-care/services/syncFarmerFollowups';
 import { net } from '@/features/net/reconnectCoordinator';
 import { NASUGBU_BARANGAYS } from '@/features/reports/referenceData/nasugbuSeed';
 import { ApiHttpError } from '@/features/shared/api/apiClient';
@@ -113,6 +114,7 @@ export function useFarmerCare() {
           setRefreshingAdvisories(true);
         }
         const result = await syncFarmerCare({ database, ownerIdentity, token, refreshAdvisories, canApplyAdvisories });
+        await syncFarmerFollowups(database, ownerIdentity, token, Date.now());
         // Record freshness only when guidance actually downloaded.
         if (refreshAdvisories && result.advisoriesRefreshed) {
           await enqueueOwnerWork(selectionWrites, ownerIdentity, async () => {

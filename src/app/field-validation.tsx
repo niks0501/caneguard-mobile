@@ -1,5 +1,5 @@
 import { LocationAccuracy } from '@/features/reports/components/LocationAccuracy';
-import { beginPickerLaunch, endPickerLaunch } from '@/features/detection/imagePicker/pickerLaunchRecord';
+import { PickerBusyError, beginPickerLaunch, endPickerLaunch } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import { Feather } from '@expo/vector-icons';
 import { Image as ExpoImage } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
@@ -65,9 +65,12 @@ interface ValidationPhotoSelection {
 }
 
 /** Field Validation has no recovery; its launch is recorded so no other flow claims its result. */
-async function trackPickerLaunch<T>(launch: () => Promise<T>): Promise<T> {
+async function trackPickerLaunch<T>(launch: () => Promise<T>): Promise<T | { canceled: true; assets: null }> {
   let token: string | null = null;
-  try { token = await beginPickerLaunch({ flow: 'validation' }); } catch { /* Best effort. */ }
+  try { token = await beginPickerLaunch({ flow: 'validation' }); } catch (error) {
+    // Another picker is open; treat this tap as cancelled rather than orphaning its result.
+    if (error instanceof PickerBusyError) return { canceled: true, assets: null };
+  }
   try { return await launch(); } finally { try { if (token) await endPickerLaunch(token); } catch { /* Best effort. */ } }
 }
 

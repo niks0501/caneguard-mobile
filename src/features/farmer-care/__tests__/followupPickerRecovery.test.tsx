@@ -5,13 +5,15 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { CaneGuardDatabase } from '@/database/database';
 import { cacheFarmerFollowups, listFarmerFollowups, saveFarmerFollowupDraft } from '@/features/farmer-care/data/farmerFollowupRepository';
 import { deleteFarmerFollowupPhoto, saveFarmerFollowupPhoto } from '@/features/farmer-care/services/farmerFollowupPhoto';
-import { hasFollowupPicker, markFollowupPicker, recoverFollowupPicker } from '@/features/farmer-care/services/followupPickerRecovery';
+import { hasFollowupPicker, recoverFollowupPicker } from '@/features/farmer-care/services/followupPickerRecovery';
 import { FARMER_A, openFarmerTestDatabase } from '../../../../test/farmerCareTestDatabase';
 
 jest.mock('expo-crypto', () => jest.requireActual('node:crypto'));
 jest.mock('expo-image-picker', () => ({ getPendingResultAsync: jest.fn() }));
 jest.mock('@/features/farmer-care/services/farmerFollowupPhoto', () => ({ saveFarmerFollowupPhoto: jest.fn(async () => 'file:///managed/leaf.jpg'), deleteFarmerFollowupPhoto: jest.fn() }));
 
+// A launch record left by a process Android killed; no picker is open in this process.
+const leftoverLaunch = (launch: { owner: string; inquiryId: string; roundId: string }) => AsyncStorage.setItem('@caneguard/pending-picker-launch', JSON.stringify({ flow: 'respond', ...launch, token: 'dead-process' }));
 const inquiryId = '41576d8a-3d6a-49f5-8d04-0b2971757ea6';
 const roundId = '01a25ba6-448b-70b0-8559-53882346aaa5';
 let database: CaneGuardDatabase;
@@ -27,7 +29,7 @@ afterEach(() => native.close());
 
 // CAW-143: recover a camera result after Android destroys the activity, on the original draft.
 it('recovers the pending photo into the same owner, inquiry and round without losing text', async () => {
-  await markFollowupPicker({ owner: FARMER_A, inquiryId, roundId });
+  await leftoverLaunch({ owner: FARMER_A, inquiryId, roundId });
   jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue({ canceled: false, assets: [{ uri: 'file:///picker/leaf.jpg', width: 640, height: 480 }] });
   await recoverFollowupPicker(database, FARMER_A, () => true);
   expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0]).toMatchObject({ body: 'The leaf has spots.', photoUri: 'file:///managed/leaf.jpg', sendState: 'draft' });
@@ -36,7 +38,7 @@ it('recovers the pending photo into the same owner, inquiry and round without lo
 
 // CAW-138: a private attachment must never cross an account boundary.
 it('does not attach an interrupted photo to a different account', async () => {
-  await markFollowupPicker({ owner: 'another-owner', inquiryId, roundId });
+  await leftoverLaunch({ owner: 'another-owner', inquiryId, roundId });
   jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue({ canceled: false, assets: [{ uri: 'file:///picker/leaf.jpg', width: 640, height: 480 }] });
   await recoverFollowupPicker(database, FARMER_A, () => true);
   expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0].photoUri).toBeNull();
@@ -45,7 +47,7 @@ it('does not attach an interrupted photo to a different account', async () => {
 
 // CAW-138: session changes while copying cannot attach a private photo.
 it('removes the copied photo if the session changes before the draft write', async () => {
-  await markFollowupPicker({ owner: FARMER_A, inquiryId, roundId });
+  await leftoverLaunch({ owner: FARMER_A, inquiryId, roundId });
   jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue({ canceled: false, assets: [{ uri: 'file:///picker/leaf.jpg', width: 640, height: 480 }] });
   let current = true;
   jest.mocked(saveFarmerFollowupPhoto).mockImplementationOnce(async () => { current = false; return 'file:///managed/leaf.jpg'; });

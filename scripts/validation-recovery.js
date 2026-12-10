@@ -30,6 +30,24 @@ function assertOwnedStateDirectory(stateDir, parent) {
   }
 }
 
+/** The recovery command, and the shells and package runner above it, name the session in their own arguments. */
+function ownProcessChain(pid = process.pid) {
+  const chain = new Set();
+  let current = pid;
+  while (Number.isInteger(current) && current > 1 && !chain.has(current)) {
+    chain.add(current);
+    try {
+      const stat = fs.readFileSync(`/proc/${current}/stat`, 'utf8');
+      current = Number(stat.slice(stat.lastIndexOf(')') + 1).trim().split(/\s+/)[1]);
+    } catch { break; }
+  }
+  return chain;
+}
+
+function withoutProcesses(output, pids, column) {
+  return output.split('\n').filter((line) => !pids.has(Number(line.trim().split(/\s+/)[column]))).join('\n');
+}
+
 function assertNoSessionReferences(output, session, stateDir, description) {
   if (output.includes(session) || output.includes(stateDir)) throw new Error(`${description} still names the recorded session or state directory.`);
 }
@@ -64,7 +82,8 @@ async function recoverJournal({ journalPath, recordPath, evidenceRoot, worktree,
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
   const uid = String(process.getuid());
   const processes = checked('ps', ['-u', uid, '-o', 'pid=,args=']);
-  assertNoSessionReferences(processes, journal.session, record.stateDir, 'A process');
+  const own = ownProcessChain();
+  assertNoSessionReferences(withoutProcesses(processes, own, 0), journal.session, record.stateDir, 'A process');
   const openFiles = checked('lsof', ['-nP', '-u', uid]);
   const unreadable = [...new Set(openFiles.split('\n').filter((line) => /\bunknown\b|permission denied/i.test(line)).map((line) => line.trim().split(/\s+/)[1]))];
   for (const pid of unreadable) {
@@ -74,7 +93,7 @@ async function recoverJournal({ journalPath, recordPath, evidenceRoot, worktree,
     catch (error) { if (error.code === 'ENOENT') continue; throw new Error('Could not identify an inaccessible same-user process.'); }
     if (/node|agent.device/i.test(identity)) throw new Error('A possible same-user driver process has inaccessible open files.');
   }
-  assertNoSessionReferences(openFiles, journal.session, record.stateDir, 'An open file');
+  assertNoSessionReferences(withoutProcesses(openFiles, own, 1), journal.session, record.stateDir, 'An open file');
   const run = (command, args) => { const result = spawnSync(command, args, { encoding: 'utf8', timeout: 30000 }); return { ok: result.status === 0, stdout: result.stdout }; };
   requireUnclaimedEmulator(run, journal.serial);
   const devices = checked('adb', ['devices']);
@@ -147,17 +166,21 @@ function archiveJournal({ journalPath, archive, stateDir, session, proofBody, op
   const recorded = fs.existsSync(stage) ? JSON.parse(fs.readFileSync(stage, 'utf8')) : null;
   if (recorded && recorded.session !== session) throw new Error('The staged archive belongs to a different session.');
   const stateNow = fs.existsSync(stateDir);
+  const writeStage = (stateDigest) => fs.writeFileSync(stage, JSON.stringify({ session, stateDigest }) + '\n', { mode: 0o600 });
   if (fs.existsSync(archivedState)) {
     assertPrivateOwned(archivedState, 'driver state');
     const digest = treeDigest(archivedState);
     if (recorded) {
       if (recorded.stateDigest !== digest) throw new Error('The staged driver state does not match its completion record.');
     } else if (stateNow && treeDigest(stateDir) === digest) {
-      fs.writeFileSync(stage, JSON.stringify({ session, stateDigest: digest }) + '\n', { mode: 0o600 });
+      writeStage(digest);
     } else {
       throw new Error('The staged driver state cannot be verified against the original.');
     }
   } else if (stateNow) {
+    // Record the digest before the only copy moves, so a retry can verify it afterwards.
+    const digest = treeDigest(stateDir);
+    writeStage(digest);
     const partial = path.join(archive, 'driver-state.partial');
     fs.rmSync(partial, { recursive: true, force: true });
     try {
@@ -165,15 +188,16 @@ function archiveJournal({ journalPath, archive, stateDir, session, proofBody, op
     } catch (error) {
       if (error.code !== 'EXDEV') throw error;
       copyTree(stateDir, partial);
-      if (treeDigest(stateDir) !== treeDigest(partial)) throw new Error('The staged driver state copy does not match the original.');
+      if (treeDigest(partial) !== digest) throw new Error('The staged driver state copy does not match the original.');
       fs.renameSync(partial, archivedState);
     }
-    fs.writeFileSync(stage, JSON.stringify({ session, stateDigest: treeDigest(archivedState) }) + '\n', { mode: 0o600 });
+    if (treeDigest(archivedState) !== digest) throw new Error('The staged driver state does not match the original.');
   } else {
-    fs.writeFileSync(stage, JSON.stringify({ session, stateDigest: null }) + '\n', { mode: 0o600 });
+    if (recorded && recorded.stateDigest !== null) throw new Error('The staged driver state recorded for this session is missing.');
+    writeStage(null);
   }
   fs.rmSync(stateDir, { recursive: true, force: true });
   fs.rmSync(journalPath);
 }
 
-module.exports = { archiveJournal, requireRecoverableState, recoveryPorts, assertNoSessionReferences, assertOwnedStateDirectory, recoverJournal, recoveryIdentity };
+module.exports = { ownProcessChain, withoutProcesses, archiveJournal, requireRecoverableState, recoveryPorts, assertNoSessionReferences, assertOwnedStateDirectory, recoverJournal, recoveryIdentity };

@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { archiveJournal, requireRecoverableState, recoveryPorts, assertNoSessionReferences, assertOwnedStateDirectory, recoveryIdentity } = require('../validation-recovery');
+const { ownProcessChain, withoutProcesses, archiveJournal, requireRecoverableState, recoveryPorts, assertNoSessionReferences, assertOwnedStateDirectory, recoveryIdentity } = require('../validation-recovery');
 const { privateStateRoot } = require('../validation-state-path');
 
 describe('paired validation cleanup recovery ownership', () => {
@@ -113,6 +113,19 @@ describe('journal archive staging', () => {
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 
+  // CAW-143 review: the only copy may already have moved when a retry starts.
+  it('resumes after a same-filesystem move that stopped before completion', () => {
+    const { root, stateDir, journalPath, archive } = setup();
+    try {
+      const interrupted = (from, to) => { fs.renameSync(from, to); throw new Error('stopped after the move'); };
+      expect(() => archiveJournal({ journalPath, archive, stateDir, session, proofBody: '{}\n', ops: { rename: interrupted } })).toThrow(/stopped after the move/);
+      expect(fs.existsSync(stateDir)).toBe(false);
+      archiveJournal({ journalPath, archive, stateDir, session, proofBody: '{}\n' });
+      expect(fs.existsSync(path.join(archive, 'driver-state', 'daemon.json'))).toBe(true);
+      expect(fs.existsSync(journalPath)).toBe(false);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
   it('refuses an unrecorded stage that differs from the original state', () => {
     const { root, stateDir, journalPath, archive } = setup();
     try {
@@ -134,5 +147,18 @@ describe('journal archive staging', () => {
       expect(JSON.parse(fs.readFileSync(path.join(archive, 'stage.json'), 'utf8'))).toEqual({ session, stateDigest: null });
       expect(fs.existsSync(journalPath)).toBe(false);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
+// CAW-143 review: the documented command names the session in its own arguments.
+describe('recovery ignores its own process chain', () => {
+  const session = 'validation-1adffd5a-598b-4847-a786-b706c10a1ec0';
+  it('drops lines for this process and its parents but keeps other processes', () => {
+    const own = ownProcessChain();
+    expect(own.has(process.pid)).toBe(true);
+    const ps = `${process.pid} node scripts/live-up.js recover /ev/${session}/run.json\n99999 agent-device --session ${session}`;
+    expect(withoutProcesses(ps, own, 0)).toBe(`99999 agent-device --session ${session}`);
+    const lsof = `node ${process.pid} u REG /ev/${session}/run.json\nnode 99999 u REG /x/${session}`;
+    expect(withoutProcesses(lsof, own, 1)).toBe(`node 99999 u REG /x/${session}`);
   });
 });

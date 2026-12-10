@@ -58,6 +58,12 @@ function parseLegacyScan(value: string | null): Stored | null {
   } catch { return null; }
 }
 
+/** The native picker is open from begin until end; no second launch or recovery may touch its record meanwhile. */
+let activeToken: string | null = null;
+export class PickerBusyError extends Error {
+  constructor() { super('A picker is already open.'); }
+}
+
 // One queue for every read and write, so overlapping flows cannot interleave on the one record.
 let queue: Promise<unknown> = Promise.resolve();
 function serialized<T>(task: () => Promise<T>): Promise<T> {
@@ -88,6 +94,7 @@ export function readPickerLaunch(): Promise<PickerLaunch | null> {
 }
 
 async function settle(): Promise<void> {
+  if (activeToken) return;
   const stored = await readStored();
   if (!stored) return;
   // Read the old result first: if the native read fails the record stays for a later retry.
@@ -103,16 +110,21 @@ export function settlePickerLaunch(): Promise<void> {
 /** Settles any older launch, records the one about to start and returns its token. */
 export function beginPickerLaunch(launch: PickerLaunch): Promise<string> {
   return serialized(async () => {
+    if (activeToken) throw new PickerBusyError();
     try { await settle(); } catch { await removeRecord(); }
     const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
     await AsyncStorage.setItem(PICKER_LAUNCH_KEY, JSON.stringify({ ...launch, token }));
+    activeToken = token;
     return token;
   });
 }
 
 /** Finishes a launch; a newer launch's record is left alone. */
 export function endPickerLaunch(token: string): Promise<void> {
-  return serialized(() => removeIfCurrent(token));
+  return serialized(async () => {
+    if (activeToken === token) activeToken = null;
+    await removeIfCurrent(token);
+  });
 }
 
 export type PickerClaim<F extends PickerFlow> =
@@ -127,6 +139,8 @@ export type PickerClaim<F extends PickerFlow> =
  */
 export function claimPickerLaunch<F extends PickerFlow>(flow: F): Promise<PickerClaim<F>> {
   return serialized(async () => {
+    // The open picker's own result arrives to its caller, not to recovery.
+    if (activeToken) return { kind: 'other' };
     const stored = await readStored();
     if (!stored) {
       // An unmarked result cannot be verified; the caller reports it rather than attaching it.

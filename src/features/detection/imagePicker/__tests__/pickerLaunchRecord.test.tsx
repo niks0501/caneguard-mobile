@@ -2,7 +2,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 
 import {
+  PickerBusyError,
   beginPickerLaunch,
+  PICKER_LAUNCH_KEY,
   claimPickerLaunch,
   endPickerLaunch,
   readPickerLaunch,
@@ -18,32 +20,37 @@ beforeEach(async () => {
   jest.mocked(ImagePicker.getPendingResultAsync).mockReset().mockResolvedValue(photo);
 });
 
+// A record left by a process Android killed: no picker is open in this process.
+const leftover = (launch: object) => AsyncStorage.setItem(PICKER_LAUNCH_KEY, JSON.stringify({ ...launch, token: 'dead-process' }));
+const open: string[] = [];
+const begin = async (launch: Parameters<typeof beginPickerLaunch>[0]) => { const token = await beginPickerLaunch(launch); open.push(token); return token; };
+afterEach(async () => { while (open.length) await endPickerLaunch(open.pop() as string); });
+
 // CAW-143 review: Android keeps one pending result, so one launch record names its owner.
 it('lets Scan leave a Respond launch and its photo for Respond recovery', async () => {
-  await beginPickerLaunch(respond);
+  await leftover(respond);
   expect(await claimPickerLaunch('scan')).toEqual({ kind: 'other' });
   expect(ImagePicker.getPendingResultAsync).not.toHaveBeenCalled();
-  expect(await claimPickerLaunch('respond')).toEqual({ kind: 'mine', launch: respond, result: photo });
+  expect(await claimPickerLaunch('respond')).toMatchObject({ kind: 'mine', launch: respond, result: photo });
   expect(await readPickerLaunch()).toBeNull();
 });
 
 it('does not hand a Scan photo to Respond recovery', async () => {
-  await beginPickerLaunch({ flow: 'scan', sourceType: 'camera', followUpOf: 'scan-9' });
+  await leftover({ flow: 'scan', sourceType: 'camera', followUpOf: 'scan-9' });
   expect(await claimPickerLaunch('respond')).toEqual({ kind: 'other' });
   expect(ImagePicker.getPendingResultAsync).not.toHaveBeenCalled();
-  const claim = await claimPickerLaunch('scan');
-  expect(claim).toMatchObject({ kind: 'mine', launch: { followUpOf: 'scan-9', sourceType: 'camera' } });
+  expect(await claimPickerLaunch('scan')).toMatchObject({ kind: 'mine', launch: { followUpOf: 'scan-9', sourceType: 'camera' } });
 });
 
 it('settles an older launch and drops its pending photo before a new pick starts', async () => {
-  await beginPickerLaunch(respond);
-  await beginPickerLaunch({ flow: 'scan', sourceType: 'gallery', followUpOf: null });
+  await leftover(respond);
+  await begin({ flow: 'scan', sourceType: 'gallery', followUpOf: null });
   expect(ImagePicker.getPendingResultAsync).toHaveBeenCalledTimes(1);
   expect(await readPickerLaunch()).toEqual({ flow: 'scan', sourceType: 'gallery', followUpOf: null });
 });
 
 it('drops a Field Validation launch without giving its photo to Scan', async () => {
-  await beginPickerLaunch({ flow: 'validation' });
+  await leftover({ flow: 'validation' });
   expect(await claimPickerLaunch('scan')).toEqual({ kind: 'other' });
   expect(await readPickerLaunch()).toBeNull();
 });
@@ -52,31 +59,45 @@ it('hands an unmarked result back unverified instead of attaching it', async () 
   expect(await claimPickerLaunch('scan')).toEqual({ kind: 'none', result: photo });
 });
 
-// CAW-143 review: a finishing flow must not clear a newer launch.
-it('keeps a newer launch when an older flow finishes late', async () => {
-  const first = await beginPickerLaunch({ flow: 'validation' });
-  const second = await beginPickerLaunch(respond);
-  await endPickerLaunch(first);
+// CAW-143 review: the queue alone protected bookkeeping, not the native picker's lifetime.
+it('refuses a second launch while a picker is open and leaves its record and result alone', async () => {
+  const first = await begin(respond);
+  await expect(beginPickerLaunch({ flow: 'validation' })).rejects.toBeInstanceOf(PickerBusyError);
+  expect(await claimPickerLaunch('respond')).toEqual({ kind: 'other' });
+  expect(ImagePicker.getPendingResultAsync).not.toHaveBeenCalled();
   expect(await readPickerLaunch()).toEqual(respond);
-  await endPickerLaunch(second);
+  await endPickerLaunch(first);
+  open.pop();
+  expect(await readPickerLaunch()).toBeNull();
+  await begin({ flow: 'validation' });
+});
+
+it('keeps a newer launch when an older flow finishes late', async () => {
+  await endPickerLaunch('some-older-token');
+  const current = await begin(respond);
+  await endPickerLaunch('some-older-token');
+  expect(await readPickerLaunch()).toEqual(respond);
+  await endPickerLaunch(current);
+  open.pop();
   expect(await readPickerLaunch()).toBeNull();
 });
 
 it('keeps the record when the native read fails so recovery can retry', async () => {
-  await beginPickerLaunch(respond);
+  await leftover(respond);
   jest.mocked(ImagePicker.getPendingResultAsync).mockRejectedValueOnce(new Error('native read failed'));
   await expect(claimPickerLaunch('respond')).rejects.toThrow('native read failed');
   expect(await readPickerLaunch()).toEqual(respond);
   expect(await claimPickerLaunch('respond')).toMatchObject({ kind: 'mine', result: photo });
 });
 
-it('lets overlapping starts leave exactly the last launch', async () => {
-  await Promise.all([
-    beginPickerLaunch({ flow: 'scan', sourceType: 'camera', followUpOf: null }),
-    beginPickerLaunch(respond),
-    beginPickerLaunch({ flow: 'scan', sourceType: 'gallery', followUpOf: 'scan-2' }),
+it('lets overlapping starts open exactly one picker', async () => {
+  const results = await Promise.allSettled([
+    begin({ flow: 'scan', sourceType: 'camera', followUpOf: null }),
+    begin(respond),
+    begin({ flow: 'scan', sourceType: 'gallery', followUpOf: 'scan-2' }),
   ]);
-  expect(await readPickerLaunch()).toEqual({ flow: 'scan', sourceType: 'gallery', followUpOf: 'scan-2' });
+  expect(results.map((result) => result.status)).toEqual(['fulfilled', 'rejected', 'rejected']);
+  expect(await readPickerLaunch()).toEqual({ flow: 'scan', sourceType: 'camera', followUpOf: null });
 });
 
 // CAW-138 keeps Scan unchanged: an upgrade must still read the shipped marker.

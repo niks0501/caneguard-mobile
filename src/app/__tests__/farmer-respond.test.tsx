@@ -10,13 +10,14 @@ import type { CaneGuardDatabase } from '@/database/database';
 import { cacheFarmerFollowups, listFarmerFollowups } from '@/features/farmer-care/data/farmerFollowupRepository';
 import { FarmerFollowupHistory } from '@/features/farmer-care/components/FarmerFollowupHistory';
 import { FARMER_COPY } from '@/constants/copy';
-import { markFollowupPicker } from '@/features/farmer-care/services/followupPickerRecovery';
 import { deleteFarmerFollowupPhoto, saveFarmerFollowupPhoto } from '@/features/farmer-care/services/farmerFollowupPhoto';
 import { FARMER_A, openFarmerTestDatabase } from '../../../test/farmerCareTestDatabase';
 
 let mockDatabase: CaneGuardDatabase;
 let native: DatabaseSync;
 let mockGrace = false;
+// A launch record left by a process Android killed; no picker is open in this process.
+const leftoverLaunch = (launch: { owner: string; inquiryId: string; roundId: string }) => AsyncStorage.setItem('@caneguard/pending-picker-launch', JSON.stringify({ flow: 'respond', ...launch, token: 'dead-process' }));
 const inquiryId = '41576d8a-3d6a-49f5-8d04-0b2971757ea6';
 const roundId = '01a25ba6-448b-70b0-8559-53882346aaa5';
 jest.mock('expo-crypto', () => jest.requireActual('node:crypto'));
@@ -89,7 +90,7 @@ it('waits for a recovered camera photo before allowing edits, then keeps it with
   const original = Platform.OS;
   Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
   try {
-    await markFollowupPicker({ owner: FARMER_A, inquiryId, roundId });
+    await leftoverLaunch({ owner: FARMER_A, inquiryId, roundId });
     let release: (value: ImagePicker.ImagePickerResult) => void = () => undefined;
     jest.mocked(ImagePicker.getPendingResultAsync).mockReturnValue(new Promise((resolve) => { release = resolve as typeof release; }));
     await render(<FarmerRespondScreen />);

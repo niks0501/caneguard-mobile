@@ -1,6 +1,6 @@
 import * as ImagePicker from 'expo-image-picker';
 
-import { beginPickerLaunch, endPickerLaunch } from '@/features/detection/imagePicker/pickerLaunchRecord';
+import { PickerBusyError, beginPickerLaunch, endPickerLaunch } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import {
   readPickerOutcome,
   type PickerOutcome,
@@ -31,7 +31,9 @@ export async function rememberPendingPickerSource(
 ): Promise<string | null> {
   try {
     return await beginPickerLaunch({ flow: 'scan', followUpOf, sourceType });
-  } catch {
+  } catch (error) {
+    // Another picker is open; opening a second would orphan its result.
+    if (error instanceof PickerBusyError) throw error;
     // Pending-result recovery is best effort.
     return null;
   }
@@ -75,7 +77,12 @@ export async function pickScanImage(
     }
   }
 
-  const launchToken = await rememberPendingPickerSource(sourceType, options.followUpOf ?? null);
+  let launchToken: string | null;
+  try {
+    launchToken = await rememberPendingPickerSource(sourceType, options.followUpOf ?? null);
+  } catch {
+    return { code: 'PICKER_FAILED', kind: 'error', message: 'A photo picker is already open. Finish or cancel it first.', stage: 'image-acquisition' };
+  }
   try {
     const result =
       sourceType === 'camera'

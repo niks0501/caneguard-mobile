@@ -262,8 +262,8 @@ describe('ScanScreen', () => {
       quality: 1,
     });
     expect(AsyncStorage.setItem).toHaveBeenCalledWith(
-      '@caneguard/model-v0/pending-picker-source',
-      JSON.stringify({ followUpOf: null, sourceType: 'gallery' }),
+      '@caneguard/pending-picker-launch',
+      JSON.stringify({ flow: 'scan', followUpOf: null, sourceType: 'gallery' }),
     );
     expect(mockDispatch).toHaveBeenCalledWith({
       type: 'SELECT_IMAGE',
@@ -465,7 +465,7 @@ describe('ScanScreen', () => {
       value: 'android',
     });
     mockGetPendingResult.mockResolvedValue(selectedImageResult('content://recovered/leaf'));
-    (AsyncStorage.getItem as jest.Mock).mockResolvedValueOnce('gallery');
+    (AsyncStorage.getItem as jest.Mock).mockResolvedValueOnce(JSON.stringify({ flow: 'scan', followUpOf: null, sourceType: 'gallery' }));
 
     await renderScan();
 
@@ -482,7 +482,7 @@ describe('ScanScreen', () => {
       },
     });
     expect(AsyncStorage.removeItem).toHaveBeenCalledWith(
-      '@caneguard/model-v0/pending-picker-source',
+      '@caneguard/pending-picker-launch',
     );
   });
 
@@ -494,6 +494,7 @@ describe('ScanScreen', () => {
     mockGetPendingResult.mockResolvedValue(selectedImageResult('content://recovered/leaf'));
     (AsyncStorage.getItem as jest.Mock).mockResolvedValueOnce(
       JSON.stringify({
+        flow: 'scan',
         followUpOf: '2b4666c0-ad10-4d0d-a233-cf9f8ef73ed2',
         sourceType: 'camera',
       }),
@@ -532,7 +533,7 @@ describe('ScanScreen', () => {
       mockGetPendingResult.mockResolvedValue(
         formattedImageResult(mimeType, fileName, `content://recovered/${fileName}`),
       );
-      (AsyncStorage.getItem as jest.Mock).mockResolvedValueOnce('gallery');
+      (AsyncStorage.getItem as jest.Mock).mockResolvedValueOnce(JSON.stringify({ flow: 'scan', followUpOf: null, sourceType: 'gallery' }));
 
       await renderScan();
 
@@ -555,7 +556,7 @@ describe('ScanScreen', () => {
       mockGetPendingResult.mockResolvedValue(
         formattedImageResult(mimeType, fileName, `content://recovered/${fileName}`),
       );
-      (AsyncStorage.getItem as jest.Mock).mockResolvedValueOnce('gallery');
+      (AsyncStorage.getItem as jest.Mock).mockResolvedValueOnce(JSON.stringify({ flow: 'scan', followUpOf: null, sourceType: 'gallery' }));
 
       await renderScan();
 

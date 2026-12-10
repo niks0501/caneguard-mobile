@@ -1,7 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
-import { useLayoutEffect, useRef, useState } from 'react';
-import { Image, Text, TextInput, View } from 'react-native';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Image, Platform, Text, TextInput, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
 import { SheetScreen } from '@/components/ui/SheetScreen';
@@ -12,7 +12,7 @@ import { useAuth } from '@/features/auth/hooks/useAuth';
 import { isFarmerFollowupInquiryClosed, listFarmerFollowups, queueFarmerFollowupResponse, saveFarmerFollowupDraft } from '@/features/farmer-care/data/farmerFollowupRepository';
 import { useFarmerCare } from '@/features/farmer-care/hooks/useFarmerCare';
 import { deleteFarmerFollowupPhoto, saveFarmerFollowupPhoto } from '@/features/farmer-care/services/farmerFollowupPhoto';
-import { clearFollowupPicker, markFollowupPicker } from '@/features/farmer-care/services/followupPickerRecovery';
+import { clearFollowupPicker, markFollowupPicker, recoverFollowupPicker } from '@/features/farmer-care/services/followupPickerRecovery';
 import { useTheme } from '@/hooks/use-theme';
 import { releaseLiveScanImage } from '@/features/records/services/liveScanImages';
 import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
@@ -46,6 +46,24 @@ function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) 
   const photoRef = useRef(photo);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+  // Android can commit an interrupted camera photo at startup; edits and Send wait for it.
+  const [recovered, setRecovered] = useState(Platform.OS !== 'android');
+  useEffect(() => {
+    if (recovered || !ownerIdentity || !inquiryId || !roundId) { setRecovered(true); return; }
+    let live = true;
+    void recoverFollowupPicker(database, ownerIdentity, () => access.current).catch(() => undefined).then(() => {
+      if (!live) return;
+      const saved = listFarmerFollowups(database, ownerIdentity, inquiryId).find((item) => item.roundId === roundId);
+      if (saved) {
+        bodyRef.current = saved.body;
+        photoRef.current = saved.photoUri ?? null;
+        setBody(saved.body);
+        setPhoto(saved.photoUri ?? null);
+      }
+      setRecovered(true);
+    });
+    return () => { live = false; };
+  }, [database, inquiryId, ownerIdentity, recovered, roundId]);
   const save = (nextBody: string, nextPhoto: string | null): boolean => {
     if (!ownerIdentity || !inquiryId || !roundId || !access.current) return false;
     try {
@@ -97,7 +115,7 @@ function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) 
     prompt = round?.prompt ?? '';
     waiting = round?.state === 'waiting';
   } catch { /* Ignore corrupt cached text. */ }
-  const editable = row?.sendState === 'draft' && waiting && Boolean(ownerIdentity && !isFarmerFollowupInquiryClosed(database, ownerIdentity, inquiryId));
+  const editable = recovered && row?.sendState === 'draft' && waiting && Boolean(ownerIdentity && !isFarmerFollowupInquiryClosed(database, ownerIdentity, inquiryId));
   return <SheetScreen title={copy.respond} cancelLabel={copy.cancel} onCancel={() => router.back()} onSubmit={send}
     submitLabel={copy.send} submitLoadingLabel={copy.send} submitLoading={busy} submitDisabled={!editable || busy || (!body.trim() && !photo)} errorMessage={error ? copy.saveFailed : null}>
     <View style={{ gap: Spacing.md }}>

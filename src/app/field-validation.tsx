@@ -1,4 +1,5 @@
 import { LocationAccuracy } from '@/features/reports/components/LocationAccuracy';
+import { beginPickerLaunch, endPickerLaunch } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import { Feather } from '@expo/vector-icons';
 import { Image as ExpoImage } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
@@ -61,6 +62,12 @@ interface ValidationPhotoSelection {
   /** The picker asset, kept only while the managed copy is pending. */
   asset: ImagePicker.ImagePickerAsset | null;
   uri: string;
+}
+
+/** Field Validation has no recovery; its launch is recorded so no other flow claims its result. */
+async function trackPickerLaunch<T>(launch: () => Promise<T>): Promise<T> {
+  try { await beginPickerLaunch({ flow: 'validation' }); } catch { /* Best effort. */ }
+  try { return await launch(); } finally { try { await endPickerLaunch(); } catch { /* Best effort. */ } }
 }
 
 export default function FieldValidationScreen() {
@@ -164,7 +171,7 @@ export default function FieldValidationScreen() {
   ]);
 
   const pickAerialPhoto = () => withFailureHandler(async () => {
-      const result = await ImagePicker.launchImageLibraryAsync({
+      const result = await trackPickerLaunch(() => ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsEditing: false,
         allowsMultipleSelection: false,
@@ -172,7 +179,7 @@ export default function FieldValidationScreen() {
         base64: false,
         exif: false,
         quality: 1,
-      });
+      }));
       const asset = !result.canceled ? result.assets[0] : null;
       if (!asset) return;
       const queued = await state.attachAerialPhoto(asset);
@@ -200,7 +207,7 @@ export default function FieldValidationScreen() {
         showToast('Camera access denied', 'error');
         return;
       }
-      const result = await ImagePicker.launchCameraAsync({
+      const result = await trackPickerLaunch(() => ImagePicker.launchCameraAsync({
         mediaTypes: ['images'],
         allowsEditing: false,
         allowsMultipleSelection: false,
@@ -209,7 +216,7 @@ export default function FieldValidationScreen() {
         exif: false,
         quality: 1,
         cameraType: ImagePicker.CameraType.back,
-      });
+      }));
       const asset = !result.canceled ? result.assets[0] : null;
       if (!asset) {
         return;

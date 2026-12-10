@@ -12,14 +12,13 @@ import { BrandedScreenHeader } from '@/components/ui/BrandedScreenHeader';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { ComponentTokens, Layout, Radius, Shadows, Spacing, Typography } from '@/constants/theme';
 import { useAuth } from '@/features/auth/hooks/useAuth';
-import { hasFollowupPicker } from '@/features/farmer-care/services/followupPickerRecovery';
+import { claimPickerLaunch } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import { useScanDraft } from '@/features/detection/context/ScanSessionProvider';
 import { isPhotoNotUsable } from '@/features/detection/context/scanCheckState';
 import { useScanSession } from '@/features/detection/context/useScanSession';
 import {
   getPermissionDeniedMessage,
   pickScanImage,
-  takePendingPickerSource,
 } from '@/features/detection/imagePicker/pickScanImage';
 import { readPickerOutcome } from '@/features/detection/imagePicker/readPickerOutcome';
 import { useCaneGuardModel } from '@/features/detection/model/useCaneGuardModel';
@@ -128,8 +127,10 @@ export default function ScanScreen() {
 
     const recoverPendingResult = async () => {
       await withCleanup(() => withFailureHandler(async () => {
-        const pendingLaunch = await takePendingPickerSource();
-        const pendingResult = await hasFollowupPicker() ? null : await ImagePicker.getPendingResultAsync();
+        const claim = await claimPickerLaunch('scan');
+        if (claim.kind === 'other') return;
+        const pendingLaunch = claim.kind === 'mine' ? claim.launch : null;
+        const pendingResult = claim.kind === 'mine' ? claim.result : await ImagePicker.getPendingResultAsync();
 
         // Never hand an interrupted selection to a different signed-in owner.
         if (!isMounted || !isOwnerCurrentRef.current(startingOwner)) {

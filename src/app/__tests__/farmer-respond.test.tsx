@@ -1,3 +1,6 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as ImagePicker from 'expo-image-picker';
+import { Platform } from 'react-native';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { useLocalSearchParams } from 'expo-router';
 import type { DatabaseSync } from 'node:sqlite';
@@ -7,6 +10,7 @@ import type { CaneGuardDatabase } from '@/database/database';
 import { cacheFarmerFollowups, listFarmerFollowups } from '@/features/farmer-care/data/farmerFollowupRepository';
 import { FarmerFollowupHistory } from '@/features/farmer-care/components/FarmerFollowupHistory';
 import { FARMER_COPY } from '@/constants/copy';
+import { markFollowupPicker } from '@/features/farmer-care/services/followupPickerRecovery';
 import { deleteFarmerFollowupPhoto, saveFarmerFollowupPhoto } from '@/features/farmer-care/services/farmerFollowupPhoto';
 import { FARMER_A, openFarmerTestDatabase } from '../../../test/farmerCareTestDatabase';
 
@@ -20,7 +24,7 @@ jest.mock('@/database/DatabaseProvider', () => ({ useCaneGuardDatabase: () => mo
 jest.mock('@/providers/LanguagePreferenceProvider', () => ({ useFarmerCopy: () => jest.requireActual('@/constants/copy').FARMER_COPY.en }));
 jest.mock('@/features/farmer-care/hooks/useFarmerCare', () => ({ useFarmerCare: () => ({ isFarmer: true, ownerIdentity: jest.requireActual('../../../test/farmerCareTestDatabase').FARMER_A, syncNow: jest.fn() }) }));
 jest.mock('@/features/auth/hooks/useAuth', () => ({ useAuth: () => ({ farmerOfflineGrace: mockGrace, session: { token: 'test-token' } }) }));
-jest.mock('expo-image-picker', () => ({ launchImageLibraryAsync: jest.fn(async () => ({ canceled: false, assets: [{ uri: 'file:///picker/leaf.jpg' }] })), launchCameraAsync: jest.fn() }));
+jest.mock('expo-image-picker', () => ({ launchImageLibraryAsync: jest.fn(async () => ({ canceled: false, assets: [{ uri: 'file:///picker/leaf.jpg' }] })), launchCameraAsync: jest.fn(), getPendingResultAsync: jest.fn() }));
 jest.mock('@/features/farmer-care/services/farmerFollowupPhoto', () => ({ saveFarmerFollowupPhoto: jest.fn(async () => 'file:///managed/leaf.jpg'), deleteFarmerFollowupPhoto: jest.fn() }));
 
 beforeEach(() => {
@@ -77,4 +81,24 @@ it('saves the response and selected photo in the same queued round', async () =>
   });
   expect(screen.getByText(FARMER_COPY.en.care.followup.queued, { includeHiddenElements: true })).toBeTruthy();
   expect(screen.queryByRole('button', { name: FARMER_COPY.en.care.followup.respond, includeHiddenElements: true })).toBeNull();
+});
+
+// CAW-143 review: a photo committed by startup recovery must reach the sheet before edits or Send.
+it('waits for a recovered camera photo before allowing edits, then keeps it with the typed text', async () => {
+  await AsyncStorage.clear();
+  const original = Platform.OS;
+  Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+  try {
+    await markFollowupPicker({ owner: FARMER_A, inquiryId, roundId });
+    let release: (value: ImagePicker.ImagePickerResult) => void = () => undefined;
+    jest.mocked(ImagePicker.getPendingResultAsync).mockReturnValue(new Promise((resolve) => { release = resolve as typeof release; }));
+    await render(<FarmerRespondScreen />);
+    expect(screen.getByLabelText('Your response').props.editable).toBe(false);
+    release({ canceled: false, assets: [{ uri: 'file:///picker/leaf.jpg', width: 640, height: 480 }] } as ImagePicker.ImagePickerResult);
+    await waitFor(() => expect(screen.getByText('Remove photo')).toBeOnTheScreen());
+    await fireEvent.changeText(screen.getByLabelText('Your response'), 'It started last week.');
+    expect(listFarmerFollowups(mockDatabase, FARMER_A, inquiryId)[0]).toMatchObject({ body: 'It started last week.', photoUri: 'file:///managed/leaf.jpg' });
+  } finally {
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: original });
+  }
 });

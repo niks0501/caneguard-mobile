@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
+import { AppState } from 'react-native';
 
 import type { ScanSourceType } from '@/features/detection/types';
 
@@ -95,8 +96,55 @@ async function settle(): Promise<void> {
   await removeRecord();
 }
 
-/** True from the moment a launch is accepted until its native call settles in this runtime. */
-let inFlight = false;
+type Flight = { launch: PickerLaunch; token: string | null; sawInactive: boolean; timer: ReturnType<typeof setTimeout> | null };
+
+/** The launch accepted and not yet settled in this runtime. */
+let flight: Flight | null = null;
+
+/** The photo of a launch found dead, held for the flow that started it. */
+let parked: { launch: PickerLaunch; result: ImagePicker.ImagePickerResult } | null = null;
+
+/**
+ * How long the app must be in front again, with the native call still unsettled, before the launch
+ * is taken for dead. A live picker settles its call within moments of the app returning, and it
+ * cannot be tapped over while the app is behind it.
+ */
+export const DEAD_LAUNCH_GRACE_MS = 3000;
+
+let watching = false;
+function watchApp(): void {
+  if (watching) return;
+  watching = true;
+  AppState.addEventListener('change', (state) => {
+    const current = flight;
+    if (!current) return;
+    if (state !== 'active') {
+      current.sawInactive = true;
+      if (current.timer) { clearTimeout(current.timer); current.timer = null; }
+    } else if (current.sawInactive && !current.timer) {
+      current.timer = setTimeout(() => { void releaseDead(current); }, DEAD_LAUNCH_GRACE_MS);
+    }
+  });
+}
+
+/**
+ * Android recreated the activity in this runtime: the old native call will never settle, so it
+ * cannot hold the guard for the rest of the runtime. Its photo, if the picker finished, sits in
+ * the native pending slot; it is parked for the flow that started the launch before the next pick
+ * could drain it.
+ */
+async function releaseDead(dead: Flight): Promise<void> {
+  try {
+    await serialized(async () => {
+      if (flight !== dead) return;
+      const pending = (await ImagePicker.getPendingResultAsync()) as ImagePicker.ImagePickerResult | null;
+      if (pending && dead.launch.flow !== 'validation') parked = { launch: dead.launch, result: pending };
+      if (dead.token !== null) await removeIfCurrent(dead.token);
+    });
+  } catch { /* The next launch overwrites the record. */ } finally {
+    if (flight === dead) flight = null;
+  }
+}
 
 /**
  * The one way to open a picker. expo-image-picker refuses a launch (resolving cancelled) only
@@ -107,11 +155,12 @@ let inFlight = false;
  * and the record is removed again once the call settles (if no later launch has replaced it).
  */
 export async function launchPicker<T extends { canceled: boolean }>(launch: PickerLaunch, open: () => Promise<T>): Promise<T> {
-  if (inFlight) return { canceled: true, assets: null } as unknown as T;
-  inFlight = true;
-  let token: string | null = null;
+  if (flight) return { canceled: true, assets: null } as unknown as T;
+  watchApp();
+  const mine: Flight = { launch, token: null, sawInactive: false, timer: null };
+  flight = mine;
   try {
-    token = await serialized(async () => {
+    mine.token = await serialized(async () => {
       await ImagePicker.getPendingResultAsync();
       await removeRecord();
       const created = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
@@ -120,15 +169,16 @@ export async function launchPicker<T extends { canceled: boolean }>(launch: Pick
     });
     return await open();
   } finally {
+    if (mine.timer) clearTimeout(mine.timer);
     // A marker that cannot be removed must not replace the picker's own result or error: the next
     // launch overwrites it, and it holds no result of its own.
     try {
-      if (token !== null) {
-        const mine = token;
-        await serialized(() => removeIfCurrent(mine));
+      if (mine.token !== null) {
+        const token = mine.token;
+        await serialized(() => removeIfCurrent(token));
       }
     } catch { /* Cleanup is best effort. */ } finally {
-      inFlight = false;
+      if (flight === mine) flight = null;
     }
   }
 }
@@ -146,7 +196,13 @@ export type PickerClaim<F extends PickerFlow> =
 export function claimPickerLaunch<F extends PickerFlow>(flow: F): Promise<PickerClaim<F>> {
   return serialized(async () => {
     // A launch still unsettled in this runtime owns the next result: leave it unread.
-    if (inFlight) return { kind: 'other' };
+    if (flight) return { kind: 'other' };
+    if (parked) {
+      if (parked.launch.flow !== flow) return { kind: 'other' };
+      const mine = parked;
+      parked = null;
+      return { kind: 'mine', launch: mine.launch as Extract<PickerLaunch, { flow: F }>, result: mine.result };
+    }
     const stored = await readStored();
     if (!stored) {
       // An unmarked result cannot be verified. Only Scan reports it; any other flow leaves it

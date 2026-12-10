@@ -47,9 +47,9 @@ function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   // Android can commit an interrupted camera photo at startup; edits and Send wait for it.
-  const [recovered, setRecovered] = useState(Platform.OS !== 'android');
+  const [recovered, setRecovered] = useState(Platform.OS !== 'android' || !ownerIdentity || !inquiryId || !roundId);
   useEffect(() => {
-    if (recovered || !ownerIdentity || !inquiryId || !roundId) { setRecovered(true); return; }
+    if (recovered || !ownerIdentity || !inquiryId || !roundId) return;
     let live = true;
     void recoverFollowupPicker(database, ownerIdentity, () => access.current).catch(() => undefined).then(() => {
       if (!live) return;

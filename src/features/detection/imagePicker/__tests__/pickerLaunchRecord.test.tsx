@@ -612,10 +612,30 @@ describe('after Android recreates the activity in the same runtime', () => {
     expect(await runtime.listRescuedPhotoUris('farmer-a')).toEqual([named('farmer-a', 'aaaa'), named('farmer-a', 'bbbb')]);
     expect(await runtime.listRescuedPhotoUris('farmer-b')).toEqual([named('farmer-b', 'cccc')]);
     expect(await runtime.listRescuedPhotoUris('farmer-c')).toEqual([]);
-    // Removing farmer A drops the text naming only them and leaves farmer B's recoverable photo.
-    await runtime.discardRescuedPhotos('farmer-a');
+    // Removing farmer A drops the text naming only them, leaves farmer B's recoverable photo and
+    // reports that the text shared with B could not be split.
+    await expect(runtime.discardRescuedPhotos('farmer-a')).rejects.toThrow('shared with another farmer');
     expect(JSON.parse((await AsyncStorage.getItem(runtime.PICKER_RESCUE_UNREADABLE_KEY)) as string)).toEqual([mixed]);
     expect(await runtime.listRescuedPhotoUris('farmer-b')).toEqual([named('farmer-b', 'cccc')]);
+  });
+
+  it('treats set-aside text with no owner field by its managed path, and an unreadable archive as unknown', async () => {
+    const runtime = freshRuntime();
+    const photoB = 'file:///documents/caneguard/followup-photos/farmer-b/dddd.jpg';
+    const pathOnly = `{"x":{"managedUri":"${photoB}"`;
+    await AsyncStorage.setItem(runtime.PICKER_RESCUE_UNREADABLE_KEY, JSON.stringify([pathOnly]));
+    // Farmer A's removal must not drop text that only farmer B's path identifies.
+    expect(await runtime.discardRescuedPhotos('farmer-a')).toEqual([]);
+    expect(JSON.parse((await AsyncStorage.getItem(runtime.PICKER_RESCUE_UNREADABLE_KEY)) as string)).toEqual([pathOnly]);
+    expect(await runtime.listRescuedPhotoUris('farmer-b')).toEqual([photoB]);
+    // Farmer B's own removal drops it and returns the photo for deletion.
+    expect(await runtime.discardRescuedPhotos('farmer-b')).toEqual([photoB]);
+    expect(await AsyncStorage.getItem(runtime.PICKER_RESCUE_UNREADABLE_KEY)).toBeNull();
+    // An archive that cannot be read fails closed for retention and removal and is left as it was.
+    await AsyncStorage.setItem(runtime.PICKER_RESCUE_UNREADABLE_KEY, 'not a list');
+    await expect(runtime.listRescuedPhotoUris('farmer-b')).rejects.toThrow();
+    await expect(runtime.discardRescuedPhotos('farmer-a')).rejects.toThrow();
+    expect(await AsyncStorage.getItem(runtime.PICKER_RESCUE_UNREADABLE_KEY)).toBe('not a list');
   });
 
   it('retires a staged photo that a newer stored one supersedes without writing the index', async () => {

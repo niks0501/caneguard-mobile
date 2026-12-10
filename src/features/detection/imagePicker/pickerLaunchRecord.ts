@@ -298,11 +298,18 @@ async function rescueStoredRespond(stored: Stored & { launch: RespondLaunch }, t
 async function readSetAside(): Promise<string[]> {
   const raw = await AsyncStorage.getItem(PICKER_RESCUE_UNREADABLE_KEY);
   if (raw === null) return [];
-  try { const list = JSON.parse(raw) as unknown; return Array.isArray(list) ? list.filter((item): item is string => typeof item === 'string') : []; } catch { return []; }
+  // An archive that cannot be read says nothing about whose it is, so retention and removal both fail closed.
+  let list: unknown;
+  try { list = JSON.parse(raw); } catch { throw new Error('The set-aside picker index could not be read.'); }
+  if (!Array.isArray(list)) throw new Error('The set-aside picker index could not be read.');
+  return list.filter((item): item is string => typeof item === 'string');
 }
 
-/** The owners a set-aside text names, found by looking for owner fields since it cannot be parsed. */
-const setAsideOwners = (raw: string): Set<string> => new Set([...raw.matchAll(/"owner"\s*:\s*"([^"\\]*)"/g)].map((match) => match[1]));
+/** The farmers a set-aside text names, by owner field or managed photo path, found by pattern since it cannot be parsed. Retention and removal share this. */
+const setAsideOwners = (raw: string): Set<string> => new Set([
+  ...[...raw.matchAll(/"owner"\s*:\s*"([^"\\]*)"/g)].map((match) => match[1]),
+  ...[...raw.matchAll(/\/followup-photos\/([^/"\\]+)\//g)].map((match) => match[1]),
+]);
 
 /** Managed copies of this farmer that set-aside index text still names; only those are protected, not other farmers' photos. */
 async function setAsideCopies(owner: string): Promise<string[]> {
@@ -356,12 +363,16 @@ export function discardRescuedPhotos(owner: string): Promise<string[]> {
     try {
       // Set-aside text that names only this farmer goes with their data; text naming anyone else stays for them.
       const all = await readSetAside();
-      const remaining = all.filter((raw) => ![...setAsideOwners(raw)].every((name) => name === owner));
+      // Only text whose evidence names this farmer alone is theirs. Unknown ownership stays; mixed text cannot be split.
+      const only = (raw: string) => { const names = setAsideOwners(raw); return names.size > 0 && [...names].every((name) => name === owner); };
+      const remaining = all.filter((raw) => !only(raw));
+      const shared = remaining.filter((raw) => setAsideOwners(raw).has(owner)).length;
       if (remaining.length !== all.length) {
         uris.push(...await setAsideCopies(owner));
         if (remaining.length === 0) await AsyncStorage.removeItem(PICKER_RESCUE_UNREADABLE_KEY);
         else await AsyncStorage.setItem(PICKER_RESCUE_UNREADABLE_KEY, JSON.stringify(remaining));
       }
+      if (shared > 0) throw new Error('Set-aside picker text shared with another farmer could not be split.');
     } catch (error) { failure ??= error; }
     if (failure) throw failure;
     return uris;

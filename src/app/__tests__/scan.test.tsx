@@ -87,6 +87,15 @@ function formattedImageResult(
 }
 
 let mockDraftOverride: Record<string, unknown> | null = null;
+// A signed-in owner's draft: recovery only claims a marker that names this owner.
+const ownedDraft = () => ({
+  discardSavedDraft: jest.fn(async () => true),
+  draftSavedAt: null,
+  draftStatus: 'idle',
+  flushSavedDraft: jest.fn(async () => true),
+  isOwnerCurrent: jest.fn((owner: string | null) => owner === 'scan-test-user'),
+  ownerIdentity: 'scan-test-user',
+});
 let mockRole: 'farmer' | 'field_reporter' = 'field_reporter';
 let mockLanguage: 'en' | 'tl' = 'en';
 
@@ -465,7 +474,8 @@ describe('ScanScreen', () => {
       value: 'android',
     });
     mockGetPendingResult.mockResolvedValue(selectedImageResult('content://recovered/leaf'));
-    (AsyncStorage.getItem as jest.Mock).mockResolvedValueOnce(JSON.stringify({ flow: 'scan', followUpOf: null, sourceType: 'gallery' }));
+    (AsyncStorage.getItem as jest.Mock).mockResolvedValueOnce(JSON.stringify({ flow: 'scan', followUpOf: null, sourceType: 'gallery', owner: 'scan-test-user' }));
+      mockDraftOverride = ownedDraft();
 
     await renderScan();
 
@@ -497,8 +507,10 @@ describe('ScanScreen', () => {
         flow: 'scan',
         followUpOf: '2b4666c0-ad10-4d0d-a233-cf9f8ef73ed2',
         sourceType: 'camera',
+        owner: 'scan-test-user',
       }),
     );
+    mockDraftOverride = ownedDraft();
 
     await renderScan({
       ...initialScanSessionState,
@@ -533,7 +545,8 @@ describe('ScanScreen', () => {
       mockGetPendingResult.mockResolvedValue(
         formattedImageResult(mimeType, fileName, `content://recovered/${fileName}`),
       );
-      (AsyncStorage.getItem as jest.Mock).mockResolvedValueOnce(JSON.stringify({ flow: 'scan', followUpOf: null, sourceType: 'gallery' }));
+      (AsyncStorage.getItem as jest.Mock).mockResolvedValueOnce(JSON.stringify({ flow: 'scan', followUpOf: null, sourceType: 'gallery', owner: 'scan-test-user' }));
+      mockDraftOverride = ownedDraft();
 
       await renderScan();
 
@@ -556,7 +569,8 @@ describe('ScanScreen', () => {
       mockGetPendingResult.mockResolvedValue(
         formattedImageResult(mimeType, fileName, `content://recovered/${fileName}`),
       );
-      (AsyncStorage.getItem as jest.Mock).mockResolvedValueOnce(JSON.stringify({ flow: 'scan', followUpOf: null, sourceType: 'gallery' }));
+      (AsyncStorage.getItem as jest.Mock).mockResolvedValueOnce(JSON.stringify({ flow: 'scan', followUpOf: null, sourceType: 'gallery', owner: 'scan-test-user' }));
+      mockDraftOverride = ownedDraft();
 
       await renderScan();
 

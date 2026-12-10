@@ -21,7 +21,7 @@ export type PickerLaunch =
 
 export type PickerFlow = PickerLaunch['flow'];
 
-type Stored = { launch: PickerLaunch; token: string | null };
+type Stored = { launch: PickerLaunch; token: string | null; /** Written by an earlier build, which recorded no owner. */ legacy?: boolean };
 
 function parseLaunch(parsed: Record<string, unknown> | null): PickerLaunch | null {
   if (!parsed || typeof parsed !== 'object') return null;
@@ -51,12 +51,12 @@ function parse(value: string | null): Stored | null {
 
 /** The shipped Scan marker was a bare source string or a JSON object without a flow. */
 function parseLegacyScan(value: string | null): Stored | null {
-  if (value === 'camera' || value === 'gallery') return { launch: { flow: 'scan', sourceType: value, followUpOf: null }, token: null };
+  if (value === 'camera' || value === 'gallery') return { launch: { flow: 'scan', sourceType: value, followUpOf: null }, token: null, legacy: true };
   if (!value) return null;
   try {
     const parsed = JSON.parse(value) as Record<string, unknown> | null;
     const launch = parseLaunch(parsed ? { ...parsed, flow: 'scan' } : null);
-    return launch ? { launch, token: null } : null;
+    return launch ? { launch, token: null, legacy: true } : null;
   } catch { return null; }
 }
 
@@ -137,7 +137,7 @@ export function setPickerSessionOwner(owner: string | null): void { sessionOwner
  */
 export const PICKER_RESCUE_KEY = '@caneguard/rescued-picker-photo';
 type RespondLaunch = Extract<PickerLaunch, { flow: 'respond' }>;
-export type Rescue = { id: string; launch: RespondLaunch; result: ImagePicker.ImagePickerResult; managedUri?: string };
+export type Rescue = { id: string; launch: RespondLaunch; result: ImagePicker.ImagePickerResult; managedUri?: string; /** When recovery began writing this photo to its draft, so a replay can tell whether the draft changed since. */ attemptedAt?: string };
 type RescueMap = Record<string, Rescue>;
 
 const rescueName = (launch: RespondLaunch) => JSON.stringify([launch.owner, launch.inquiryId, launch.roundId]);
@@ -154,7 +154,7 @@ async function readRescues(): Promise<RescueMap> {
   const parsed = JSON.parse(raw) as Record<string, unknown> | null;
   if (!parsed || typeof parsed !== 'object') throw new Error('The rescued photo index is unreadable.');
   for (const [name, value] of Object.entries(parsed)) {
-    const entry = value as { id?: unknown; launch?: Record<string, unknown>; result?: unknown; managedUri?: unknown } | null;
+    const entry = value as { id?: unknown; attemptedAt?: unknown; launch?: Record<string, unknown>; result?: unknown; managedUri?: unknown } | null;
     const launch = parseLaunch(entry?.launch ?? null);
     if (launch?.flow === 'respond' && entry?.result && typeof entry.result === 'object') {
       map[name] = {
@@ -162,6 +162,7 @@ async function readRescues(): Promise<RescueMap> {
         launch,
         result: entry.result as ImagePicker.ImagePickerResult,
         ...(typeof entry.managedUri === 'string' ? { managedUri: entry.managedUri } : {}),
+        ...(typeof entry.attemptedAt === 'string' ? { attemptedAt: entry.attemptedAt } : {}),
       };
     }
   }
@@ -204,6 +205,46 @@ export function recordRescueCopy(rescue: Pick<Rescue, 'launch' | 'id'>, managedU
     map[name] = { ...map[name], managedUri };
     await writeRescues(map);
   });
+}
+
+/** Notes that recovery is about to write this rescue's photo to its draft, before it does. */
+export function recordRescueAttempt(rescue: Pick<Rescue, 'launch' | 'id'>, attemptedAt: string): Promise<void> {
+  return serialized(async () => {
+    const map = await readRescues();
+    const name = rescueName(rescue.launch);
+    if (map[name]?.id !== rescue.id) return;
+    map[name] = { ...map[name], attemptedAt };
+    await writeRescues(map);
+  });
+}
+
+/**
+ * Results already read out of Android's native slot (which clears on read) but not yet stored in the
+ * index, by launch id. Held in memory so a failed write loses nothing while this process lives; the
+ * launch marker is kept until the entry is stored, and the next claim stores it first.
+ */
+const staged = new Map<string, Rescue>();
+
+/**
+ * Moves a stored Respond launch's native result into the rescue index, then returns it. The slot is
+ * only read once the index is known to be readable; a read result is staged until it is stored.
+ */
+async function rescueStoredRespond(stored: Stored & { launch: RespondLaunch }): Promise<ImagePicker.ImagePickerResult | null> {
+  const id = stored.token ?? rescueName(stored.launch);
+  const pending = staged.get(id);
+  let result: ImagePicker.ImagePickerResult | null;
+  if (pending) result = pending.result;
+  else {
+    await readRescues();
+    result = (await ImagePicker.getPendingResultAsync()) as ImagePicker.ImagePickerResult | null;
+  }
+  if (result && !result.canceled) {
+    const entry = pending ?? { id, launch: stored.launch, result };
+    staged.set(id, entry);
+    await addRescue(entry);
+    staged.delete(id);
+  }
+  return result;
 }
 
 /** Managed copies this farmer's rescued photos still need, so cleanup cannot delete them. Throws when the index is unreadable. */
@@ -254,21 +295,29 @@ export async function abandonLaunchOnRootMount(saveManaged?: RescueSaver): Promi
         outcome = 'kept';
         dead.keepRecord = true;
       } else if (dead.launch.flow === 'respond') {
-        let readFailed = false;
-        let found: ImagePicker.ImagePickerResult | null = null;
-        try { found = (await ImagePicker.getPendingResultAsync()) as ImagePicker.ImagePickerResult | null; } catch { readFailed = true; }
-        if (found && !found.canceled) {
-          const respond = dead.launch;
-          let managedUri: string | undefined;
-          const asset = found.assets?.[0];
-          if (saveManaged && asset) { try { managedUri = await saveManaged(respond.owner, asset.uri); } catch { /* Recovery copies it later. */ } }
-          try {
-            await addRescue({ id: dead.token ?? newId(), launch: respond, result: found, ...(managedUri ? { managedUri } : {}) });
-            outcome = 'kept';
-          } catch { /* Not stored, so it is lost. */ }
-        } else if (readFailed) {
+        const respond = dead.launch;
+        // The native slot clears on read: leave it alone, and keep the record, while the index cannot be read.
+        let indexReadable = true;
+        try { await readRescues(); } catch { indexReadable = false; }
+        if (!indexReadable) {
           outcome = 'kept';
           dead.keepRecord = true;
+        } else {
+          let readFailed = false;
+          let found: ImagePicker.ImagePickerResult | null = null;
+          try { found = (await ImagePicker.getPendingResultAsync()) as ImagePicker.ImagePickerResult | null; } catch { readFailed = true; }
+          if (found && !found.canceled) {
+            let managedUri: string | undefined;
+            const asset = found.assets?.[0];
+            if (saveManaged && asset) { try { managedUri = await saveManaged(respond.owner, asset.uri); } catch { /* Recovery copies it later. */ } }
+            const entry: Rescue = { id: dead.token ?? rescueName(respond), launch: respond, result: found, ...(managedUri ? { managedUri } : {}) };
+            staged.set(entry.id, entry);
+            try { await addRescue(entry); staged.delete(entry.id); } catch { dead.keepRecord = true; }
+            outcome = 'kept';
+          } else if (readFailed) {
+            outcome = 'kept';
+            dead.keepRecord = true;
+          }
         }
       }
       if (!dead.keepRecord && dead.token !== null) await removeIfCurrent(dead.token);
@@ -309,15 +358,16 @@ async function openOnce<T extends { canceled: boolean }>(open: () => Promise<T>,
  */
 export async function launchPicker<T extends { canceled: boolean }>(launch: PickerLaunch, open: () => Promise<T>): Promise<T> {
   if (flight) return { canceled: true, assets: null } as unknown as T;
-  // A Scan marker names whoever launched it, so another account can never claim that photo.
-  if (launch.flow === 'scan' && launch.owner === undefined) launch = { ...launch, owner: sessionOwner };
   let abandon: () => void = () => undefined;
   const abandoned = new Promise<T>((resolve) => { abandon = () => resolve({ canceled: true, assets: null } as unknown as T); });
   const mine: Flight = { launch, token: null, owner: sessionOwner, abandon };
   flight = mine;
   try {
     mine.token = await serialized(async () => {
-      await ImagePicker.getPendingResultAsync();
+      // An outstanding Respond photo is stored for its own farmer before anything drains the slot.
+      const outstanding = await readStored();
+      if (outstanding?.launch.flow === 'respond') await rescueStoredRespond(outstanding as Stored & { launch: RespondLaunch });
+      else await ImagePicker.getPendingResultAsync();
       await removeRecord();
       const created = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
       await AsyncStorage.setItem(PICKER_LAUNCH_KEY, JSON.stringify({ ...launch, token: created }));
@@ -370,10 +420,15 @@ export function claimPickerLaunch<F extends PickerFlow>(flow: F, owner?: string 
     if (stored.launch.flow !== flow) return { kind: 'other' };
     const launchOwner = stored.launch.owner ?? null;
     if (owner !== undefined && launchOwner !== null && launchOwner !== owner) return { kind: 'other' };
-    const result = (await ImagePicker.getPendingResultAsync()) as ImagePicker.ImagePickerResult | null;
-    if (stored.launch.flow === 'respond' && result && !result.canceled) {
-      await addRescue({ id: stored.token ?? newId(), launch: stored.launch, result });
+    // A current Scan marker that names no owner cannot be verified, so its photo is only reported, never attached.
+    if (stored.launch.flow === 'scan' && launchOwner === null && !stored.legacy) {
+      const unverified = (await ImagePicker.getPendingResultAsync()) as ImagePicker.ImagePickerResult | null;
+      await removeIfCurrent(stored.token);
+      return { kind: 'none', result: unverified };
     }
+    const result = stored.launch.flow === 'respond'
+      ? await rescueStoredRespond(stored as Stored & { launch: RespondLaunch })
+      : ((await ImagePicker.getPendingResultAsync()) as ImagePicker.ImagePickerResult | null);
     await removeIfCurrent(stored.token);
     return { kind: 'mine', launch: stored.launch as Extract<PickerLaunch, { flow: F }>, result };
   });

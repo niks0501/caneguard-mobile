@@ -175,4 +175,38 @@ describe('a photo rescued when Android recreated the activity', () => {
     expect(listFarmerFollowups(database, FARMER_A, inquiryId).find((item) => item.roundId === roundId)?.photoUri).toBe('file:///managed/new.jpg');
     expect(await rescued()).toBeNull();
   });
+
+  // CAW-143 review: a replay after the draft was written must respect the farmer's later photo edit.
+  it('does not reattach a photo the farmer replaced after the draft took it, even though its file still exists', async () => {
+    const stored = JSON.parse(await (async () => { await rescue(FARMER_A, 'file:///managed/rescued.jpg'); return (await rescued()) as string; })());
+    const key = Object.keys(stored)[0];
+    stored[key].attemptedAt = '2000-01-01T00:00:00.000Z';
+    await AsyncStorage.setItem('@caneguard/rescued-picker-photo', JSON.stringify(stored));
+    saveFarmerFollowupDraft(database, FARMER_A, inquiryId, roundId, { body: 'The leaf has spots.', photoUri: null });
+    await recoverFollowupPicker(database, FARMER_A, () => true);
+    expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0].photoUri).toBeNull();
+    expect(await rescued()).toBeNull();
+  });
+
+  it('still attaches a rescue whose attempt never reached the draft', async () => {
+    const stored = JSON.parse(await (async () => { await rescue(FARMER_A, 'file:///managed/rescued.jpg'); return (await rescued()) as string; })());
+    const key = Object.keys(stored)[0];
+    stored[key].attemptedAt = '2999-01-01T00:00:00.000Z';
+    await AsyncStorage.setItem('@caneguard/rescued-picker-photo', JSON.stringify(stored));
+    await recoverFollowupPicker(database, FARMER_A, () => true);
+    expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0].photoUri).toBe('file:///managed/rescued.jpg');
+  });
+
+  it('gives a farmer who signs in while another farmer\'s pass is pending a pass of their own', async () => {
+    const OTHER = 'another-owner';
+    await AsyncStorage.setItem('@caneguard/rescued-picker-photo', JSON.stringify({ [JSON.stringify([OTHER, inquiryId, roundId])]: { id: 'o', launch: { flow: 'respond', owner: OTHER, inquiryId, roundId }, result: photo } }));
+    let release: () => void = () => undefined;
+    jest.mocked(saveFarmerFollowupPhoto).mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve('file:///managed/other.jpg'); }));
+    const first = recoverFollowupPicker(database, OTHER, () => true);
+    await rescue(FARMER_A, 'file:///managed/rescued.jpg');
+    await recoverFollowupPicker(database, FARMER_A, () => true);
+    expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0].photoUri).toBe('file:///managed/rescued.jpg');
+    release();
+    await first;
+  });
 });

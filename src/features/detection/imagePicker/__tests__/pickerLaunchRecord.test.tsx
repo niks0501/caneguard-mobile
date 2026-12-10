@@ -61,10 +61,10 @@ it('lets Scan leave a Respond launch and its photo for Respond recovery', async 
 });
 
 it('does not hand a Scan photo to Respond recovery', async () => {
-  await leftover({ flow: 'scan', sourceType: 'camera', followUpOf: 'scan-9' });
+  await leftover({ flow: 'scan', sourceType: 'camera', followUpOf: 'scan-9', owner: 'farmer-a' });
   expect(await claimPickerLaunch('respond')).toEqual({ kind: 'other' });
   expect(ImagePicker.getPendingResultAsync).not.toHaveBeenCalled();
-  expect(await claimPickerLaunch('scan')).toMatchObject({ kind: 'mine', launch: { followUpOf: 'scan-9', sourceType: 'camera' } });
+  expect(await claimPickerLaunch('scan', 'farmer-a')).toMatchObject({ kind: 'mine', launch: { followUpOf: 'scan-9', sourceType: 'camera' } });
 });
 
 it('drops a Field Validation launch without giving its photo to Scan', async () => {
@@ -397,7 +397,7 @@ describe('after Android recreates the activity in the same runtime', () => {
 
   it('leaves a Scan launch and its native result for Scan\'s own claim after the activity is recreated', async () => {
     const runtime = freshRuntime();
-    const lost = openLaunch(runtime, { ...scan, followUpOf: 'record-9' });
+    const lost = openLaunch(runtime, { ...scan, followUpOf: 'record-9', owner: 'farmer-a' });
     await lost.opened;
     jest.mocked(ImagePicker.getPendingResultAsync).mockReset().mockResolvedValue(photo);
     await expect(runtime.abandonLaunchOnRootMount()).resolves.toMatchObject({ outcome: 'kept' });
@@ -406,7 +406,7 @@ describe('after Android recreates the activity in the same runtime', () => {
     expect(ImagePicker.getPendingResultAsync).not.toHaveBeenCalled();
     expect(await AsyncStorage.getItem(runtime.PICKER_RESCUE_KEY)).toBeNull();
     expect(await runtime.claimPickerLaunch('respond', 'farmer-a')).toEqual({ kind: 'other' });
-    expect(await runtime.claimPickerLaunch('scan')).toMatchObject({ kind: 'mine', launch: { followUpOf: 'record-9' }, result: photo });
+    expect(await runtime.claimPickerLaunch('scan', 'farmer-a')).toMatchObject({ kind: 'mine', launch: { followUpOf: 'record-9' }, result: photo });
   });
 
   it('reports a Field Validation photo as lost and keeps nothing', async () => {
@@ -495,10 +495,8 @@ describe('after Android recreates the activity in the same runtime', () => {
     expect(await stored()).toMatchObject(respond);
   });
 
-  it('binds a Scan launch to its launching owner and leaves it for that owner only', async () => {
+  it('binds a Scan launch to the owner that started it and leaves it for that owner only', async () => {
     const runtime = freshRuntime();
-    runtime.setPickerSessionOwner('farmer-a');
-    await runtime.launchPicker({ ...scan, followUpOf: 'record-9' }, async () => { throw new Error('process died'); }).catch(() => undefined);
     await AsyncStorage.setItem(runtime.PICKER_LAUNCH_KEY, JSON.stringify({ ...scan, followUpOf: 'record-9', owner: 'farmer-a', token: 'dead-process' }));
     jest.mocked(ImagePicker.getPendingResultAsync).mockReset().mockResolvedValue(photo);
     expect(await runtime.claimPickerLaunch('scan', 'farmer-b')).toEqual({ kind: 'other' });
@@ -507,12 +505,61 @@ describe('after Android recreates the activity in the same runtime', () => {
     expect(await runtime.claimPickerLaunch('scan', 'farmer-a')).toMatchObject({ kind: 'mine', launch: { followUpOf: 'record-9', owner: 'farmer-a' }, result: photo });
   });
 
-  it('writes the signed-in owner into a new Scan marker', async () => {
+  it('writes the initiating owner into a Scan marker, not whoever the root later reports', async () => {
     const runtime = freshRuntime();
-    runtime.setPickerSessionOwner('farmer-a');
+    runtime.setPickerSessionOwner('someone-else');
     let marker: string | null = null;
-    await runtime.launchPicker(scan, async () => { marker = await AsyncStorage.getItem(runtime.PICKER_LAUNCH_KEY); return cancelled; });
+    await runtime.launchPicker({ ...scan, owner: 'farmer-a' }, async () => { marker = await AsyncStorage.getItem(runtime.PICKER_LAUNCH_KEY); return cancelled; });
     expect(JSON.parse(marker ?? 'null')).toMatchObject({ flow: 'scan', owner: 'farmer-a' });
+  });
+
+  it('reports a current Scan marker with no owner as unverified and removes it, but trusts a shipped legacy marker', async () => {
+    const runtime = freshRuntime();
+    await AsyncStorage.setItem(runtime.PICKER_LAUNCH_KEY, JSON.stringify({ ...scan, token: 'dead-process' }));
+    jest.mocked(ImagePicker.getPendingResultAsync).mockReset().mockResolvedValue(photo);
+    expect(await runtime.claimPickerLaunch('scan', 'farmer-a')).toEqual({ kind: 'none', result: photo });
+    expect(await stored()).toBeNull();
+    await AsyncStorage.setItem('@caneguard/model-v0/pending-picker-source', 'camera');
+    expect(await runtime.claimPickerLaunch('scan', 'farmer-a')).toMatchObject({ kind: 'mine', launch: { sourceType: 'camera' } });
+  });
+
+  it('does not read the native slot while the rescue index cannot be read, in either path', async () => {
+    const runtime = freshRuntime();
+    await AsyncStorage.setItem(runtime.PICKER_RESCUE_KEY, '{not json');
+    await AsyncStorage.setItem(runtime.PICKER_LAUNCH_KEY, JSON.stringify({ ...respond, token: 'dead-process' }));
+    jest.mocked(ImagePicker.getPendingResultAsync).mockReset().mockResolvedValue(photo);
+    await expect(runtime.claimPickerLaunch('respond', 'farmer-a')).rejects.toThrow();
+    expect(ImagePicker.getPendingResultAsync).not.toHaveBeenCalled();
+    expect(await stored()).toMatchObject(respond);
+    // The same-runtime path: the record stays and the slot is left alone.
+    const fresh = freshRuntime();
+    await AsyncStorage.removeItem(fresh.PICKER_LAUNCH_KEY);
+    await AsyncStorage.removeItem(fresh.PICKER_RESCUE_KEY);
+    await openLaunch(fresh, respond).opened;
+    await AsyncStorage.setItem(fresh.PICKER_RESCUE_KEY, '{not json');
+    jest.mocked(ImagePicker.getPendingResultAsync).mockClear();
+    await expect(fresh.abandonLaunchOnRootMount()).resolves.toMatchObject({ outcome: 'kept' });
+    expect(ImagePicker.getPendingResultAsync).not.toHaveBeenCalled();
+    expect(await stored()).toMatchObject(respond);
+  });
+
+  it('keeps a result read from the native slot when the index write fails, and stores it on the next claim', async () => {
+    const runtime = freshRuntime();
+    await AsyncStorage.setItem(runtime.PICKER_LAUNCH_KEY, JSON.stringify({ ...respond, token: 'dead-process' }));
+    // Android clears its slot once read: the second read finds nothing.
+    jest.mocked(ImagePicker.getPendingResultAsync).mockReset().mockResolvedValueOnce(photo).mockResolvedValue(null);
+    jest.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error('storage full'));
+    await expect(runtime.claimPickerLaunch('respond', 'farmer-a')).rejects.toThrow('storage full');
+    expect(await runtime.claimPickerLaunch('respond', 'farmer-a')).toMatchObject({ kind: 'mine', result: photo });
+    expect(await runtime.listPickerRescues('farmer-a')).toMatchObject([{ id: 'dead-process', result: photo }]);
+  });
+
+  it('stores an outstanding Respond photo for its farmer before a new launch drains the slot', async () => {
+    const runtime = freshRuntime();
+    await AsyncStorage.setItem(runtime.PICKER_LAUNCH_KEY, JSON.stringify({ ...respond, token: 'dead-process' }));
+    jest.mocked(ImagePicker.getPendingResultAsync).mockReset().mockResolvedValueOnce(photo).mockResolvedValue(null);
+    await runtime.launchPicker({ flow: 'validation' }, async () => cancelled);
+    expect(await runtime.listPickerRescues('farmer-a')).toMatchObject([{ id: 'dead-process', launch: respond, result: photo }]);
   });
 
   it('treats an unreadable rescue index as unreadable, never as empty, and does not overwrite it', async () => {

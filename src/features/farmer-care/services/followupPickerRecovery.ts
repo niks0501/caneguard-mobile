@@ -1,5 +1,5 @@
 import type { CaneGuardDatabase } from '@/database/database';
-import { claimPickerLaunch, completePickerRescue, launchPicker, listPickerRescues, readPickerLaunch, recordRescueCopy, type Rescue } from '@/features/detection/imagePicker/pickerLaunchRecord';
+import { claimPickerLaunch, completePickerRescue, launchPicker, listPickerRescues, readPickerLaunch, recordRescueAttempt, recordRescueCopy, type Rescue } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import { isFarmerFollowupInquiryClosed, listFarmerFollowups, saveFarmerFollowupDraft } from '@/features/farmer-care/data/farmerFollowupRepository';
 import { deleteFarmerFollowupPhoto, farmerFollowupPhotoExists, saveFarmerFollowupPhoto } from '@/features/farmer-care/services/farmerFollowupPhoto';
 import { holdLiveScanImage, releaseLiveScanImage } from '@/features/records/services/liveScanImages';
@@ -13,7 +13,8 @@ export async function hasFollowupPicker(): Promise<boolean> {
   return (await readPickerLaunch())?.flow === 'respond';
 }
 
-let recovery: Promise<void> | null = null;
+// One pass per farmer: a farmer who signs in while another's pass is pending gets their own.
+const recoveries = new Map<string, Promise<void>>();
 /**
  * Brings every photo this farmer has waiting - from a launch Android interrupted, or rescued after the
  * activity was recreated - onto its own draft, each by its own launch. A photo stays stored until its
@@ -21,8 +22,9 @@ let recovery: Promise<void> | null = null;
  * photo to be retried, and a photo the draft already holds is only completed, never restored or deleted.
  */
 export function recoverFollowupPicker(database: CaneGuardDatabase, owner: string, isCurrent: () => boolean): Promise<void> {
-  if (recovery) return recovery;
-  recovery = (async () => {
+  const running = recoveries.get(owner);
+  if (running) return running;
+  const recovery = (async () => {
     // A fresh process: move the pending native result into the rescue index before the marker goes.
     await claimPickerLaunch('respond', owner);
     let failure: unknown = null;
@@ -30,7 +32,8 @@ export function recoverFollowupPicker(database: CaneGuardDatabase, owner: string
       try { await recoverRescue(database, owner, isCurrent, rescue); } catch (error) { failure ??= error; }
     }
     if (failure) throw failure;
-  })().finally(() => { recovery = null; });
+  })().finally(() => { recoveries.delete(owner); });
+  recoveries.set(owner, recovery);
   return recovery;
 }
 
@@ -52,6 +55,9 @@ async function recoverRescue(database: CaneGuardDatabase, owner: string, isCurre
   const row = rounds().find((item) => item.roundId === launch.roundId);
   // Replay after the draft write: the draft holds this copy already, so only the entry remains.
   if (managedUri && row?.photoUri === managedUri) { releaseLiveScanImage(managedUri); await completePickerRescue(rescue); return; }
+  // Replay after an attempt: a draft written since then is the farmer's own choice (they may have replaced
+  // or removed the photo), so the rescue is spent whether or not its file still exists.
+  if (rescue.attemptedAt && row && row.updatedAt >= rescue.attemptedAt) { await discard(); return; }
   if (!row || row.sendState !== 'draft' || isFarmerFollowupInquiryClosed(database, owner, launch.inquiryId)) { await discard(); return; }
   let waiting = false;
   try { waiting = JSON.parse(row.roundJson).state === 'waiting'; } catch { await discard(); return; }
@@ -80,6 +86,7 @@ async function recoverRescue(database: CaneGuardDatabase, owner: string, isCurre
       await discard();
       return;
     }
+    await recordRescueAttempt(rescue, new Date().toISOString());
     if (!saveFarmerFollowupDraft(database, owner, launch.inquiryId, launch.roundId, { body: current.body, photoUri: uri })) return;
     await completePickerRescue(rescue);
     if (current.photoUri && current.photoUri !== uri) {

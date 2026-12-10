@@ -28,7 +28,7 @@ export type ScanPickOutcome =
  */
 export async function pickScanImage(
   sourceType: ScanSourceType,
-  options: { followUpOf?: string | null } = {},
+  options: { followUpOf?: string | null; owner?: string | null } = {},
 ): Promise<ScanPickOutcome> {
   if (sourceType === 'camera') {
     try {
@@ -50,7 +50,7 @@ export async function pickScanImage(
   }
 
   try {
-    const result = await launchPicker({ flow: 'scan', followUpOf: options.followUpOf ?? null, sourceType }, () =>
+    const result = await launchPicker({ flow: 'scan', followUpOf: options.followUpOf ?? null, sourceType, owner: options.owner ?? null }, () =>
       sourceType === 'camera'
         ? ImagePicker.launchCameraAsync({ ...SCAN_IMAGE_PICKER_OPTIONS, cameraType: ImagePicker.CameraType.back })
         : ImagePicker.launchImageLibraryAsync(SCAN_IMAGE_PICKER_OPTIONS));

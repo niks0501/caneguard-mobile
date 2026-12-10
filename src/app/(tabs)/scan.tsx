@@ -191,6 +191,7 @@ export default function ScanScreen() {
     setActiveOperation(sourceType);
     const outcome = await pickScanImage(sourceType, {
       followUpOf: state.followUpOf ?? null,
+      owner: startingOwner,
     });
 
     const shouldOpenPreview = await withCleanup(async () => {

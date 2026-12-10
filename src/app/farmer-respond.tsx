@@ -73,9 +73,10 @@ function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) 
   const pick = async (camera: boolean) => {
     if (!ownerIdentity || !access.current) return;
     setBusy(true);
+    let launchToken: string | null = null;
     try {
       if (!inquiryId || !roundId) return;
-      await markFollowupPicker({ owner: ownerIdentity, inquiryId, roundId });
+      launchToken = await markFollowupPicker({ owner: ownerIdentity, inquiryId, roundId });
       const result = camera ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'] })
         : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'] });
       if (!access.current || result.canceled || !result.assets[0]) return;
@@ -92,7 +93,7 @@ function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) 
         }
       } finally { releaseLiveScanImage(uri); }
     } catch { if (access.current) setError(true); } finally {
-      try { await clearFollowupPicker(); } catch { if (access.current) setError(true); }
+      try { if (launchToken) await clearFollowupPicker(launchToken); } catch { if (access.current) setError(true); }
       if (access.current) setBusy(false);
     }
   };

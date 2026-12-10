@@ -263,7 +263,7 @@ describe('ScanScreen', () => {
     });
     expect(AsyncStorage.setItem).toHaveBeenCalledWith(
       '@caneguard/pending-picker-launch',
-      JSON.stringify({ flow: 'scan', followUpOf: null, sourceType: 'gallery' }),
+      expect.stringMatching(/"flow":"scan".*"sourceType":"gallery"/),
     );
     expect(mockDispatch).toHaveBeenCalledWith({
       type: 'SELECT_IMAGE',

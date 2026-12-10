@@ -10,6 +10,9 @@ import type { ScanSourceType } from '@/features/detection/types';
  */
 export const PICKER_LAUNCH_KEY = '@caneguard/pending-picker-launch';
 
+/** Markers written by earlier builds; an interrupted capture from one still carries its Check Again. */
+const LEGACY_SCAN_KEY = '@caneguard/model-v0/pending-picker-source';
+
 export type PickerLaunch =
   | { flow: 'scan'; sourceType: ScanSourceType; followUpOf: string | null }
   | { flow: 'respond'; owner: string; inquiryId: string; roundId: string }
@@ -17,70 +20,125 @@ export type PickerLaunch =
 
 export type PickerFlow = PickerLaunch['flow'];
 
-function parse(value: string | null): PickerLaunch | null {
-  if (!value) return null;
-  try {
-    const parsed = JSON.parse(value) as Record<string, unknown> | null;
-    if (!parsed || typeof parsed !== 'object') return null;
-    if (parsed.flow === 'validation') return { flow: 'validation' };
-    if (parsed.flow === 'scan' && (parsed.sourceType === 'camera' || parsed.sourceType === 'gallery')) {
-      return {
-        flow: 'scan',
-        sourceType: parsed.sourceType,
-        followUpOf: typeof parsed.followUpOf === 'string' && parsed.followUpOf.length > 0 ? parsed.followUpOf : null,
-      };
-    }
-    if (parsed.flow === 'respond' && typeof parsed.owner === 'string' && typeof parsed.inquiryId === 'string' && typeof parsed.roundId === 'string') {
-      return { flow: 'respond', owner: parsed.owner, inquiryId: parsed.inquiryId, roundId: parsed.roundId };
-    }
-  } catch { /* A corrupt record names no launch. */ }
+type Stored = { launch: PickerLaunch; token: string | null };
+
+function parseLaunch(parsed: Record<string, unknown> | null): PickerLaunch | null {
+  if (!parsed || typeof parsed !== 'object') return null;
+  if (parsed.flow === 'validation') return { flow: 'validation' };
+  if (parsed.flow === 'scan' && (parsed.sourceType === 'camera' || parsed.sourceType === 'gallery')) {
+    return {
+      flow: 'scan',
+      sourceType: parsed.sourceType,
+      followUpOf: typeof parsed.followUpOf === 'string' && parsed.followUpOf.length > 0 ? parsed.followUpOf : null,
+    };
+  }
+  if (parsed.flow === 'respond' && typeof parsed.owner === 'string' && typeof parsed.inquiryId === 'string' && typeof parsed.roundId === 'string') {
+    return { flow: 'respond', owner: parsed.owner, inquiryId: parsed.inquiryId, roundId: parsed.roundId };
+  }
   return null;
 }
 
-export async function readPickerLaunch(): Promise<PickerLaunch | null> {
-  return parse(await AsyncStorage.getItem(PICKER_LAUNCH_KEY));
+function parse(value: string | null): Stored | null {
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(value) as Record<string, unknown> | null;
+    const launch = parseLaunch(parsed);
+    return launch ? { launch, token: typeof parsed?.token === 'string' ? parsed.token : null } : null;
+  } catch { return null; }
+}
+
+/** The shipped Scan marker was a bare source string or a JSON object without a flow. */
+function parseLegacyScan(value: string | null): Stored | null {
+  if (value === 'camera' || value === 'gallery') return { launch: { flow: 'scan', sourceType: value, followUpOf: null }, token: null };
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(value) as Record<string, unknown> | null;
+    const launch = parseLaunch(parsed ? { ...parsed, flow: 'scan' } : null);
+    return launch ? { launch, token: null } : null;
+  } catch { return null; }
+}
+
+// One queue for every read and write, so overlapping flows cannot interleave on the one record.
+let queue: Promise<unknown> = Promise.resolve();
+function serialized<T>(task: () => Promise<T>): Promise<T> {
+  const next = queue.then(task, task);
+  queue = next.catch(() => undefined);
+  return next;
+}
+
+async function readStored(): Promise<Stored | null> {
+  const current = await AsyncStorage.getItem(PICKER_LAUNCH_KEY);
+  if (current !== null) return parse(current);
+  return parseLegacyScan(await AsyncStorage.getItem(LEGACY_SCAN_KEY));
+}
+
+async function removeRecord(): Promise<void> {
+  await AsyncStorage.removeItem(PICKER_LAUNCH_KEY);
+  await AsyncStorage.removeItem(LEGACY_SCAN_KEY);
+}
+
+/** Removes the record only while it is still the launch that token names. */
+async function removeIfCurrent(token: string | null): Promise<void> {
+  const stored = await readStored();
+  if (!stored || stored.token === token) await removeRecord();
+}
+
+export function readPickerLaunch(): Promise<PickerLaunch | null> {
+  return serialized(async () => (await readStored())?.launch ?? null);
+}
+
+async function settle(): Promise<void> {
+  const stored = await readStored();
+  if (!stored) return;
+  // Read the old result first: if the native read fails the record stays for a later retry.
+  await ImagePicker.getPendingResultAsync();
+  await removeRecord();
 }
 
 /** Discards the previous launch and its pending result so the new launch owns the next one. */
-export async function settlePickerLaunch(): Promise<void> {
-  const raw = await AsyncStorage.getItem(PICKER_LAUNCH_KEY);
-  if (raw === null) return;
-  await AsyncStorage.removeItem(PICKER_LAUNCH_KEY);
-  try { await ImagePicker.getPendingResultAsync(); } catch { /* A result nobody can claim is dropped. */ }
+export function settlePickerLaunch(): Promise<void> {
+  return serialized(settle);
 }
 
-/** Settles any older launch, then records the one about to start. */
-export async function beginPickerLaunch(launch: PickerLaunch): Promise<void> {
-  await settlePickerLaunch();
-  await AsyncStorage.setItem(PICKER_LAUNCH_KEY, JSON.stringify(launch));
+/** Settles any older launch, records the one about to start and returns its token. */
+export function beginPickerLaunch(launch: PickerLaunch): Promise<string> {
+  return serialized(async () => {
+    try { await settle(); } catch { await removeRecord(); }
+    const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    await AsyncStorage.setItem(PICKER_LAUNCH_KEY, JSON.stringify({ ...launch, token }));
+    return token;
+  });
 }
 
-export async function endPickerLaunch(): Promise<void> {
-  await AsyncStorage.removeItem(PICKER_LAUNCH_KEY);
+/** Finishes a launch; a newer launch's record is left alone. */
+export function endPickerLaunch(token: string): Promise<void> {
+  return serialized(() => removeIfCurrent(token));
 }
 
 export type PickerClaim<F extends PickerFlow> =
-  | { kind: 'none' }
+  | { kind: 'none'; result: ImagePicker.ImagePickerResult | null }
   | { kind: 'other' }
   | { kind: 'mine'; launch: Extract<PickerLaunch, { flow: F }>; result: ImagePicker.ImagePickerResult | null };
 
 /**
- * The one consumer of Android's pending result. A flow only takes it when the
- * record names that flow; a validation launch has no recovery and is settled.
+ * The one consumer of Android's pending result. A flow only takes it when the record names
+ * that flow; a validation launch has no recovery and is settled. The record is removed only
+ * after the native read succeeds, so a failed read can be retried.
  */
-export async function claimPickerLaunch<F extends PickerFlow>(flow: F): Promise<PickerClaim<F>> {
-  const launch = await readPickerLaunch();
-  if (!launch) {
-    // An unreadable record names no flow; drop it so it cannot linger.
-    await endPickerLaunch();
-    return { kind: 'none' };
-  }
-  if (launch.flow === 'validation') {
-    await settlePickerLaunch();
-    return { kind: 'other' };
-  }
-  if (launch.flow !== flow) return { kind: 'other' };
-  await endPickerLaunch();
-  const result = (await ImagePicker.getPendingResultAsync()) as ImagePicker.ImagePickerResult | null;
-  return { kind: 'mine', launch: launch as Extract<PickerLaunch, { flow: F }>, result };
+export function claimPickerLaunch<F extends PickerFlow>(flow: F): Promise<PickerClaim<F>> {
+  return serialized(async () => {
+    const stored = await readStored();
+    if (!stored) {
+      // An unmarked result cannot be verified; the caller reports it rather than attaching it.
+      return { kind: 'none', result: (await ImagePicker.getPendingResultAsync()) as ImagePicker.ImagePickerResult | null };
+    }
+    if (stored.launch.flow === 'validation') {
+      await settle();
+      return { kind: 'other' };
+    }
+    if (stored.launch.flow !== flow) return { kind: 'other' };
+    const result = (await ImagePicker.getPendingResultAsync()) as ImagePicker.ImagePickerResult | null;
+    await removeIfCurrent(stored.token);
+    return { kind: 'mine', launch: stored.launch as Extract<PickerLaunch, { flow: F }>, result };
+  });
 }

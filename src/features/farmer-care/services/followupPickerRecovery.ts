@@ -6,11 +6,11 @@ import { releaseLiveScanImage } from '@/features/records/services/liveScanImages
 
 type Launch = { owner: string; inquiryId: string; roundId: string };
 
-export async function markFollowupPicker(launch: Launch): Promise<void> {
-  await beginPickerLaunch({ flow: 'respond', ...launch });
+export async function markFollowupPicker(launch: Launch): Promise<string> {
+  return beginPickerLaunch({ flow: 'respond', ...launch });
 }
-export async function clearFollowupPicker(): Promise<void> {
-  await endPickerLaunch();
+export async function clearFollowupPicker(token: string): Promise<void> {
+  await endPickerLaunch(token);
 }
 export async function hasFollowupPicker(): Promise<boolean> {
   return (await readPickerLaunch())?.flow === 'respond';

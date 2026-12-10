@@ -28,17 +28,19 @@ export type ScanPickOutcome =
 export async function rememberPendingPickerSource(
   sourceType: ScanSourceType,
   followUpOf: string | null = null,
-) {
+): Promise<string | null> {
   try {
-    await beginPickerLaunch({ flow: 'scan', followUpOf, sourceType });
+    return await beginPickerLaunch({ flow: 'scan', followUpOf, sourceType });
   } catch {
     // Pending-result recovery is best effort.
+    return null;
   }
 }
 
-export async function clearPendingPickerSource() {
+export async function clearPendingPickerSource(token: string | null) {
+  if (token === null) return;
   try {
-    await endPickerLaunch();
+    await endPickerLaunch(token);
   } catch {
     // The marker contains no user image data and can be safely overwritten on
     // the next request.
@@ -73,7 +75,7 @@ export async function pickScanImage(
     }
   }
 
-  await rememberPendingPickerSource(sourceType, options.followUpOf ?? null);
+  const launchToken = await rememberPendingPickerSource(sourceType, options.followUpOf ?? null);
   try {
     const result =
       sourceType === 'camera'
@@ -94,7 +96,7 @@ export async function pickScanImage(
       stage: 'image-acquisition',
     };
   } finally {
-    await clearPendingPickerSource();
+    await clearPendingPickerSource(launchToken);
   }
 }
 

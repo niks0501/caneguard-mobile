@@ -130,7 +130,7 @@ export default function ScanScreen() {
         const claim = await claimPickerLaunch('scan');
         if (claim.kind === 'other') return;
         const pendingLaunch = claim.kind === 'mine' ? claim.launch : null;
-        const pendingResult = claim.kind === 'mine' ? claim.result : await ImagePicker.getPendingResultAsync();
+        const pendingResult = claim.result;
 
         // Never hand an interrupted selection to a different signed-in owner.
         if (!isMounted || !isOwnerCurrentRef.current(startingOwner)) {

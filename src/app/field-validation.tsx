@@ -66,8 +66,9 @@ interface ValidationPhotoSelection {
 
 /** Field Validation has no recovery; its launch is recorded so no other flow claims its result. */
 async function trackPickerLaunch<T>(launch: () => Promise<T>): Promise<T> {
-  try { await beginPickerLaunch({ flow: 'validation' }); } catch { /* Best effort. */ }
-  try { return await launch(); } finally { try { await endPickerLaunch(); } catch { /* Best effort. */ } }
+  let token: string | null = null;
+  try { token = await beginPickerLaunch({ flow: 'validation' }); } catch { /* Best effort. */ }
+  try { return await launch(); } finally { try { if (token) await endPickerLaunch(token); } catch { /* Best effort. */ } }
 }
 
 export default function FieldValidationScreen() {

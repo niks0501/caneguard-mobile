@@ -469,12 +469,16 @@ async function refreshRemoteState(
       const summary = remote.get(id);
       return !summary || (summary.followups === undefined && summary.followupState != null);
     });
-    const offset = remaining.length ? (missingInquiryOffsets.get(ownerIdentity) ?? 0) % remaining.length : 0;
-    // Do not put unrelated detail requests between a queued response and its upload.
-    const count = queued.length ? 0 : Math.min(MAX_INQUIRY_DETAIL_READS, remaining.length);
-    if (!queued.length && remaining.length) missingInquiryOffsets.set(ownerIdentity, offset + count);
-    else if (!remaining.length) missingInquiryOffsets.delete(ownerIdentity);
-    const detailIds = [...queued, ...Array.from({ length: count }, (_, index) => remaining[(offset + index) % remaining.length])];
+    const detailIds = [...queued];
+    const addCatchUp = () => {
+      const offset = remaining.length ? (missingInquiryOffsets.get(ownerIdentity) ?? 0) % remaining.length : 0;
+      const count = Math.min(MAX_INQUIRY_DETAIL_READS, remaining.length);
+      if (remaining.length) missingInquiryOffsets.set(ownerIdentity, offset + count);
+      else missingInquiryOffsets.delete(ownerIdentity);
+      detailIds.push(...Array.from({ length: count }, (_, index) => remaining[(offset + index) % remaining.length]));
+    };
+    // Catch up only if there is no queued payload ready to upload.
+    if (!queued.length) addCatchUp();
     let followupRefreshFailed = false;
     const followupReady: string[] = [];
     for (const uuid of detailIds) {
@@ -490,12 +494,19 @@ async function refreshRemoteState(
           followupRefreshFailed = true;
           if (error instanceof ApiHttpError && error.retryAfterMs) holdFarmerInquiryUntil(ownerIdentity, now() + error.retryAfterMs);
         }
+        const syncError = toSyncError(error, { endpoint: 'report' });
+        if (syncError.code === 'AUTH_REQUIRED' || syncError.code === 'API_FORBIDDEN' || syncError.code === 'CAPABILITY_REVOKED') {
+          followupRefreshFailed = true;
+          followupReady.length = 0;
+          break;
+        }
         // An unavailable queued round remains queued; never send against stale detail.
-        if (!(error instanceof ApiHttpError && error.status === 404) && isLater(toSyncError(error, { endpoint: 'report' }))) {
+        if (!(error instanceof ApiHttpError && error.status === 404) && isLater(syncError)) {
           if (queuedIds.size) followupRefreshFailed = true;
           break;
         }
       }
+      if (queued.length && uuid === queued[queued.length - 1] && !followupReady.length) addCatchUp();
     }
     if (!isCurrent()) return { answered: 0, followupRefreshFailed: true, followupReady: [] };
     const at = new Date(now()).toISOString();

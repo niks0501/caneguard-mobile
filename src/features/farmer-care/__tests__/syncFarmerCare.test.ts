@@ -102,7 +102,7 @@ describe('syncFarmerCare', () => {
     api.fetchInquiry.mockResolvedValue({ remoteId: 'queued-inquiry', clientUuid: null, status: 'reviewing', replies: [], followups: [] });
     const result = await run();
     expect(api.fetchInquiry.mock.calls[0][0]).toBe('queued-inquiry');
-    expect(api.fetchInquiry).toHaveBeenCalledTimes(1);
+    expect(api.fetchInquiry.mock.calls.map(([id]) => id)).toEqual(['queued-inquiry', 'original']);
     expect(result.followupRefreshFailed).toBe(true);
     expect(result.followupReady).toEqual([]);
   });
@@ -116,6 +116,7 @@ describe('syncFarmerCare', () => {
     const result = await run();
     expect(result.followupRefreshFailed).toBeUndefined();
     expect(result.followupReady).toEqual([JSON.stringify(['queued-inquiry', 'round', 'response-key'])]);
+    expect(api.fetchInquiry).toHaveBeenCalledTimes(1);
   });
 
   // CAW-138: an unavailable inquiry must not block another inquiry's response.
@@ -144,6 +145,43 @@ describe('syncFarmerCare', () => {
     expect(rows.find((row) => row.clientUuid === 'unavailable-key')).toMatchObject({ sendState: 'pending', body: 'A leaf', photoUri: 'file:///private-leaf.jpg' });
     expect(rows.find((row) => row.clientUuid === 'missing-key')).toMatchObject({ sendState: 'pending', body: 'A leaf' });
     expect(rows.find((row) => row.clientUuid === 'ready-key')).toMatchObject({ sendState: 'sent' });
+  });
+
+  // CAW-138: an account denial stops all private follow-up uploads.
+  it.each([401, 403])('does not send a refreshed response after a later detail returns %i', async (status) => {
+    const round = { id: 'round', round: 1, requested: 'both' as const, prompt: 'Show the leaf', state: 'waiting' as const, createdAt: null, answeredAt: null, withdrawnAt: null, answer: null, missingInformation: false, missingPhoto: false, hasPhoto: false };
+    for (const inquiryId of ['ready-inquiry', 'denied-inquiry']) {
+      database.insert(farmerFollowupResponses).values({ ownerIdentity: FARMER_A, inquiryId, roundId: round.id, roundJson: JSON.stringify(round), clientUuid: `${inquiryId}-key`, sendState: 'pending', body: 'A leaf', photoUri: 'file:///private-leaf.jpg', updatedAt: '2026-11-28' }).run();
+    }
+    api.submit.mockResolvedValueOnce({ remoteId: 'original', clientUuid: REQ, status: 'new', replies: [] });
+    api.fetchInquiry.mockImplementation(async (id) => {
+      if (id === 'denied-inquiry') throw new ApiHttpError(status, 'Access denied');
+      return { remoteId: id, clientUuid: null, status: 'reviewing', replies: [], followups: [round] };
+    });
+    jest.mocked(apiRequest).mockReset();
+    const result = await run();
+    expect(result.followupRefreshFailed).toBe(true);
+    expect(result.followupReady).toEqual([]);
+    await syncFarmerFollowups(database, FARMER_A, 'token', clock, () => true, () => true, undefined, new Set(result.followupReady));
+    expect(apiRequest).not.toHaveBeenCalled();
+    expect(database.select().from(farmerFollowupResponses).all().map((row) => row.sendState)).toEqual(['pending', 'pending']);
+  });
+
+  // CAW-138: a queued response must not hide final replies to older requests.
+  it('catches up an older final reply when every queued response is unavailable', async () => {
+    api.submit.mockResolvedValueOnce({ remoteId: 'older-inquiry', clientUuid: REQ, status: 'new', replies: [] });
+    await run();
+    api.fetchInquiries.mockResolvedValue(Array.from({ length: 50 }, (_, index) => ({ remoteId: `newer-${index}`, clientUuid: null, status: 'replied' as const, replies: [] })));
+    database.insert(farmerFollowupResponses).values({ ownerIdentity: FARMER_A, inquiryId: 'unavailable-inquiry', roundId: 'round', roundJson: '{}', clientUuid: 'unavailable-key', sendState: 'pending', body: 'A leaf', photoUri: 'file:///private-leaf.jpg', updatedAt: '2026-11-28' }).run();
+    api.fetchInquiry.mockReset().mockImplementation(async (id) => {
+      if (id === 'unavailable-inquiry') throw new ApiHttpError(404, 'Not found');
+      return { remoteId: id, clientUuid: REQ, status: 'replied', replies: [] };
+    });
+    const result = await run();
+    expect(api.fetchInquiry.mock.calls.map(([id]) => id)).toEqual(['unavailable-inquiry', 'older-inquiry']);
+    expect(row()).toMatchObject({ remoteStatus: 'replied' });
+    expect(result.followupReady).toEqual([]);
+    expect(database.select().from(farmerFollowupResponses).all()[0]).toMatchObject({ sendState: 'pending', body: 'A leaf', photoUri: 'file:///private-leaf.jpg' });
   });
 
   it('sends the saved photo and request once, with the plant and the unverified hint', async () => {

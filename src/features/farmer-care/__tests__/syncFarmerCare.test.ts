@@ -1,4 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
+import waiting from './fixtures/farmer-inquiry-followup-waiting.json';
+import answered from './fixtures/farmer-inquiry-followup-answered.json';
 
 import type { CaneGuardDatabase } from '@/database/database';
 import { farmerFollowupResponses } from '@/database/schema';
@@ -15,10 +17,13 @@ import {
   syncFarmerCare,
   type FarmerCareApi,
 } from '@/features/farmer-care/services/syncFarmerCare';
-import { ApiHttpError } from '@/features/shared/api/apiClient';
+import { ApiHttpError, apiRequest } from '@/features/shared/api/apiClient';
+import { fetchFarmerInquiry } from '@/features/farmer-care/api/farmerCareApi';
+import { syncFarmerFollowups } from '@/features/farmer-care/services/syncFarmerFollowups';
 import { FARMER_A, insertScan, openFarmerTestDatabase } from '../../../../test/farmerCareTestDatabase';
 
 jest.mock('expo-crypto', () => jest.requireActual('node:crypto'));
+jest.mock('@/features/shared/api/apiClient', () => ({ ...jest.requireActual('@/features/shared/api/apiClient'), apiRequest: jest.fn() }));
 
 const SCAN = '11111111-1111-4111-8111-111111111111';
 const CHECK_AGAIN = '22222222-2222-4222-8222-222222222222';
@@ -111,6 +116,34 @@ describe('syncFarmerCare', () => {
     const result = await run();
     expect(result.followupRefreshFailed).toBeUndefined();
     expect(result.followupReady).toEqual([JSON.stringify(['queued-inquiry', 'round', 'response-key'])]);
+  });
+
+  // CAW-138: an unavailable inquiry must not block another inquiry's response.
+  it('sends only a refreshed payload when another detail is missing or returns 404', async () => {
+    const inquiry = waiting.data.uuid;
+    const roundId = waiting.data.followups[0].uuid;
+    jest.mocked(apiRequest).mockReset().mockResolvedValueOnce(waiting);
+    const detail = await fetchFarmerInquiry(inquiry, 'token');
+    const round = detail.followups![0];
+    const unavailable = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab';
+    for (const [id, roundKey, key] of [[unavailable, roundId, 'unavailable-key'], [inquiry, 'missing-round', 'missing-key'], [inquiry, roundId, 'ready-key']]) {
+      database.insert(farmerFollowupResponses).values({ ownerIdentity: FARMER_A, inquiryId: id, roundId: roundKey, roundJson: JSON.stringify({ ...round, id: roundKey }), clientUuid: key, sendState: 'pending', body: 'A leaf', photoUri: id === unavailable ? 'file:///private-leaf.jpg' : null, updatedAt: '2026-11-28' }).run();
+    }
+    api.submit.mockResolvedValueOnce({ remoteId: 'original', clientUuid: REQ, status: 'new', replies: [] });
+    api.fetchInquiry.mockImplementation(async (id) => {
+      if (id === unavailable) throw new ApiHttpError(404, 'Not found');
+      return detail;
+    });
+    jest.mocked(apiRequest).mockReset().mockResolvedValue(answered);
+    const result = await run();
+    expect(result.followupRefreshFailed).toBe(true);
+    expect(result.followupReady).toEqual([JSON.stringify([inquiry, roundId, 'ready-key'])]);
+    await syncFarmerFollowups(database, FARMER_A, 'token', clock, () => true, () => true, undefined, new Set(result.followupReady));
+    expect(jest.mocked(apiRequest).mock.calls.map(([path]) => path)).toEqual([`/api/v1/mobile/farmer/inquiries/${inquiry}/followups/${roundId}/answer`]);
+    const rows = database.select().from(farmerFollowupResponses).all();
+    expect(rows.find((row) => row.clientUuid === 'unavailable-key')).toMatchObject({ sendState: 'pending', body: 'A leaf', photoUri: 'file:///private-leaf.jpg' });
+    expect(rows.find((row) => row.clientUuid === 'missing-key')).toMatchObject({ sendState: 'pending', body: 'A leaf' });
+    expect(rows.find((row) => row.clientUuid === 'ready-key')).toMatchObject({ sendState: 'sent' });
   });
 
   it('sends the saved photo and request once, with the plant and the unverified hint', async () => {

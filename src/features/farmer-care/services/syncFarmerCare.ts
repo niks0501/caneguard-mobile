@@ -476,10 +476,14 @@ async function refreshRemoteState(
     else if (!remaining.length) missingInquiryOffsets.delete(ownerIdentity);
     const detailIds = [...queued, ...Array.from({ length: count }, (_, index) => remaining[(offset + index) % remaining.length])];
     let followupRefreshFailed = false;
+    const followupReady: string[] = [];
     for (const uuid of detailIds) {
       try {
         const detail = await api.fetchInquiry(uuid, token);
-        if (queuedIds.has(uuid) && queuedRows.some((row) => row.inquiryId === uuid && !detail.followups?.some((round) => round.id === row.roundId))) followupRefreshFailed = true;
+        for (const row of queuedRows.filter((item) => item.inquiryId === uuid)) {
+          if (detail.followups?.some((round) => round.id === row.roundId)) followupReady.push(farmerFollowupClaimKey(row));
+          else followupRefreshFailed = true;
+        }
         remote.set(uuid, detail);
       } catch (error: unknown) {
         if (queuedIds.has(uuid)) {
@@ -499,7 +503,7 @@ async function refreshRemoteState(
     for (const inquiry of remote.values()) {
       cacheRemoteFarmerInquiry(database, ownerIdentity, inquiry, at);
     }
-    return { answered, followupRefreshFailed, followupReady: followupRefreshFailed ? [] : queuedRows.map(farmerFollowupClaimKey) };
+    return { answered, followupRefreshFailed, followupReady };
   } catch (error) {
     // Offline or paused: the last known state keeps reading fine, without sending stale responses.
     if (queuedIds.size && error instanceof ApiHttpError && error.retryAfterMs) holdFarmerInquiryUntil(ownerIdentity, now() + error.retryAfterMs);

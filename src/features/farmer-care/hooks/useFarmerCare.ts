@@ -117,7 +117,7 @@ export function useFarmerCare() {
         }
         const result = await syncFarmerCare({ database, ownerIdentity, token, refreshAdvisories, canApplyAdvisories });
         const sessionStillCurrent = () => isSessionCurrent?.(token, ownerIdentity) ?? true;
-        if (sessionStillCurrent() && (!result.followupRefreshFailed || farmerInquiryIsHeld(ownerIdentity, Date.now()))) await syncFarmerFollowups(database, ownerIdentity, token, Date.now(), undefined, sessionStillCurrent, (deadline) => {
+        if (sessionStillCurrent() && (!result.followupRefreshFailed || result.followupReady?.length || farmerInquiryIsHeld(ownerIdentity, Date.now()))) await syncFarmerFollowups(database, ownerIdentity, token, Date.now(), undefined, sessionStillCurrent, (deadline) => {
           const previous = followupWakeTimers.get(ownerIdentity);
           if (previous) clearTimeout(previous);
           const timer = setTimeout(() => {

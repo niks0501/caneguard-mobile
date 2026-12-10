@@ -33,6 +33,24 @@ it('wakes the existing sync path at the hold deadline while the session is curre
   } finally { native.close(); jest.useRealTimers(); }
 });
 
+// CAW-138: independent refreshed responses can send when another detail is unavailable.
+it('starts the worker with only refreshed payloads when another detail is unavailable', async () => {
+  const { database, native } = openFarmerTestDatabase();
+  mockDatabase = database;
+  mockSessionActive = true;
+  try {
+    await AsyncStorage.clear();
+    jest.mocked(syncFarmerCare).mockReset().mockResolvedValue({ sent: 0, waiting: 0, failed: 0, newlyAnswered: 0, held: false, advisoriesRefreshed: false, followupRefreshFailed: true, followupReady: ['ready-key'] });
+    jest.mocked(syncFarmerFollowups).mockReset().mockResolvedValue(undefined);
+    let care!: ReturnType<typeof useFarmerCare>;
+    function Harness() { care = useFarmerCare(); return null; }
+    await render(<Harness />);
+    await act(async () => { await care.syncNow(); });
+    expect(syncFarmerFollowups).toHaveBeenCalledTimes(1);
+    expect(jest.mocked(syncFarmerFollowups).mock.calls[0][7]).toEqual(new Set(['ready-key']));
+  } finally { native.close(); }
+});
+
 // A queued private photo waits if the round detail cannot be refreshed.
 it('does not start a follow-up send when queued detail is unavailable', async () => {
   const { database, native } = openFarmerTestDatabase();

@@ -5,6 +5,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import FarmerRespondScreen from '@/app/farmer-respond';
 import type { CaneGuardDatabase } from '@/database/database';
 import { cacheFarmerFollowups, listFarmerFollowups } from '@/features/farmer-care/data/farmerFollowupRepository';
+import { deleteFarmerFollowupPhoto, saveFarmerFollowupPhoto } from '@/features/farmer-care/services/farmerFollowupPhoto';
 import { FARMER_A, openFarmerTestDatabase } from '../../../test/farmerCareTestDatabase';
 
 let mockDatabase: CaneGuardDatabase;
@@ -22,6 +23,8 @@ jest.mock('@/features/farmer-care/services/farmerFollowupPhoto', () => ({ saveFa
 
 beforeEach(() => {
   mockGrace = false;
+  jest.mocked(deleteFarmerFollowupPhoto).mockReset();
+  jest.mocked(saveFarmerFollowupPhoto).mockReset().mockResolvedValue('file:///managed/leaf.jpg');
   ({ database: mockDatabase, native } = openFarmerTestDatabase());
   (useLocalSearchParams as jest.Mock).mockReturnValue({ inquiryId, roundId });
   cacheFarmerFollowups(mockDatabase, FARMER_A, inquiryId, [{ id: roundId, round: 1, requested: 'both', prompt: 'Show the underside of the leaf.', state: 'waiting', createdAt: null, answeredAt: null, withdrawnAt: null, answer: null, missingInformation: false, missingPhoto: false, hasPhoto: false }]);
@@ -34,6 +37,29 @@ it('does not offer response editing during offline grace', async () => {
   await render(<FarmerRespondScreen />);
   expect(screen.queryByLabelText('Your response')).toBeNull();
   expect(screen.queryByText('Send')).toBeNull();
+});
+
+// CAW-138: a failed cleanup cannot restore a removed photo to the saved draft.
+it('keeps the committed removal when deleting the old photo fails', async () => {
+  await render(<FarmerRespondScreen />);
+  await fireEvent.press(screen.getByText('Choose photo'));
+  await waitFor(() => expect(screen.getByText('Remove photo')).toBeOnTheScreen());
+  jest.mocked(deleteFarmerFollowupPhoto).mockImplementation(() => { throw new Error('delete failed'); });
+  await fireEvent.press(screen.getByText('Remove photo'));
+  await fireEvent.changeText(screen.getByLabelText('Your response'), 'The leaf is dry');
+  expect(listFarmerFollowups(mockDatabase, FARMER_A, inquiryId)[0]).toMatchObject({ body: 'The leaf is dry', photoUri: null });
+  expect(screen.queryByText('Remove photo')).toBeNull();
+});
+
+it('keeps the committed replacement when deleting the old photo fails', async () => {
+  jest.mocked(saveFarmerFollowupPhoto).mockResolvedValueOnce('file:///managed/leaf-one.jpg').mockResolvedValueOnce('file:///managed/leaf-two.jpg');
+  await render(<FarmerRespondScreen />);
+  await fireEvent.press(screen.getByText('Choose photo'));
+  await waitFor(() => expect(screen.getByText('Remove photo')).toBeOnTheScreen());
+  jest.mocked(deleteFarmerFollowupPhoto).mockImplementation((_owner, uri) => { if (uri === 'file:///managed/leaf-one.jpg') throw new Error('delete failed'); });
+  await fireEvent.press(screen.getByText('Choose photo'));
+  await fireEvent.changeText(screen.getByLabelText('Your response'), 'The leaf is dry');
+  expect(listFarmerFollowups(mockDatabase, FARMER_A, inquiryId)[0]).toMatchObject({ body: 'The leaf is dry', photoUri: 'file:///managed/leaf-two.jpg' });
 });
 
 // CAW-138: a farmer can save a draft with text and one photo, then explicitly queue both.

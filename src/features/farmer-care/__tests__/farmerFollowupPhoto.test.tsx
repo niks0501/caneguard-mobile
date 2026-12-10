@@ -50,7 +50,7 @@ it('uploads and removes a managed photo through the default worker path', async 
     saveFarmerFollowupDraft(database, FARMER_A, remote.remoteId, round.id, { body: '', photoUri: uri });
     queueFarmerFollowupResponse(database, FARMER_A, remote.remoteId, round.id);
     await syncFarmerFollowups(database, FARMER_A, 'token', Date.parse('2026-12-10T01:00:00Z'));
-    expect(listFarmerFollowups(database, FARMER_A, remote.remoteId)[0].sendState).toBe('sent');
+    expect(listFarmerFollowups(database, FARMER_A, remote.remoteId)[0]).toMatchObject({ sendState: 'sent', photoUri: null });
     expect(mockFiles.has(uri)).toBe(false);
   } finally { native.close(); }
 });

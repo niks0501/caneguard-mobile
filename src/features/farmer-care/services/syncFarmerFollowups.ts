@@ -12,6 +12,7 @@ import { farmerInquiryIsHeld, holdFarmerInquiryUntil, inquiryHoldsUntilMs } from
 
 // One worker per database and owner: on process restart there is no live owner of a stored claim.
 const active = new WeakMap<CaneGuardDatabase, Set<string>>();
+const wakeAfterActive = new WeakMap<CaneGuardDatabase, Map<string, () => void>>();
 
 /** Each claimed payload and UUID stay immutable until the server acknowledges or refuses it. */
 export async function syncFarmerFollowups(
@@ -19,10 +20,19 @@ export async function syncFarmerFollowups(
   imageExists: (uri: string) => boolean = (uri) => isFarmerFollowupPhotoUri(owner, uri) && new File(uri).exists,
   sessionIsCurrent: () => boolean = () => true,
   onHold?: (deadline: number) => void,
+  refreshed?: ReadonlySet<string>,
 ): Promise<void> {
   let owners = active.get(database);
   if (!owners) { owners = new Set(); active.set(database, owners); }
-  if (!sessionIsCurrent() || owners.has(owner)) return;
+  if (!sessionIsCurrent()) return;
+  if (owners.has(owner)) {
+    if (onHold) {
+      let waiting = wakeAfterActive.get(database);
+      if (!waiting) { waiting = new Map(); wakeAfterActive.set(database, waiting); }
+      waiting.set(owner, () => { if (sessionIsCurrent()) onHold(Date.now()); });
+    }
+    return;
+  }
   if (farmerInquiryIsHeld(owner, nowMs)) { onHold?.(inquiryHoldsUntilMs.get(owner)!); return; }
   owners.add(owner);
   const isReadCurrent = inquiryReadIsCurrent(database, owner);
@@ -33,7 +43,7 @@ export async function syncFarmerFollowups(
     recoverFarmerFollowupClaims(database, owner);
     while (isCurrent()) {
       const attempt = `${new Date(nowMs).toISOString()}|${randomUUID()}`;
-      const [row] = claimFarmerFollowupResponses(database, owner, attempt, '');
+      const [row] = claimFarmerFollowupResponses(database, owner, attempt, '', refreshed);
       if (!row) return;
       if (row.photoUri) {
         let exists = false;
@@ -82,5 +92,9 @@ export async function syncFarmerFollowups(
     }
   } finally {
     owners.delete(owner);
+    const waiting = wakeAfterActive.get(database);
+    const wake = waiting?.get(owner);
+    waiting?.delete(owner);
+    wake?.();
   }
 }

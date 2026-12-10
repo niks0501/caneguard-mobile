@@ -1,8 +1,7 @@
 /**
- * Managed scan images the app is showing right now but no record or checkpoint names yet
- * (a photo the Guard rejected, kept so "Use this photo anyway" still has a file). The
- * orphan sweep skips these, so a sweep during the session cannot delete a photo on screen.
- * In memory only: after a restart the photo is a plain orphan and the sweep removes it.
+ * Images still in use but not yet named by a record or checkpoint: displayed scan photos
+ * and follow-up photo copies awaiting draft persistence. The orphan sweep skips them.
+ * In memory only: after a restart an unreferenced file is an orphan and may be removed.
  */
 const liveUris = new Set<string>();
 

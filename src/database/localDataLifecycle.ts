@@ -971,11 +971,15 @@ function sweepOrphanedOwnerImages(
       );
     }
   }
-  for (const uri of listFarmerFollowupPhotoUris(owner)) {
-    if (referenced.has(uri) || isLiveScanImage(uri)) continue;
-    try { deleteFarmerFollowupPhoto(owner, uri); } catch (error: unknown) {
-      errors.push(toStorageError(error, 'IMAGE_DELETE_FAILED', 'A leftover follow-up photo could not be removed during local-data cleanup.'));
+  try {
+    for (const uri of listFarmerFollowupPhotoUris(owner)) {
+      if (referenced.has(uri) || isLiveScanImage(uri)) continue;
+      try { deleteFarmerFollowupPhoto(owner, uri); } catch (error: unknown) {
+        errors.push(toStorageError(error, 'IMAGE_DELETE_FAILED', 'A leftover follow-up photo could not be removed during local-data cleanup.'));
+      }
     }
+  } catch (error: unknown) {
+    errors.push(toStorageError(error, 'IMAGE_DELETE_FAILED', 'Follow-up photos could not be listed during local-data cleanup.'));
   }
   for (const uri of listAerialUploadPhotoUris(owner)) {
     if (referenced.has(uri)) {
@@ -1021,8 +1025,8 @@ function readReferencedImageUris(
       }
     }
   }
-  for (const row of database.select({ photoUri: farmerFollowupResponses.photoUri }).from(farmerFollowupResponses).where(eq(farmerFollowupResponses.ownerIdentity, owner)).all()) {
-    if (row.photoUri) referenced.add(row.photoUri);
+  for (const row of database.select({ photoUri: farmerFollowupResponses.photoUri, state: farmerFollowupResponses.sendState }).from(farmerFollowupResponses).where(eq(farmerFollowupResponses.ownerIdentity, owner)).all()) {
+    if (row.photoUri && row.state !== 'sent') referenced.add(row.photoUri);
   }
   const completionRows = database
     .select({ freshPhotoUri: fieldValidationCompletions.freshPhotoUri })

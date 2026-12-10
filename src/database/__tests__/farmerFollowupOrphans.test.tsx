@@ -4,6 +4,7 @@ import { holdLiveScanImage, releaseLiveScanImage } from '@/features/records/serv
 import { FARMER_A, openFarmerTestDatabase } from '../../../test/farmerCareTestDatabase';
 
 const mockFiles = new Set<string>();
+let mockListFails = false;
 jest.mock('expo-file-system', () => {
   const join = (parts: (string | { uri: string })[]) => parts.map((part) => typeof part === 'string' ? part : part.uri).map((part) => part.replace(/\/$/, '')).join('/');
   class File {
@@ -16,7 +17,7 @@ jest.mock('expo-file-system', () => {
     uri: string;
     constructor(...parts: (string | { uri: string })[]) { this.uri = `${join(parts)}/`; }
     get exists() { return [...mockFiles].some((uri) => uri.startsWith(this.uri)); }
-    list() { return [...mockFiles].filter((uri) => uri.startsWith(this.uri)).map((uri) => new File(uri)); }
+    list() { if (mockListFails && this.uri.includes('/followup-photos/')) throw new Error('directory unavailable'); return [...mockFiles].filter((uri) => uri.startsWith(this.uri)).map((uri) => new File(uri)); }
   }
   return { Directory, File, Paths: { document: { uri: 'file:///documents' } } };
 });
@@ -28,14 +29,30 @@ it('sweeps an orphan while keeping retained and active follow-up photos', async 
   const retained = `${prefix}a66e3cc9-6c21-4c66-98e2-f63eb0b2ff17.jpg`;
   const orphan = `${prefix}51214146-7439-48e0-aef4-d0e003f194b4.jpg`;
   const active = `${prefix}41576d8a-3d6a-49f5-8d04-0b2971757ea6.jpg`;
+  const acknowledged = `${prefix}01a25ba6-448b-70b0-8559-53882346aaa5.jpg`;
   try {
     mockFiles.clear();
-    [retained, orphan, active].forEach((uri) => mockFiles.add(uri));
+    [retained, orphan, active, acknowledged].forEach((uri) => mockFiles.add(uri));
     holdLiveScanImage(active);
     database.insert(farmerFollowupResponses).values({ ownerIdentity: FARMER_A, inquiryId: 'inquiry', roundId: 'round', roundJson: '{}', clientUuid: 'key', sendState: 'draft', photoUri: retained, updatedAt: '2026-01-01' }).run();
+    database.insert(farmerFollowupResponses).values({ ownerIdentity: FARMER_A, inquiryId: 'inquiry', roundId: 'old-round', roundJson: '{}', clientUuid: 'old-key', sendState: 'sent', photoUri: acknowledged, updatedAt: '2026-01-01' }).run();
     await purgeExpiredLocalData(database, FARMER_A, new Date('2026-12-10T00:00:00.000Z'));
     expect(mockFiles.has(retained)).toBe(true);
     expect(mockFiles.has(active)).toBe(true);
     expect(mockFiles.has(orphan)).toBe(false);
+    expect(mockFiles.has(acknowledged)).toBe(false);
   } finally { releaseLiveScanImage(active); native.close(); mockFiles.clear(); }
+});
+
+// Retention must report filesystem cleanup failure without undoing completed database cleanup.
+it('returns a cleanup warning if listing follow-up photos fails', async () => {
+  const { database, native } = openFarmerTestDatabase();
+  const uri = `file:///documents/caneguard/followup-photos/${FARMER_A}/51214146-7439-48e0-aef4-d0e003f194b4.jpg`;
+  try {
+    mockFiles.add(uri);
+    mockListFails = true;
+    const result = await purgeExpiredLocalData(database, FARMER_A, new Date('2026-12-10T00:00:00.000Z'));
+    expect(result.imageCleanupErrors).toHaveLength(1);
+    expect(mockFiles.has(uri)).toBe(true);
+  } finally { mockListFails = false; mockFiles.clear(); native.close(); }
 });

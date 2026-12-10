@@ -11,6 +11,8 @@ export interface RemoteFarmerInquiry {
   replies: FarmerInquiryReply[];
   /** Undefined on list responses and older servers. */
   followups?: FarmerInquiryFollowup[];
+  /** Latest round summary on list responses; undefined on older servers. */
+  followupState?: FarmerInquiryFollowup['state'] | null;
   /** Photos the office holds for this request, or null when the response did not list them. */
   photoCount?: number | null;
   barangay?: string;
@@ -279,8 +281,12 @@ function parseInquiry(raw: unknown): RemoteFarmerInquiry | null {
       missingPhoto: value.missing_photo === true, hasPhoto: value.photo != null,
     }];
   }) : undefined;
+  const followupState = row.followup_state === null ? null
+    : ['waiting', 'answered', 'withdrawn'].includes(str(row.followup_state))
+      ? row.followup_state as FarmerInquiryFollowup['state'] : undefined;
   return {
     remoteId, clientUuid: str(row.client_uuid) || null, status, replies, photoCount, followups,
+    ...(followupState !== undefined ? { followupState } : {}),
     barangay: str(row.barangay), landmark: nonBlank(row.landmark), concern: nonBlank(row.concern),
     createdAt: nonBlank(row.created_at),
   };

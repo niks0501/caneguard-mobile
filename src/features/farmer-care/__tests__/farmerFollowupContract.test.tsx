@@ -1,6 +1,6 @@
 import waiting from './fixtures/farmer-inquiry-followup-waiting.json';
 import answered from './fixtures/farmer-inquiry-followup-answered.json';
-import { buildFarmerFollowupAnswerForm, fetchFarmerInquiry } from '@/features/farmer-care/api/farmerCareApi';
+import { buildFarmerFollowupAnswerForm, fetchFarmerInquiries, fetchFarmerInquiry } from '@/features/farmer-care/api/farmerCareApi';
 import { apiRequest } from '@/features/shared/api/apiClient';
 
 jest.mock('@/features/shared/api/apiClient', () => ({
@@ -15,6 +15,14 @@ it('reads the Laravel waiting and answered fixtures without changing the origina
   expect(before.followups?.[0]).toMatchObject({ state: 'waiting', requested: 'both', prompt: 'Show the underside of the leaf.' });
   expect(after).toMatchObject({ status: 'reviewing', photoCount: 2 });
   expect(after.followups?.[0]).toMatchObject({ state: 'answered', missingInformation: true, missingPhoto: false, hasPhoto: true });
+});
+
+// The list contract exposes the latest round as followup_state instead of detail rows.
+it('reads the list round summary without inventing details', async () => {
+  jest.mocked(apiRequest).mockResolvedValueOnce({ data: [{ ...waiting.data, followups: undefined, followup_state: 'waiting' }] });
+  const [inquiry] = await fetchFarmerInquiries('token');
+  expect(inquiry.followupState).toBe('waiting');
+  expect(inquiry.followups).toBeUndefined();
 });
 
 it('builds a partial answer with one photo and its persisted idempotency key', () => {

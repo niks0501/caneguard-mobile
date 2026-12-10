@@ -62,18 +62,22 @@ function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) 
       try {
         if (!access.current) { deleteFarmerFollowupPhoto(ownerIdentity, uri); return; }
         if (!save(bodyRef.current, uri)) { deleteFarmerFollowupPhoto(ownerIdentity, uri); setError(true); return; }
-        deleteFarmerFollowupPhoto(ownerIdentity, photoRef.current);
+        const previous = photoRef.current;
         photoRef.current = uri;
         setPhoto(uri);
         setError(false);
+        if (previous !== uri) {
+          try { deleteFarmerFollowupPhoto(ownerIdentity, previous); } catch { /* Orphan cleanup retries later. */ }
+        }
       } finally { releaseLiveScanImage(uri); }
     } catch { if (access.current) setError(true); } finally { if (access.current) setBusy(false); }
   };
   const remove = () => {
     if (!ownerIdentity || !save(bodyRef.current, null)) { setError(true); return; }
-    deleteFarmerFollowupPhoto(ownerIdentity, photoRef.current);
+    const previous = photoRef.current;
     photoRef.current = null;
     setPhoto(null);
+    try { deleteFarmerFollowupPhoto(ownerIdentity, previous); } catch { /* Orphan cleanup retries later. */ }
   };
   const send = () => {
     if (!access.current || !ownerIdentity || !queueFarmerFollowupResponse(database, ownerIdentity, inquiryId, roundId)) { setError(true); return; }

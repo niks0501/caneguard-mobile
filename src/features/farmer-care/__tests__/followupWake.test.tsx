@@ -32,3 +32,20 @@ it('wakes the existing sync path at the hold deadline while the session is curre
     expect(syncFarmerCare).toHaveBeenCalledTimes(2);
   } finally { native.close(); jest.useRealTimers(); }
 });
+
+// A queued private photo waits if the round detail cannot be refreshed.
+it('does not start a follow-up send when queued detail is unavailable', async () => {
+  const { database, native } = openFarmerTestDatabase();
+  mockDatabase = database;
+  mockSessionActive = true;
+  try {
+    await AsyncStorage.clear();
+    jest.mocked(syncFarmerCare).mockReset().mockResolvedValue({ sent: 0, waiting: 0, failed: 0, newlyAnswered: 0, held: false, advisoriesRefreshed: false, followupRefreshFailed: true });
+    jest.mocked(syncFarmerFollowups).mockReset().mockResolvedValue(undefined);
+    let care!: ReturnType<typeof useFarmerCare>;
+    function Harness() { care = useFarmerCare(); return null; }
+    await render(<Harness />);
+    await act(async () => { await care.syncNow(); });
+    expect(syncFarmerFollowups).not.toHaveBeenCalled();
+  } finally { native.close(); }
+});

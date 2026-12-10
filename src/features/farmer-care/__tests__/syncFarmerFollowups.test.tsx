@@ -110,6 +110,26 @@ describe('farmer follow-up send', () => {
     expect(jest.mocked(apiRequest)).toHaveBeenCalledTimes(calls);
   });
 
+  it('requests a new sync after a concurrent worker finishes', async () => {
+    let acknowledge!: (value: typeof answered) => void;
+    jest.mocked(apiRequest).mockImplementationOnce(() => new Promise((resolve) => { acknowledge = resolve; }));
+    const start = Date.parse('2026-12-10T01:00:00Z');
+    const first = syncFarmerFollowups(database, FARMER_A, 'token', start, () => true);
+    const wake = jest.fn();
+    await syncFarmerFollowups(database, FARMER_A, 'token', start, () => true, () => true, wake);
+    expect(wake).not.toHaveBeenCalled();
+    acknowledge(answered);
+    await first;
+    expect(wake).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not send a response queued after the detail snapshot', async () => {
+    const calls = jest.mocked(apiRequest).mock.calls.length;
+    await syncFarmerFollowups(database, FARMER_A, 'token', Date.parse('2026-12-10T01:00:00Z'), () => true, () => true, undefined, new Set());
+    expect(jest.mocked(apiRequest)).toHaveBeenCalledTimes(calls);
+    expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0].sendState).toBe('pending');
+  });
+
   it('does not start a photo upload after the originating session ends', async () => {
     const calls = jest.mocked(apiRequest).mock.calls.length;
     await syncFarmerFollowups(database, FARMER_A, 'token', Date.parse('2026-12-10T01:00:00Z'), () => true, () => false);
@@ -146,6 +166,17 @@ describe('farmer follow-up send', () => {
     const form = jest.mocked(apiRequest).mock.calls.at(-1)?.[1]?.body as FormData;
     expect(form.get('client_uuid')).toBe(key);
     expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0].sendState).toBe('sent');
+  });
+
+  it('does not replay a previously attempted answer after the round is withdrawn', async () => {
+    jest.mocked(apiRequest).mockRejectedValueOnce(new Error('connection lost'));
+    await syncFarmerFollowups(database, FARMER_A, 'token', Date.parse('2026-12-10T01:00:00Z'), () => true);
+    const row = listFarmerFollowups(database, FARMER_A, inquiryId)[0];
+    cacheFarmerFollowups(database, FARMER_A, inquiryId, [{ ...JSON.parse(row.roundJson), state: 'withdrawn' }]);
+    const calls = jest.mocked(apiRequest).mock.calls.length;
+    await syncFarmerFollowups(database, FARMER_A, 'token', Date.parse('2026-12-10T01:01:00Z'), () => true);
+    expect(jest.mocked(apiRequest)).toHaveBeenCalledTimes(calls);
+    expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0].sendState).toBe('failed');
   });
 
   it('does not upload a locally known withdrawn round', async () => {

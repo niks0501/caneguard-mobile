@@ -23,6 +23,7 @@ import {
 } from '@/features/farmer-care/services/advisoryRefreshClock';
 import { syncFarmerCare } from '@/features/farmer-care/services/syncFarmerCare';
 import { syncFarmerFollowups } from '@/features/farmer-care/services/syncFarmerFollowups';
+import { farmerInquiryIsHeld } from '@/features/farmer-care/services/inquirySyncHold';
 import { net } from '@/features/net/reconnectCoordinator';
 import { NASUGBU_BARANGAYS } from '@/features/reports/referenceData/nasugbuSeed';
 import { ApiHttpError } from '@/features/shared/api/apiClient';
@@ -116,7 +117,7 @@ export function useFarmerCare() {
         }
         const result = await syncFarmerCare({ database, ownerIdentity, token, refreshAdvisories, canApplyAdvisories });
         const sessionStillCurrent = () => isSessionCurrent?.(token, ownerIdentity) ?? true;
-        if (sessionStillCurrent()) await syncFarmerFollowups(database, ownerIdentity, token, Date.now(), undefined, sessionStillCurrent, (deadline) => {
+        if (sessionStillCurrent() && (!result.followupRefreshFailed || farmerInquiryIsHeld(ownerIdentity, Date.now()))) await syncFarmerFollowups(database, ownerIdentity, token, Date.now(), undefined, sessionStillCurrent, (deadline) => {
           const previous = followupWakeTimers.get(ownerIdentity);
           if (previous) clearTimeout(previous);
           const timer = setTimeout(() => {
@@ -125,7 +126,7 @@ export function useFarmerCare() {
             if (sessionStillCurrent()) void runSync();
           }, Math.min(2_147_483_647, Math.max(0, deadline - Date.now())));
           followupWakeTimers.set(ownerIdentity, timer);
-        });
+        }, result.followupReady ? new Set(result.followupReady) : undefined);
         // Record freshness only when guidance actually downloaded.
         if (refreshAdvisories && result.advisoriesRefreshed) {
           await enqueueOwnerWork(selectionWrites, ownerIdentity, async () => {

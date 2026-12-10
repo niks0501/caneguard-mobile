@@ -107,17 +107,22 @@ export function recoverFarmerFollowupClaims(database: CaneGuardDatabase, ownerId
   )).run();
 }
 
+export function farmerFollowupClaimKey(row: Pick<ResponseRow, 'inquiryId' | 'roundId' | 'clientUuid'>): string {
+  return JSON.stringify([row.inquiryId, row.roundId, row.clientUuid]);
+}
+
 /** Claim one payload at a time so a long upload cannot expire a later claim. */
-export function claimFarmerFollowupResponses(database: CaneGuardDatabase, ownerIdentity: string, at: string, _staleBefore: string): ResponseRow[] {
+export function claimFarmerFollowupResponses(database: CaneGuardDatabase, ownerIdentity: string, at: string, _staleBefore: string, refreshed?: ReadonlySet<string>): ResponseRow[] {
   const owner = requireOwnerIdentity(ownerIdentity);
   return database.transaction((tx) => {
     const rows = tx.select().from(farmerFollowupResponses).where(and(
       eq(farmerFollowupResponses.ownerIdentity, owner), eq(farmerFollowupResponses.sendState, 'pending'),
     )).all();
     for (const row of rows) {
+      if (refreshed && !refreshed.has(farmerFollowupClaimKey(row))) continue;
       let state: FarmerInquiryFollowup['state'];
       try { state = (JSON.parse(row.roundJson) as FarmerInquiryFollowup).state; } catch { state = 'withdrawn'; }
-      if ((state !== 'waiting' || isFarmerFollowupInquiryClosed(tx, owner, row.inquiryId)) && !row.attemptedAt) {
+      if (state === 'withdrawn' || ((state !== 'waiting' || isFarmerFollowupInquiryClosed(tx, owner, row.inquiryId)) && !row.attemptedAt)) {
         tx.update(farmerFollowupResponses).set({ sendState: 'failed', errorCode: 'WITHDRAWN' }).where(and(
           eq(farmerFollowupResponses.ownerIdentity, owner), eq(farmerFollowupResponses.inquiryId, row.inquiryId),
           eq(farmerFollowupResponses.roundId, row.roundId), eq(farmerFollowupResponses.sendState, 'pending'),
@@ -140,7 +145,7 @@ export function settleFarmerFollowupResponse(
   database: CaneGuardDatabase, ownerIdentity: string, row: ResponseRow, attemptedAt: string,
   state: 'sent' | 'pending' | 'failed' | 'draft', errorCode: string | null,
 ): boolean {
-  const changed = database.update(farmerFollowupResponses).set({ sendState: state, errorCode, ...(state === 'draft' ? { clientUuid: randomUUID(), attemptedAt: null } : {}), updatedAt: new Date().toISOString() }).where(and(
+  const changed = database.update(farmerFollowupResponses).set({ sendState: state, errorCode, ...(state === 'draft' ? { clientUuid: randomUUID(), attemptedAt: null } : {}), ...(state === 'sent' ? { photoUri: null } : {}), updatedAt: new Date().toISOString() }).where(and(
     eq(farmerFollowupResponses.ownerIdentity, requireOwnerIdentity(ownerIdentity)),
     eq(farmerFollowupResponses.inquiryId, row.inquiryId), eq(farmerFollowupResponses.roundId, row.roundId),
     eq(farmerFollowupResponses.sendState, 'sending'), eq(farmerFollowupResponses.attemptedAt, attemptedAt),

@@ -2,7 +2,7 @@ import { File } from 'expo-file-system';
 import { and, eq } from 'drizzle-orm';
 
 import type { CaneGuardDatabase } from '@/database/database';
-import { scanRecords } from '@/database/schema';
+import { farmerFollowupResponses, scanRecords } from '@/database/schema';
 import {
   fetchFarmerAdvisories,
   fetchFarmerInquiries,
@@ -37,6 +37,7 @@ import {
   type FarmerInquiryPhotoItem,
 } from '@/features/farmer-care/data/farmerCareRepository';
 import { ApiHttpError } from '@/features/shared/api/apiClient';
+import { farmerFollowupClaimKey } from '@/features/farmer-care/data/farmerFollowupRepository';
 import { INQUIRY_LIMIT_CODE } from '@/features/farmer-care/domain/farmerCareTypes';
 import { persistSubmissionImageMetadata } from '@/features/records/data/submissionImageRepository';
 import {
@@ -45,7 +46,7 @@ import {
 } from '@/features/records/services/submissionImageStorage';
 import { SyncError, toSyncError } from '@/features/sync/errors/syncErrors';
 import { inquiryReadIsCurrent } from '@/features/farmer-care/services/inquiryReadGeneration';
-import { inquiryHoldsUntilMs } from '@/features/farmer-care/services/inquirySyncHold';
+import { holdFarmerInquiryUntil, inquiryHoldsUntilMs } from '@/features/farmer-care/services/inquirySyncHold';
 
 export interface FarmerCareApi {
   submit(submission: FarmerInquirySubmission, token: string): Promise<RemoteFarmerInquiry>;
@@ -101,6 +102,10 @@ export interface SyncFarmerCareResult {
   advisoriesRefreshed: boolean;
   /** Set when guidance was downloaded: the home barangay the office holds for this farmer. */
   homeBarangay?: string | null;
+  /** An uncertain queued response must wait until its latest round can be read. */
+  followupRefreshFailed?: boolean;
+  /** Payload identities whose round details were refreshed during this run. */
+  followupReady?: string[];
 }
 
 /**
@@ -238,7 +243,12 @@ export async function syncFarmerCare(options: SyncFarmerCareOptions): Promise<Sy
   }
 
   if (!globalStopped) {
-    result.newlyAnswered = await refreshRemoteState(database, ownerIdentity, token, api, now, isInquiryReadCurrent);
+    const refreshed = await refreshRemoteState(database, ownerIdentity, token, api, now, isInquiryReadCurrent);
+    result.newlyAnswered = refreshed.answered;
+    if (refreshed.followupRefreshFailed) result.followupRefreshFailed = true;
+    result.followupReady = refreshed.followupReady;
+  } else {
+    result.followupRefreshFailed = true;
   }
   if (options.refreshAdvisories && !globalStopped && !advisoryHeld) {
     const refreshed = await refreshAdvisories(database, ownerIdentity, token, api, now, options.canApplyAdvisories);
@@ -439,8 +449,12 @@ async function refreshRemoteState(
   api: FarmerCareApi,
   now: () => number,
   isCurrent: () => boolean,
-): Promise<number> {
-  if (!isCurrent()) return 0;
+): Promise<{ answered: number; followupRefreshFailed: boolean; followupReady: string[] }> {
+  if (!isCurrent()) return { answered: 0, followupRefreshFailed: true, followupReady: [] };
+  const queuedRows = database.select({ inquiryId: farmerFollowupResponses.inquiryId, roundId: farmerFollowupResponses.roundId, clientUuid: farmerFollowupResponses.clientUuid, state: farmerFollowupResponses.sendState })
+    .from(farmerFollowupResponses).where(eq(farmerFollowupResponses.ownerIdentity, ownerIdentity)).all()
+    .filter((row) => row.state === 'pending' || row.state === 'sending');
+  const queuedIds = new Set(queuedRows.map((row) => row.inquiryId));
   const openIds = new Set(
     listFarmerInquiries(database, ownerIdentity).flatMap(
       (item) => item.remoteId && item.remoteStatus !== 'replied' ? [item.remoteId] : [],
@@ -448,39 +462,48 @@ async function refreshRemoteState(
   );
   try {
     const remote = new Map((await api.fetchInquiries(token)).map((row) => [row.remoteId, row]));
-    // List responses can omit round detail, including changed or new asks.
-    // Rotate the bounded detail reads rather than treating an omitted array as unchanged.
-    const missing = [...new Set([...openIds, ...remote.keys()])].filter((uuid) => {
-      const summary = remote.get(uuid);
-      return !summary || (summary.status !== 'replied' && summary.followups === undefined);
+    // A queued response must have its own round refreshed before its private photo can be sent.
+    const queued = [...queuedIds];
+    const remaining = [...new Set([...openIds, ...remote.keys()])].filter((id) => {
+      if (queuedIds.has(id)) return false;
+      const summary = remote.get(id);
+      return !summary || (summary.followups === undefined && summary.followupState != null);
     });
-    if (missing.length > 0) {
-      const offset = (missingInquiryOffsets.get(ownerIdentity) ?? 0) % missing.length;
-      const count = Math.min(MAX_INQUIRY_DETAIL_READS, missing.length);
-      missingInquiryOffsets.set(ownerIdentity, offset + count);
-      for (let index = 0; index < count; index += 1) {
-        const uuid = missing[(offset + index) % missing.length];
-        try {
-          remote.set(uuid, await api.fetchInquiry(uuid, token));
-        } catch (error: unknown) {
-          // Preserve the local state if the detail is temporarily unavailable.
-          if (error instanceof ApiHttpError && error.status === 404) continue;
-          if (isLater(toSyncError(error, { endpoint: 'report' }))) break;
+    const offset = remaining.length ? (missingInquiryOffsets.get(ownerIdentity) ?? 0) % remaining.length : 0;
+    // Do not put unrelated detail requests between a queued response and its upload.
+    const count = queued.length ? 0 : Math.min(MAX_INQUIRY_DETAIL_READS, remaining.length);
+    if (!queued.length && remaining.length) missingInquiryOffsets.set(ownerIdentity, offset + count);
+    else if (!remaining.length) missingInquiryOffsets.delete(ownerIdentity);
+    const detailIds = [...queued, ...Array.from({ length: count }, (_, index) => remaining[(offset + index) % remaining.length])];
+    let followupRefreshFailed = false;
+    for (const uuid of detailIds) {
+      try {
+        const detail = await api.fetchInquiry(uuid, token);
+        if (queuedIds.has(uuid) && queuedRows.some((row) => row.inquiryId === uuid && !detail.followups?.some((round) => round.id === row.roundId))) followupRefreshFailed = true;
+        remote.set(uuid, detail);
+      } catch (error: unknown) {
+        if (queuedIds.has(uuid)) {
+          followupRefreshFailed = true;
+          if (error instanceof ApiHttpError && error.retryAfterMs) holdFarmerInquiryUntil(ownerIdentity, now() + error.retryAfterMs);
+        }
+        // An unavailable queued round remains queued; never send against stale detail.
+        if (!(error instanceof ApiHttpError && error.status === 404) && isLater(toSyncError(error, { endpoint: 'report' }))) {
+          if (queuedIds.size) followupRefreshFailed = true;
+          break;
         }
       }
-    } else {
-      missingInquiryOffsets.delete(ownerIdentity);
     }
-    if (!isCurrent()) return 0;
+    if (!isCurrent()) return { answered: 0, followupRefreshFailed: true, followupReady: [] };
     const at = new Date(now()).toISOString();
     const answered = [...openIds].filter((uuid) => remote.get(uuid)?.status === 'replied').length;
     for (const inquiry of remote.values()) {
       cacheRemoteFarmerInquiry(database, ownerIdentity, inquiry, at);
     }
-    return answered;
-  } catch {
-    // Offline or paused: the last known state keeps reading fine.
-    return 0;
+    return { answered, followupRefreshFailed, followupReady: followupRefreshFailed ? [] : queuedRows.map(farmerFollowupClaimKey) };
+  } catch (error) {
+    // Offline or paused: the last known state keeps reading fine, without sending stale responses.
+    if (queuedIds.size && error instanceof ApiHttpError && error.retryAfterMs) holdFarmerInquiryUntil(ownerIdentity, now() + error.retryAfterMs);
+    return { answered: 0, followupRefreshFailed: queuedIds.size > 0, followupReady: [] };
   }
 }
 

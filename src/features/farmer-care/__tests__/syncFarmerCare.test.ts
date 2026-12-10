@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 
 import type { CaneGuardDatabase } from '@/database/database';
+import { farmerFollowupResponses } from '@/database/schema';
 import {
   enqueueFarmerInquiry,
   enqueueFarmerInquiryPhoto,
@@ -16,6 +17,8 @@ import {
 } from '@/features/farmer-care/services/syncFarmerCare';
 import { ApiHttpError } from '@/features/shared/api/apiClient';
 import { FARMER_A, insertScan, openFarmerTestDatabase } from '../../../../test/farmerCareTestDatabase';
+
+jest.mock('expo-crypto', () => jest.requireActual('node:crypto'));
 
 const SCAN = '11111111-1111-4111-8111-111111111111';
 const CHECK_AGAIN = '22222222-2222-4222-8222-222222222222';
@@ -81,6 +84,33 @@ describe('syncFarmerCare', () => {
     await run();
     expect(api.fetchInquiry).toHaveBeenLastCalledWith('older-inquiry', 'token');
     expect(row()).toMatchObject({ remoteStatus: 'replied' });
+  });
+
+  // The follow-up contract puts a bounded state on list rows, not full rounds.
+  it('refreshes a queued response before unrelated list rows and skips rows with no ask', async () => {
+    api.submit.mockResolvedValueOnce({ remoteId: 'original', clientUuid: REQ, status: 'new', replies: [] });
+    api.fetchInquiries.mockResolvedValue([
+      ...Array.from({ length: 6 }, (_, index) => ({ remoteId: `other-${index}`, clientUuid: null, status: 'reviewing', replies: [], followupState: null })),
+      { remoteId: 'queued-inquiry', clientUuid: null, status: 'reviewing', replies: [], followupState: 'withdrawn' },
+    ]);
+    database.insert(farmerFollowupResponses).values({ ownerIdentity: FARMER_A, inquiryId: 'queued-inquiry', roundId: 'round', roundJson: '{}', clientUuid: 'response-key', sendState: 'pending', body: 'A leaf', updatedAt: '2026-11-28' }).run();
+    api.fetchInquiry.mockResolvedValue({ remoteId: 'queued-inquiry', clientUuid: null, status: 'reviewing', replies: [], followups: [] });
+    const result = await run();
+    expect(api.fetchInquiry.mock.calls[0][0]).toBe('queued-inquiry');
+    expect(api.fetchInquiry).toHaveBeenCalledTimes(1);
+    expect(result.followupRefreshFailed).toBe(true);
+    expect(result.followupReady).toEqual([]);
+  });
+
+  it('permits only the payload whose queued round detail was refreshed', async () => {
+    api.submit.mockResolvedValueOnce({ remoteId: 'original', clientUuid: REQ, status: 'new', replies: [] });
+    api.fetchInquiries.mockResolvedValue([{ remoteId: 'queued-inquiry', clientUuid: null, status: 'reviewing', replies: [], followupState: 'waiting' }]);
+    const round = { id: 'round', round: 1, requested: 'both' as const, prompt: 'Show the leaf', state: 'waiting' as const, createdAt: null, answeredAt: null, withdrawnAt: null, answer: null, missingInformation: false, missingPhoto: false, hasPhoto: false };
+    database.insert(farmerFollowupResponses).values({ ownerIdentity: FARMER_A, inquiryId: 'queued-inquiry', roundId: 'round', roundJson: JSON.stringify(round), clientUuid: 'response-key', sendState: 'pending', body: 'A leaf', updatedAt: '2026-11-28' }).run();
+    api.fetchInquiry.mockResolvedValue({ remoteId: 'queued-inquiry', clientUuid: null, status: 'reviewing', replies: [], followups: [round] });
+    const result = await run();
+    expect(result.followupRefreshFailed).toBeUndefined();
+    expect(result.followupReady).toEqual([JSON.stringify(['queued-inquiry', 'round', 'response-key'])]);
   });
 
   it('sends the saved photo and request once, with the plant and the unverified hint', async () => {

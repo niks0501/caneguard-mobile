@@ -75,11 +75,9 @@ function DatabaseConnectionAttempt({
   children,
   onRetry,
 }: PropsWithChildren<{ onRetry: () => void }>) {
-  // On web the first synchronous SQLite call busy-waits on a `SharedArrayBuffer`
-  // while the SQLite web worker is still starting, and a blocked main thread
-  // starves that startup, so the open times out on a cold page load. One async
-  // open first gives the worker a turn to finish starting; every later sync call
-  // then behaves as it does on native. The warm-up connection is kept for the
+  // On web a synchronous SQLite call throws while the worker is still loading.
+  // One async open first lets the worker finish starting before sync calls run.
+  // The warm-up connection is kept for the
   // life of this attempt, because closing it before the sync open would race
   // that open; the cleanup below closes it when the attempt ends.
   const [webWarm, setWebWarm] = useState<WebWarmState>(() =>

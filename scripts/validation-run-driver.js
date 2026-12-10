@@ -6,7 +6,7 @@ const { VALIDATION_PACKAGE, VALIDATION_SCHEME, VALIDATION_SLUG } = require('./an
 
 const MAX_REQUEST_BYTES = 16 * 1024;
 const NAVIGATION = new Set(['snapshot', 'click', 'press', 'fill', 'type', 'scroll', 'back', 'wait', 'is', 'get', 'find', 'screenshot']);
-const NAVIGATION_FLAGS = new Set(['-i', '--settle', '--json', '--first', '--last', '--full', '--overlay']);
+const NAVIGATION_FLAGS = new Set(['-i', '--settle', '--json', '--first', '--last', '--full', '--overlay', '--text-stdin']);
 
 function scopedRequest(args, binding, { root, scenario, reportIds }) {
   if (!Array.isArray(args) || !args.length || args.some((arg) => typeof arg !== 'string' || arg.includes('\0'))) {
@@ -39,6 +39,9 @@ function scopedRequest(args, binding, { root, scenario, reportIds }) {
     return { args: ['replay', flow, ...pinned, ...resume,
       '-e', `VALIDATION_PACKAGE=${VALIDATION_PACKAGE}`, '-e', `VALIDATION_SERIAL=${binding.serial}`,
       '-e', `VALIDATION_SCENARIO=${scenario}`, '-e', `VALIDATION_REPORT_IDS=${reportIds.join(',')}`] };
+  }
+  if (args.includes('--text-stdin') && !(args.length === 3 && args[0] === 'fill' && /^@e[0-9]+(?:-s[0-9]+)?$/.test(args[1]) && args[2] === '--text-stdin')) {
+    throw new Error('Private input is only supported for fill on a snapshot reference.');
   }
   if (!NAVIGATION.has(args[0]) || args.slice(1).some((arg) => arg.startsWith('-') && !NAVIGATION_FLAGS.has(arg))) {
     throw new Error('Use a supported navigation command without app, device, session, or driver overrides.');
@@ -100,8 +103,8 @@ async function startRunDriver({ session, run }) {
   };
 }
 
-function requestRunDriver({ socketPath, session }, args, timeoutMs) {
-  const body = JSON.stringify(args);
+function requestRunDriver({ socketPath, session }, args, timeoutMs, input) {
+  const body = JSON.stringify(input === undefined ? args : { args, input });
   return new Promise((resolve, reject) => {
     const req = http.request({ socketPath, agent: false, method: 'POST', path: '/', signal: AbortSignal.timeout(timeoutMs),
       headers: { 'x-validation-session': session, 'content-length': Buffer.byteLength(body) } }, async (res) => {

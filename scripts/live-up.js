@@ -345,11 +345,12 @@ function writeJsonAtomic(file, value) {
 }
 
 function makeRunner(transcript) {
-  return function run(command, args, { timeoutMs = TIMEOUT_MS.adb, cwd = REPO_ROOT, env } = {}) {
+  return function run(command, args, { timeoutMs = TIMEOUT_MS.adb, cwd = REPO_ROOT, env, input } = {}) {
     const result = spawnSync(command, args, {
       cwd,
       encoding: 'utf8',
       env: env ?? process.env,
+      input,
       maxBuffer: 64 * 1024 * 1024,
       timeout: timeoutMs,
     });
@@ -857,7 +858,11 @@ async function up(argv, deps = {}) {
     if (!opened.ok) throw new LiveUpError('DRIVER_OPEN_FAILED', 'The validation app session did not open.', 'Inspect the owned driver session and emulator state.');
     checkInterrupted();
     launchValidation(run, serial, launchRequest);
-    driverControl = await startRunDriver({ session: manifest.session, run: (args) => {
+    driverControl = await startRunDriver({ session: manifest.session, run: (payload) => {
+      const args = Array.isArray(payload) ? payload : payload?.args;
+      const input = Array.isArray(payload) ? undefined : payload?.input;
+      if (input !== undefined && (typeof input !== 'string' || !args?.includes('--text-stdin') || Buffer.byteLength(input) > 8192)) throw new Error('Invalid private input.');
+      if (args?.includes('--text-stdin') && input === undefined) throw new Error('Private input is required.');
       if (manifest.result !== 'READY' || interrupted || !lane?.held() || metro?.exitCode !== null || metro?.signalCode !== null || (paired && (fixture?.exitCode !== null || fixture?.signalCode !== null))) {
         throw new Error('The validation supervisor is not accepting commands.');
       }
@@ -867,8 +872,9 @@ async function up(argv, deps = {}) {
         launchValidation(run, serial, request);
         return { code: 0, stdout: 'Validation package launched in ' + (Date.now() - start) + 'ms.\n' };
       }
-      const result = run(DRIVER, request.args, { timeoutMs: TIMEOUT_MS.driver, env: driverEnv });
+      const result = run(DRIVER, request.args, { timeoutMs: TIMEOUT_MS.driver, env: driverEnv, input });
       if (result.timedOut) setImmediate(onSignal);
+      if (input !== undefined) return { code: result.ok ? 0 : (result.status || 1), stdout: result.ok ? 'Private input sent.\n' : '', stderr: result.ok ? '' : 'Private input failed.\n' };
       return { code: result.ok ? 0 : (result.status || 1), stdout: result.stdout, stderr: result.stderr };
     } });
     checkInterrupted();
@@ -942,7 +948,8 @@ async function ad(args) {
         processStartTime(manifest.supervisorPid) !== manifest.supervisorStart) {
       throw new Error('The current validation supervisor is not ready.');
     }
-    const result = await requestRunDriver(manifest, args, TIMEOUT_MS.driver + TIMEOUT_MS.adb * 2);
+    const input = args.includes('--text-stdin') ? fs.readFileSync(0, 'utf8') : undefined;
+    const result = await requestRunDriver(manifest, args, TIMEOUT_MS.driver + TIMEOUT_MS.adb * 2, input);
     if (result.stdout) process.stdout.write(result.stdout);
     if (result.stderr) process.stderr.write(result.stderr);
     return result.code;

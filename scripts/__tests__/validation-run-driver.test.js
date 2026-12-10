@@ -20,6 +20,12 @@ describe('approved exact-run validation driver', () => {
     expect(() => scopedRequest(['replay', '.agent-device/flows/t10/04-mobile-connectivity-recovery-sync.ad'], binding, {})).toThrow(/without app, device, session/);
   });
 
+  it('accepts private stdin only for a fill on a snapshot reference', () => {
+    expect(scopedRequest(['fill', '@e3', '--text-stdin'], binding, {}).args).toContain('--text-stdin');
+    expect(() => scopedRequest(['snapshot', '--text-stdin'], binding, {})).toThrow(/only supported for fill/);
+    expect(() => scopedRequest(['fill', '@e3', 'visible', '--text-stdin'], binding, {})).toThrow(/only supported for fill/);
+  });
+
   it('does not admit a stale or different run at the supervisor command boundary', async () => {
     const requests = [];
     const server = await startRunDriver({ session: binding.session, run(args) {

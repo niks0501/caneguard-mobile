@@ -115,6 +115,7 @@ jobs:
 
   build:
     needs: verify-revision
+    if: ${{ !cancelled() && needs.verify-revision.result == 'success' }}
     env:
       # The exact main commit that passed Verify; never the dispatch ref.
       BUILD_SHA: ${{ needs.verify-revision.outputs.sha }}

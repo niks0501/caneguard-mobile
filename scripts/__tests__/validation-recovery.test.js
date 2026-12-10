@@ -1,8 +1,8 @@
-/* global describe, expect, it */
+/* global describe, expect, it, jest */
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { ownProcessChain, withoutOwnArgument, archiveJournal, requireRecoverableState, recoveryPorts, assertNoSessionReferences, assertOwnedStateDirectory, recoveryIdentity } = require('../validation-recovery');
+const { writeFileAtomic, ownProcessChain, withoutOwnArgument, archiveJournal, requireRecoverableState, recoveryPorts, assertNoSessionReferences, assertOwnedStateDirectory, recoveryIdentity } = require('../validation-recovery');
 const { privateStateRoot } = require('../validation-state-path');
 
 describe('paired validation cleanup recovery ownership', () => {
@@ -165,5 +165,21 @@ describe('recovery ignores only its own run record argument', () => {
     // The same path in another process, or the state directory in its own command, still blocks.
     expect(() => assertNoSessionReferences(cleaned.split('\n')[2], session, `/state/${session}`, 'A process')).toThrow();
     expect(() => assertNoSessionReferences(withoutOwnArgument(`${process.pid} cat /state/${session}/daemon.json`, own, record), session, `/state/${session}`, 'A process')).toThrow();
+  });
+});
+
+// CAW-143 review: stage.json and proof.json are trusted by a retry, so they appear whole or not at all.
+describe('atomic archive records', () => {
+  it('leaves no partial file when publication stops, and a retry publishes it whole', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'validation-atomic-'));
+    const target = path.join(root, 'stage.json');
+    const rename = jest.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw new Error('stopped before publication'); });
+    try {
+      expect(() => writeFileAtomic(target, '{"session":"s","stateDigest":null}\n')).toThrow(/stopped before publication/);
+      expect(fs.readdirSync(root)).toEqual([]);
+      writeFileAtomic(target, '{"session":"s","stateDigest":null}\n');
+      expect(JSON.parse(fs.readFileSync(target, 'utf8'))).toEqual({ session: 's', stateDigest: null });
+      expect(fs.statSync(target).mode & 0o077).toBe(0);
+    } finally { rename.mockRestore(); fs.rmSync(root, { recursive: true, force: true }); }
   });
 });

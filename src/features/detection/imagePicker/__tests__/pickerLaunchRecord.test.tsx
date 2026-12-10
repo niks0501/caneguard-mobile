@@ -2,7 +2,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 
 import {
-  PickerBusyError,
   beginPickerLaunch,
   PICKER_LAUNCH_KEY,
   claimPickerLaunch,
@@ -66,31 +65,40 @@ it('leaves an unmarked result unread for Scan when Respond recovery runs first',
   expect(await claimPickerLaunch('scan')).toEqual({ kind: 'none', result: photo });
 });
 
-// CAW-143 review: the queue alone protected bookkeeping, not the native picker's lifetime.
-it('refuses a second launch while a picker is open and leaves its record and result alone', async () => {
-  const first = await begin(respond);
-  jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(null);
-  await expect(beginPickerLaunch({ flow: 'validation' })).rejects.toBeInstanceOf(PickerBusyError);
-  expect(await claimPickerLaunch('respond')).toEqual({ kind: 'other' });
-  expect(await claimPickerLaunch('scan')).toEqual({ kind: 'other' });
-  expect(await readPickerLaunch()).toEqual(respond);
-  await endPickerLaunch(first);
-  open.pop();
-  expect(await readPickerLaunch()).toBeNull();
-  await begin({ flow: 'validation' });
+// CAW-143 review: a result still pending at begin belongs to an earlier launch, never the new one.
+it('drops an old pending result instead of attributing it to a newly marked launch', async () => {
+  await leftover(respond);
+  jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValueOnce(photo).mockResolvedValue(null);
+  await begin({ flow: 'scan', sourceType: 'camera', followUpOf: null });
+  expect(await claimPickerLaunch('scan')).toMatchObject({ kind: 'mine', result: null });
 });
 
-// CAW-143 review: Android can recreate the activity without replacing the JavaScript runtime.
-it('lets recovery and a new pick take over a launch whose activity was recreated', async () => {
+it('starts no launch when the old pending result cannot be read', async () => {
+  await leftover(respond);
+  jest.mocked(ImagePicker.getPendingResultAsync).mockRejectedValueOnce(new Error('native read failed'));
+  await expect(beginPickerLaunch({ flow: 'validation' })).rejects.toThrow('native read failed');
+  expect(await readPickerLaunch()).toEqual(respond);
+});
+
+// A cancelled or abandoned picker needs no lease release: finishing or the next launch supersedes it.
+it('lets a new pick start after a cancelled one and after one whose activity was recreated', async () => {
+  jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(null);
+  const cancelled = await begin(respond);
+  await endPickerLaunch(cancelled);
+  open.pop();
+  expect(await readPickerLaunch()).toBeNull();
+  await begin(respond);
+  // The activity is recreated in the same runtime: the first launch's promise never settles.
+  expect(await claimPickerLaunch('respond')).toMatchObject({ kind: 'mine', launch: respond, result: null });
+  await begin({ flow: 'scan', sourceType: 'gallery', followUpOf: null });
+  expect(await readPickerLaunch()).toEqual({ flow: 'scan', sourceType: 'gallery', followUpOf: null });
+});
+
+it('keeps the record of an open picker when another flow only checks for recovery', async () => {
+  jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(null);
   await begin(respond);
   expect(await claimPickerLaunch('scan')).toEqual({ kind: 'other' });
-  expect(await claimPickerLaunch('respond')).toMatchObject({ kind: 'mine', launch: respond, result: photo });
-  expect(await readPickerLaunch()).toBeNull();
-  // A second launch whose predecessor left a pending result takes the lease over.
-  await begin({ flow: 'validation' });
-  const next = await begin({ flow: 'scan', sourceType: 'camera', followUpOf: null });
-  expect(typeof next).toBe('string');
-  expect(await readPickerLaunch()).toEqual({ flow: 'scan', sourceType: 'camera', followUpOf: null });
+  expect(await readPickerLaunch()).toEqual(respond);
 });
 
 it('keeps a newer launch when an older flow finishes late', async () => {
@@ -111,15 +119,14 @@ it('keeps the record when the native read fails so recovery can retry', async ()
   expect(await claimPickerLaunch('respond')).toMatchObject({ kind: 'mine', result: photo });
 });
 
-it('lets overlapping starts open exactly one picker', async () => {
+it('leaves the last overlapping start as the one record', async () => {
   jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(null);
-  const results = await Promise.allSettled([
+  await Promise.all([
     begin({ flow: 'scan', sourceType: 'camera', followUpOf: null }),
     begin(respond),
     begin({ flow: 'scan', sourceType: 'gallery', followUpOf: 'scan-2' }),
   ]);
-  expect(results.map((result) => result.status)).toEqual(['fulfilled', 'rejected', 'rejected']);
-  expect(await readPickerLaunch()).toEqual({ flow: 'scan', sourceType: 'camera', followUpOf: null });
+  expect(await readPickerLaunch()).toEqual({ flow: 'scan', sourceType: 'gallery', followUpOf: 'scan-2' });
 });
 
 // CAW-138 keeps Scan unchanged: an upgrade must still read the shipped marker.

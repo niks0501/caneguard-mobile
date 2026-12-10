@@ -87,7 +87,7 @@ Run these after code clearance, never before the review decision, on a disposabl
 1. Native camera recovery: take a follow-up photo with the camera, destroy the activity before the result returns, and confirm the photo returns to the same draft with its text.
 2. Gallery: attach one gallery photo to the same kind of draft and confirm the preview and managed copy.
 3. Offline queue and restart: send offline, confirm the queued label, restart the app, then reconnect and confirm one acknowledged send reusing one idempotency key.
-4. A fresh reviewer ask: create a new ask from Office Updates on the Web side, confirm it reaches the original Android request while that request stays open, answer it, and confirm the same Web row shows the response and the request stays open until the final reply closes it.
+4. A fresh reviewer ask: send a new ask from the Web office side, then open it on Android from Office Updates, in the app, as the farmer. Confirm it opens the original request while that request stays open, answer it with a photo, and confirm the same Web row shows the response and the request stays open until the final Web reply closes it.
 
 The seeded fixture row cannot prove scenario 4 because the ask was created before the run.
 Web and API acceptance, and the reviewer viewer, belong to the Web project's own proof.

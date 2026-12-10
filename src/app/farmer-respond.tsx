@@ -13,7 +13,6 @@ import { isFarmerFollowupInquiryClosed, listFarmerFollowups, queueFarmerFollowup
 import { useFarmerCare } from '@/features/farmer-care/hooks/useFarmerCare';
 import { deleteFarmerFollowupPhoto, saveFarmerFollowupPhoto } from '@/features/farmer-care/services/farmerFollowupPhoto';
 import { clearFollowupPicker, markFollowupPicker, recoverFollowupPicker } from '@/features/farmer-care/services/followupPickerRecovery';
-import { PickerBusyError } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import { useTheme } from '@/hooks/use-theme';
 import { releaseLiveScanImage } from '@/features/records/services/liveScanImages';
 import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
@@ -77,8 +76,7 @@ function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) 
     let launchToken: string | null = null;
     try {
       if (!inquiryId || !roundId) return;
-      try { launchToken = await markFollowupPicker({ owner: ownerIdentity, inquiryId, roundId }); }
-      catch (error) { if (error instanceof PickerBusyError) return; throw error; }
+      launchToken = await markFollowupPicker({ owner: ownerIdentity, inquiryId, roundId });
       const result = camera ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'] })
         : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'] });
       if (!access.current || result.canceled || !result.assets[0]) return;

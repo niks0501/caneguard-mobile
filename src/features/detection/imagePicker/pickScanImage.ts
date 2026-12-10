@@ -1,6 +1,6 @@
 import * as ImagePicker from 'expo-image-picker';
 
-import { PickerBusyError, beginPickerLaunch, endPickerLaunch } from '@/features/detection/imagePicker/pickerLaunchRecord';
+import { beginPickerLaunch, endPickerLaunch } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import {
   readPickerOutcome,
   type PickerOutcome,
@@ -28,19 +28,11 @@ export type ScanPickOutcome =
 export async function rememberPendingPickerSource(
   sourceType: ScanSourceType,
   followUpOf: string | null = null,
-): Promise<string | null> {
-  try {
-    return await beginPickerLaunch({ flow: 'scan', followUpOf, sourceType });
-  } catch (error) {
-    // Another picker is open; opening a second would orphan its result.
-    if (error instanceof PickerBusyError) throw error;
-    // Pending-result recovery is best effort.
-    return null;
-  }
+): Promise<string> {
+  return beginPickerLaunch({ flow: 'scan', followUpOf, sourceType });
 }
 
-export async function clearPendingPickerSource(token: string | null) {
-  if (token === null) return;
+export async function clearPendingPickerSource(token: string) {
   try {
     await endPickerLaunch(token);
   } catch {
@@ -77,11 +69,11 @@ export async function pickScanImage(
     }
   }
 
-  let launchToken: string | null;
+  let launchToken: string;
   try {
     launchToken = await rememberPendingPickerSource(sourceType, options.followUpOf ?? null);
   } catch {
-    return { code: 'PICKER_FAILED', kind: 'error', message: 'A photo picker is already open. Finish or cancel it first.', stage: 'image-acquisition' };
+    return { code: 'PICKER_FAILED', kind: 'error', message: sourceType === 'camera' ? 'The camera could not be opened. Please try again.' : 'The gallery could not be opened. Please try again.', stage: 'image-acquisition' };
   }
   try {
     const result =

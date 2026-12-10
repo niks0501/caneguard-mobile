@@ -15,6 +15,7 @@ jest.mock('@/features/assignments/hooks/useFieldValidationAssignment', () => ({
 }));
 jest.mock('expo-image-picker', () => ({
   CameraType: { back: 'back' },
+  getPendingResultAsync: jest.fn(async () => null),
   launchCameraAsync: jest.fn(async () => ({
     assets: [
       {

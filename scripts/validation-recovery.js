@@ -134,6 +134,15 @@ function treeDigest(root) {
   return hash.digest('hex');
 }
 
+/** Publishes a file only whole: a stop mid-write leaves no partial record for a retry to trust. */
+function writeFileAtomic(file, content) {
+  const staging = `${file}.${crypto.randomUUID()}`;
+  try {
+    fs.writeFileSync(staging, content, { flag: 'wx', mode: 0o600 });
+    fs.renameSync(staging, file);
+  } finally { fs.rmSync(staging, { force: true }); }
+}
+
 /** A run stopped before its driver opened never created driver state, so only that case may lack it. */
 function requireRecoverableState({ stateExists, staged, driverAttempted }) {
   if (stateExists || staged || driverAttempted !== true) return;
@@ -157,17 +166,16 @@ function archiveJournal({ journalPath, archive, stateDir, session, proofBody, op
   fs.mkdirSync(archive, { recursive: true, mode: 0o700 });
   assertPrivateOwned(archive, 'archive');
   const proof = path.join(archive, 'proof.json');
-  if (!fs.existsSync(proof)) fs.writeFileSync(proof, proofBody, { flag: 'wx', mode: 0o600 });
+  if (!fs.existsSync(proof)) writeFileAtomic(proof, proofBody);
   const staged = path.join(archive, 'journal.json');
-  fs.copyFileSync(journalPath, staged);
-  fs.chmodSync(staged, 0o600);
+  writeFileAtomic(staged, fs.readFileSync(journalPath));
   if (!fs.readFileSync(journalPath).equals(fs.readFileSync(staged))) throw new Error('The staged journal copy does not match the original.');
   const archivedState = path.join(archive, 'driver-state');
   const stage = path.join(archive, 'stage.json');
   const recorded = fs.existsSync(stage) ? JSON.parse(fs.readFileSync(stage, 'utf8')) : null;
   if (recorded && recorded.session !== session) throw new Error('The staged archive belongs to a different session.');
   const stateNow = fs.existsSync(stateDir);
-  const writeStage = (stateDigest) => fs.writeFileSync(stage, JSON.stringify({ session, stateDigest }) + '\n', { mode: 0o600 });
+  const writeStage = (stateDigest) => writeFileAtomic(stage, JSON.stringify({ session, stateDigest }) + '\n');
   if (fs.existsSync(archivedState)) {
     assertPrivateOwned(archivedState, 'driver state');
     const digest = treeDigest(archivedState);
@@ -201,4 +209,4 @@ function archiveJournal({ journalPath, archive, stateDir, session, proofBody, op
   fs.rmSync(journalPath);
 }
 
-module.exports = { ownProcessChain, withoutOwnArgument, archiveJournal, requireRecoverableState, recoveryPorts, assertNoSessionReferences, assertOwnedStateDirectory, recoverJournal, recoveryIdentity };
+module.exports = { writeFileAtomic, ownProcessChain, withoutOwnArgument, archiveJournal, requireRecoverableState, recoveryPorts, assertNoSessionReferences, assertOwnedStateDirectory, recoverJournal, recoveryIdentity };

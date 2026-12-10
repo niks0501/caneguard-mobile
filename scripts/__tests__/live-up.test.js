@@ -57,6 +57,17 @@ describe('live-up device selection', () => {
   });
 });
 
+// The paired runtime must reach its verified APK check without undefined identifiers.
+describe('live-up paired supervisor', () => {
+  it('resolves identifiers used by the validation APK identity checks', () => {
+    const { spawnSync } = require('node:child_process');
+    const eslintBin = path.join(path.dirname(require.resolve('eslint/package.json')), 'bin', 'eslint.js');
+    const result = spawnSync(process.execPath, [eslintBin,
+      path.join(__dirname, '..', 'live-up.js'), '--rule', 'no-undef: error'], { encoding: 'utf8' });
+    expect({ status: result.status, output: result.stdout + result.stderr }).toEqual({ status: 0, output: '' });
+  });
+});
+
 // Paired validation is restricted to the emulator's loopback alias, never a production host.
 describe('live-up paired API origin', () => {
   it('uses only the fixed isolated origin when paired mode is selected', () => {

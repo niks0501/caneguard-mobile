@@ -694,12 +694,12 @@ async function up(argv, deps = {}) {
       }
       if (!fs.lstatSync(keystore).isFile()) throw new Error('The validation signer must be a regular file.');
       const certSha256 = signerDigest(run, keystore, { ...validationEnv, HOME: signerHome, LC_ALL: 'C' });
-      if (installed && (installed.packageName !== VALIDATION_PACKAGE || installed.certSha256 !== certSha256 ||
+      if (installed && (installed.packageName !== APP_PACKAGE || installed.certSha256 !== certSha256 ||
           installed.abis.length !== 1 || installed.abis[0] !== 'x86_64' || !installed.debuggable || !installed.updatesDisabled)) {
         throw new LiveUpError('INSTALLED_IDENTITY_MISMATCH', 'The installed validation APK has an unexpected package, signer or ABI.', 'Coordinate the existing validation app with its owner; do not uninstall it.');
       }
       cached = listVerifiedApks(cacheRoot, {
-        packageName: VALIDATION_PACKAGE,
+        packageName: APP_PACKAGE,
         abi: 'x86_64',
         fingerprint,
         buildInputs: nativeBuildInputs(REPO_ROOT, 'x86_64'),
@@ -720,7 +720,7 @@ async function up(argv, deps = {}) {
         throw new LiveUpError('INSTALL_FAILED', 'Installing the verified validation APK failed: ' + install.stderr.trim().slice(0, 200), 'Inspect the validation package and signer; do not uninstall the ordinary app.');
       }
       const installedAfter = installedApkIdentity(run, device.serial);
-      if (!installedAfter || installedAfter.sha256 !== decision.apk.sha || installedAfter.packageName !== VALIDATION_PACKAGE) {
+      if (!installedAfter || installedAfter.sha256 !== decision.apk.sha || installedAfter.packageName !== APP_PACKAGE) {
         throw new LiveUpError('INSTALL_IDENTITY_MISMATCH', 'The installed validation APK does not match the verified cached bytes.', 'Stop and coordinate package inspection.');
       }
     }

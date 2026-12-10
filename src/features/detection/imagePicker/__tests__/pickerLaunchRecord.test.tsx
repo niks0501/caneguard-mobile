@@ -12,6 +12,7 @@ import {
 } from '@/features/detection/imagePicker/pickerLaunchRecord';
 
 jest.mock('expo-image-picker', () => ({
+  CameraType: { back: 'back' },
   getPendingResultAsync: jest.fn(),
   launchCameraAsync: jest.fn(),
   launchImageLibraryAsync: jest.fn(),
@@ -149,12 +150,17 @@ const nativeLaunches = {
 it.each(Object.keys(nativeLaunches) as (keyof typeof nativeLaunches)[])(
   'restores the first launch when %s is refused as cancelled, so the first photo reaches its draft',
   async (name) => {
+    jest.mocked(ImagePicker.launchCameraAsync).mockClear();
+    jest.mocked(ImagePicker.launchImageLibraryAsync).mockClear();
     jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(null);
     jest.mocked(ImagePicker.requestCameraPermissionsAsync).mockResolvedValue({ granted: true, canAskAgain: true } as never);
     jest.mocked(ImagePicker.launchCameraAsync).mockResolvedValue(refused);
     jest.mocked(ImagePicker.launchImageLibraryAsync).mockResolvedValue(refused);
     const first = await begin(respond);
-    await nativeLaunches[name]();
+    const outcome = await nativeLaunches[name]();
+    const native = name.includes('camera') ? ImagePicker.launchCameraAsync : ImagePicker.launchImageLibraryAsync;
+    expect(native).toHaveBeenCalledTimes(1);
+    expect(outcome).not.toMatchObject({ kind: 'error' });
     open.length = 0;
     expect(await readPickerLaunch()).toEqual(respond);
     // The first picker's activity is later recreated: its photo is claimed by its own draft.

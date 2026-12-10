@@ -110,7 +110,12 @@ export function settlePickerLaunch(): Promise<void> {
 /** Settles any older launch, records the one about to start and returns its token. */
 export function beginPickerLaunch(launch: PickerLaunch): Promise<string> {
   return serialized(async () => {
-    if (activeToken) throw new PickerBusyError();
+    if (activeToken) {
+      // Android can recreate the activity without replacing this runtime, which kills the open
+      // launch's promise. A pending result proves it is dead; otherwise the picker is still open.
+      if (!(await ImagePicker.getPendingResultAsync())) throw new PickerBusyError();
+      activeToken = null;
+    }
     try { await settle(); } catch { await removeRecord(); }
     const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
     await AsyncStorage.setItem(PICKER_LAUNCH_KEY, JSON.stringify({ ...launch, token }));
@@ -139,12 +144,21 @@ export type PickerClaim<F extends PickerFlow> =
  */
 export function claimPickerLaunch<F extends PickerFlow>(flow: F): Promise<PickerClaim<F>> {
   return serialized(async () => {
-    // The open picker's own result arrives to its caller, not to recovery.
-    if (activeToken) return { kind: 'other' };
     const stored = await readStored();
+    if (activeToken) {
+      // The open picker's own result goes to its caller. Only a pending result for the same
+      // flow shows its launch died with a recreated activity, and then recovery takes it.
+      if (!stored || stored.token !== activeToken || stored.launch.flow !== flow) return { kind: 'other' };
+      const result = (await ImagePicker.getPendingResultAsync()) as ImagePicker.ImagePickerResult | null;
+      if (!result) return { kind: 'other' };
+      activeToken = null;
+      await removeIfCurrent(stored.token);
+      return { kind: 'mine', launch: stored.launch as Extract<PickerLaunch, { flow: F }>, result };
+    }
     if (!stored) {
-      // An unmarked result cannot be verified; the caller reports it rather than attaching it.
-      return { kind: 'none', result: (await ImagePicker.getPendingResultAsync()) as ImagePicker.ImagePickerResult | null };
+      // An unmarked result cannot be verified. Only Scan reports it; any other flow leaves it
+      // unread so Scan can still warn.
+      return { kind: 'none', result: flow === 'scan' ? ((await ImagePicker.getPendingResultAsync()) as ImagePicker.ImagePickerResult | null) : null };
     }
     if (stored.launch.flow === 'validation') {
       await settle();

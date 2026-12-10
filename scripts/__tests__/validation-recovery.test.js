@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { ownProcessChain, withoutProcesses, archiveJournal, requireRecoverableState, recoveryPorts, assertNoSessionReferences, assertOwnedStateDirectory, recoveryIdentity } = require('../validation-recovery');
+const { ownProcessChain, withoutOwnArgument, archiveJournal, requireRecoverableState, recoveryPorts, assertNoSessionReferences, assertOwnedStateDirectory, recoveryIdentity } = require('../validation-recovery');
 const { privateStateRoot } = require('../validation-state-path');
 
 describe('paired validation cleanup recovery ownership', () => {
@@ -150,15 +150,20 @@ describe('journal archive staging', () => {
   });
 });
 
-// CAW-143 review: the documented command names the session in its own arguments.
-describe('recovery ignores its own process chain', () => {
+// CAW-143 review: the documented command names the session only through its own run record path.
+describe('recovery ignores only its own run record argument', () => {
   const session = 'validation-1adffd5a-598b-4847-a786-b706c10a1ec0';
-  it('drops lines for this process and its parents but keeps other processes', () => {
+  const record = `/ev/${session}/run.json`;
+  it('strips the record path from this process chain but keeps every other reference', () => {
     const own = ownProcessChain();
     expect(own.has(process.pid)).toBe(true);
-    const ps = `${process.pid} node scripts/live-up.js recover /ev/${session}/run.json\n99999 agent-device --session ${session}`;
-    expect(withoutProcesses(ps, own, 0)).toBe(`99999 agent-device --session ${session}`);
-    const lsof = `node ${process.pid} u REG /ev/${session}/run.json\nnode 99999 u REG /x/${session}`;
-    expect(withoutProcesses(lsof, own, 1)).toBe(`node 99999 u REG /x/${session}`);
+    const ps = [`${process.pid} node scripts/live-up.js recover ${record}`, `99999 agent-device --session ${session}`, `99998 tail ${record}`].join('\n');
+    const cleaned = withoutOwnArgument(ps, own, record);
+    expect(cleaned).not.toContain(`${process.pid} node scripts/live-up.js recover ${record}`);
+    expect(() => assertNoSessionReferences(cleaned.split('\n')[0], session, `/state/${session}`, 'A process')).not.toThrow();
+    expect(() => assertNoSessionReferences(cleaned, session, `/state/${session}`, 'A process')).toThrow();
+    // The same path in another process, or the state directory in its own command, still blocks.
+    expect(() => assertNoSessionReferences(cleaned.split('\n')[2], session, `/state/${session}`, 'A process')).toThrow();
+    expect(() => assertNoSessionReferences(withoutOwnArgument(`${process.pid} cat /state/${session}/daemon.json`, own, record), session, `/state/${session}`, 'A process')).toThrow();
   });
 });

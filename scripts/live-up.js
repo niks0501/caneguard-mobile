@@ -551,6 +551,12 @@ function startMetro(env, logFile) {
   }
 }
 
+/** A resource counts as attempted once its start is intended, not only once its process exists. */
+function cleanupJournalEntry({ serial, manifest, paired, sessionAttempted, metro, metroIntent, fixture, fixtureIntent }) {
+  return { serial, session: manifest.session, driverAttempted: sessionAttempted, metroAttempted: Boolean(metro) || metroIntent, paired,
+    fixtureAttempted: Boolean(fixture) || fixtureIntent, pendingCleanup: manifest.pendingCleanup, cleanupError: manifest.cleanupError };
+}
+
 async function up(argv, deps = {}) {
   const exitAfterReady = argv.includes('--exit-after-ready');
   const paired = argv.includes('--paired');
@@ -585,10 +591,12 @@ async function up(argv, deps = {}) {
   let journal;
   let ownsJournal = false;
   const checkpoint = () => {
-    if (ownsJournal) writeJsonAtomic(journal, { serial, session: manifest.session, driverAttempted: sessionAttempted,
-      metroAttempted: Boolean(metro), paired, fixtureAttempted: Boolean(fixture), pendingCleanup: manifest.pendingCleanup, cleanupError: manifest.cleanupError });
+    if (ownsJournal) writeJsonAtomic(journal, cleanupJournalEntry({ serial, manifest, paired, sessionAttempted, metro, metroIntent, fixture, fixtureIntent }));
   };
   let sessionAttempted = false;
+  // Intent is journaled before a process is spawned, so a stop between spawn and checkpoint still blocks the lane.
+  let fixtureIntent = false;
+  let metroIntent = false;
   let interrupted = false;
   const controller = new AbortController();
   let laneLost = false;
@@ -776,6 +784,8 @@ async function up(argv, deps = {}) {
       for (const port of PAIRED_PORTS) await requireFreeLoopbackPort(port);
       const out = fs.openSync(paths.stubLog, 'w', 0o600);
       try {
+        fixtureIntent = true;
+        checkpoint();
         fixture = spawn('bash', args, { cwd: REPO_ROOT, detached: true, env: driverEnv, stdio: ['ignore', out, out] });
         const ownedFixture = fixture;
         ownedFixture.on('error', (error) => { ownedFixture.startError = error; });
@@ -798,6 +808,8 @@ async function up(argv, deps = {}) {
       throw new LiveUpError('METRO_PORT', 'Something already answers on :' + METRO_PORT + '; a fixed-port Metro must be the one this command starts.', "ss -ltnp '( sport = :" + METRO_PORT + " )'");
     }
     const metroEnv = { ...driverEnv, CANEGUARD_VALIDATION_METRO_RUN: manifest.session };
+    metroIntent = true;
+    checkpoint();
     metro = startMetro(metroEnv, paths.metroLog);
     checkpoint();
     transcript.log('expo start --dev-client --host localhost --port ' + METRO_PORT + ' (EXPO_PUBLIC_API_BASE_URL=' + stubUrl + ')', 'started');
@@ -1090,6 +1102,7 @@ module.exports = {
   launchValidation,
   main,
   build,
+  cleanupJournalEntry,
   pairedCacheRoot,
   planValidationClient,
   requireDisposablePairedTarget,

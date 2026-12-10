@@ -44,8 +44,9 @@ function ownProcessChain(pid = process.pid) {
   return chain;
 }
 
-function withoutProcesses(output, pids, column) {
-  return output.split('\n').filter((line) => !pids.has(Number(line.trim().split(/\s+/)[column]))).join('\n');
+/** Removes only the recovery run record's path from this process and its parents' command lines; any other mention of the session still blocks. */
+function withoutOwnArgument(output, pids, argument) {
+  return output.split('\n').map((line) => (pids.has(Number(line.trim().split(/\s+/)[0])) ? line.split(argument).join('') : line)).join('\n');
 }
 
 function assertNoSessionReferences(output, session, stateDir, description) {
@@ -83,7 +84,7 @@ async function recoverJournal({ journalPath, recordPath, evidenceRoot, worktree,
   const uid = String(process.getuid());
   const processes = checked('ps', ['-u', uid, '-o', 'pid=,args=']);
   const own = ownProcessChain();
-  assertNoSessionReferences(withoutProcesses(processes, own, 0), journal.session, record.stateDir, 'A process');
+  assertNoSessionReferences(withoutOwnArgument(processes, own, recordPath), journal.session, record.stateDir, 'A process');
   const openFiles = checked('lsof', ['-nP', '-u', uid]);
   const unreadable = [...new Set(openFiles.split('\n').filter((line) => /\bunknown\b|permission denied/i.test(line)).map((line) => line.trim().split(/\s+/)[1]))];
   for (const pid of unreadable) {
@@ -93,7 +94,7 @@ async function recoverJournal({ journalPath, recordPath, evidenceRoot, worktree,
     catch (error) { if (error.code === 'ENOENT') continue; throw new Error('Could not identify an inaccessible same-user process.'); }
     if (/node|agent.device/i.test(identity)) throw new Error('A possible same-user driver process has inaccessible open files.');
   }
-  assertNoSessionReferences(withoutProcesses(openFiles, own, 1), journal.session, record.stateDir, 'An open file');
+  assertNoSessionReferences(openFiles, journal.session, record.stateDir, 'An open file');
   const run = (command, args) => { const result = spawnSync(command, args, { encoding: 'utf8', timeout: 30000 }); return { ok: result.status === 0, stdout: result.stdout }; };
   requireUnclaimedEmulator(run, journal.serial);
   const devices = checked('adb', ['devices']);
@@ -200,4 +201,4 @@ function archiveJournal({ journalPath, archive, stateDir, session, proofBody, op
   fs.rmSync(journalPath);
 }
 
-module.exports = { ownProcessChain, withoutProcesses, archiveJournal, requireRecoverableState, recoveryPorts, assertNoSessionReferences, assertOwnedStateDirectory, recoverJournal, recoveryIdentity };
+module.exports = { ownProcessChain, withoutOwnArgument, archiveJournal, requireRecoverableState, recoveryPorts, assertNoSessionReferences, assertOwnedStateDirectory, recoverJournal, recoveryIdentity };

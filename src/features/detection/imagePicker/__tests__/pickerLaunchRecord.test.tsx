@@ -59,17 +59,38 @@ it('hands an unmarked result back unverified instead of attaching it', async () 
   expect(await claimPickerLaunch('scan')).toEqual({ kind: 'none', result: photo });
 });
 
+// CAW-143 review: Respond must not consume an unmarked result before Scan can warn about it.
+it('leaves an unmarked result unread for Scan when Respond recovery runs first', async () => {
+  expect(await claimPickerLaunch('respond')).toEqual({ kind: 'none', result: null });
+  expect(ImagePicker.getPendingResultAsync).not.toHaveBeenCalled();
+  expect(await claimPickerLaunch('scan')).toEqual({ kind: 'none', result: photo });
+});
+
 // CAW-143 review: the queue alone protected bookkeeping, not the native picker's lifetime.
 it('refuses a second launch while a picker is open and leaves its record and result alone', async () => {
   const first = await begin(respond);
+  jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(null);
   await expect(beginPickerLaunch({ flow: 'validation' })).rejects.toBeInstanceOf(PickerBusyError);
   expect(await claimPickerLaunch('respond')).toEqual({ kind: 'other' });
-  expect(ImagePicker.getPendingResultAsync).not.toHaveBeenCalled();
+  expect(await claimPickerLaunch('scan')).toEqual({ kind: 'other' });
   expect(await readPickerLaunch()).toEqual(respond);
   await endPickerLaunch(first);
   open.pop();
   expect(await readPickerLaunch()).toBeNull();
   await begin({ flow: 'validation' });
+});
+
+// CAW-143 review: Android can recreate the activity without replacing the JavaScript runtime.
+it('lets recovery and a new pick take over a launch whose activity was recreated', async () => {
+  await begin(respond);
+  expect(await claimPickerLaunch('scan')).toEqual({ kind: 'other' });
+  expect(await claimPickerLaunch('respond')).toMatchObject({ kind: 'mine', launch: respond, result: photo });
+  expect(await readPickerLaunch()).toBeNull();
+  // A second launch whose predecessor left a pending result takes the lease over.
+  await begin({ flow: 'validation' });
+  const next = await begin({ flow: 'scan', sourceType: 'camera', followUpOf: null });
+  expect(typeof next).toBe('string');
+  expect(await readPickerLaunch()).toEqual({ flow: 'scan', sourceType: 'camera', followUpOf: null });
 });
 
 it('keeps a newer launch when an older flow finishes late', async () => {
@@ -91,6 +112,7 @@ it('keeps the record when the native read fails so recovery can retry', async ()
 });
 
 it('lets overlapping starts open exactly one picker', async () => {
+  jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(null);
   const results = await Promise.allSettled([
     begin({ flow: 'scan', sourceType: 'camera', followUpOf: null }),
     begin(respond),

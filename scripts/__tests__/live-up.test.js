@@ -15,6 +15,7 @@ const {
   launchValidation,
   parseAdbDevices,
   build,
+  cleanupJournalEntry,
   pairedCacheRoot,
   planValidationClient,
   requirePortsReleased,
@@ -178,6 +179,16 @@ describe('live-up paired build and start boundary', () => {
       await expect(requirePortsReleased([port], { attempts: 2, delayMs: 5 })).rejects.toThrow();
     } finally { await new Promise((resolve) => server.close(resolve)); }
     await expect(requirePortsReleased([port], { attempts: 2, delayMs: 5 })).resolves.toBeUndefined();
+  });
+});
+
+// CAW-143 review: the journal must name a resource before its process exists.
+describe('live-up cleanup journal intent', () => {
+  const base = { serial: 'emulator-5554', manifest: { session: 'validation-x' }, paired: true, sessionAttempted: false, metro: undefined, fixture: undefined };
+  it('marks the fixture and Metro attempted from intent alone', () => {
+    expect(cleanupJournalEntry({ ...base, metroIntent: false, fixtureIntent: false })).toMatchObject({ fixtureAttempted: false, metroAttempted: false });
+    expect(cleanupJournalEntry({ ...base, metroIntent: false, fixtureIntent: true })).toMatchObject({ fixtureAttempted: true, metroAttempted: false });
+    expect(cleanupJournalEntry({ ...base, metroIntent: true, fixtureIntent: true })).toMatchObject({ fixtureAttempted: true, metroAttempted: true, paired: true });
   });
 });
 

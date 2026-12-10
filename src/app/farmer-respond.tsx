@@ -12,7 +12,7 @@ import { useAuth } from '@/features/auth/hooks/useAuth';
 import { isFarmerFollowupInquiryClosed, listFarmerFollowups, queueFarmerFollowupResponse, saveFarmerFollowupDraft } from '@/features/farmer-care/data/farmerFollowupRepository';
 import { useFarmerCare } from '@/features/farmer-care/hooks/useFarmerCare';
 import { deleteFarmerFollowupPhoto, saveFarmerFollowupPhoto } from '@/features/farmer-care/services/farmerFollowupPhoto';
-import { launchFollowupPicker, recoverFollowupPicker } from '@/features/farmer-care/services/followupPickerRecovery';
+import { launchFollowupPicker, recoverFollowupPicker, spendFollowupRescues } from '@/features/farmer-care/services/followupPickerRecovery';
 import { useTheme } from '@/hooks/use-theme';
 import { releaseLiveScanImage } from '@/features/records/services/liveScanImages';
 import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
@@ -84,6 +84,8 @@ function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) 
         if (!save(bodyRef.current, uri)) { deleteFarmerFollowupPhoto(ownerIdentity, uri); setError(true); return; }
         const previous = photoRef.current;
         photoRef.current = uri;
+        // A photo still waiting for this draft must not come back over this choice.
+        void spendFollowupRescues(database, ownerIdentity, inquiryId, roundId).catch(() => undefined);
         setPhoto(uri);
         setError(false);
         if (previous !== uri) {
@@ -98,6 +100,7 @@ function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) 
     if (!ownerIdentity || !save(bodyRef.current, null)) { setError(true); return; }
     const previous = photoRef.current;
     photoRef.current = null;
+    if (inquiryId && roundId) void spendFollowupRescues(database, ownerIdentity, inquiryId, roundId).catch(() => undefined);
     setPhoto(null);
     try { deleteFarmerFollowupPhoto(ownerIdentity, previous); } catch { /* Orphan cleanup retries later. */ }
   };

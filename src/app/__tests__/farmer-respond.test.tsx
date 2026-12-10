@@ -27,7 +27,7 @@ jest.mock('@/providers/LanguagePreferenceProvider', () => ({ useFarmerCopy: () =
 jest.mock('@/features/farmer-care/hooks/useFarmerCare', () => ({ useFarmerCare: () => ({ isFarmer: true, ownerIdentity: jest.requireActual('../../../test/farmerCareTestDatabase').FARMER_A, syncNow: jest.fn() }) }));
 jest.mock('@/features/auth/hooks/useAuth', () => ({ useAuth: () => ({ farmerOfflineGrace: mockGrace, session: { token: 'test-token' } }) }));
 jest.mock('expo-image-picker', () => ({ launchImageLibraryAsync: jest.fn(async () => ({ canceled: false, assets: [{ uri: 'file:///picker/leaf.jpg' }] })), launchCameraAsync: jest.fn(), getPendingResultAsync: jest.fn() }));
-jest.mock('@/features/farmer-care/services/farmerFollowupPhoto', () => ({ saveFarmerFollowupPhoto: jest.fn(async () => 'file:///managed/leaf.jpg'), deleteFarmerFollowupPhoto: jest.fn() }));
+jest.mock('@/features/farmer-care/services/farmerFollowupPhoto', () => ({ saveFarmerFollowupPhoto: jest.fn(async () => 'file:///managed/leaf.jpg'), deleteFarmerFollowupPhoto: jest.fn(), farmerFollowupPhotoExists: jest.fn(() => true) }));
 
 beforeEach(() => {
   mockGrace = false;
@@ -68,6 +68,20 @@ it('keeps the committed replacement when deleting the old photo fails', async ()
   await fireEvent.press(screen.getByText('Choose photo'));
   await fireEvent.changeText(screen.getByLabelText('Your response'), 'The leaf is dry');
   expect(listFarmerFollowups(mockDatabase, FARMER_A, inquiryId)[0]).toMatchObject({ body: 'The leaf is dry', photoUri: 'file:///managed/leaf-two.jpg' });
+});
+
+// CAW-143 review: a photo edit in the sheet spends a rescue still waiting for that draft, so a replay cannot undo it.
+it.each(['Choose photo', 'Remove photo'])('spends a waiting rescue for this draft when the farmer uses %s', async (action) => {
+  await AsyncStorage.clear();
+  const rescueKey = JSON.stringify([FARMER_A, inquiryId, roundId]);
+  const other = JSON.stringify([FARMER_A, inquiryId, 'another-round']);
+  const entry = (round: string) => ({ id: `r-${round}`, launch: { flow: 'respond', owner: FARMER_A, inquiryId, roundId: round }, result: { canceled: false, assets: [] }, managedUri: 'file:///managed/rescued.jpg' });
+  await AsyncStorage.setItem('@caneguard/rescued-picker-photo', JSON.stringify({ [rescueKey]: entry(roundId), [other]: entry('another-round') }));
+  await render(<FarmerRespondScreen />);
+  await fireEvent.press(screen.getByText('Choose photo'));
+  await waitFor(() => expect(screen.getByText('Remove photo')).toBeOnTheScreen());
+  if (action === 'Remove photo') await fireEvent.press(screen.getByText('Remove photo'));
+  await waitFor(async () => expect(Object.keys(JSON.parse((await AsyncStorage.getItem('@caneguard/rescued-picker-photo')) ?? '{}'))).toEqual([other]));
 });
 
 // CAW-138: a farmer can save a draft with text and one photo, then explicitly queue both.

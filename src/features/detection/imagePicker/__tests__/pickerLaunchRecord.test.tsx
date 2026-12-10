@@ -562,6 +562,52 @@ describe('after Android recreates the activity in the same runtime', () => {
     expect(await runtime.listPickerRescues('farmer-a')).toMatchObject([{ id: 'dead-process', launch: respond, result: photo }]);
   });
 
+  it('copies the bytes of a fresh-process photo into managed storage before the marker goes, and when a competing picker drains it', async () => {
+    const saver = jest.fn(async (_owner: string, uri: string) => `file:///managed/${uri.split('/').pop()}`);
+    const claimer = freshRuntime();
+    claimer.setPickerRescueSaver(saver);
+    await AsyncStorage.setItem(claimer.PICKER_LAUNCH_KEY, JSON.stringify({ ...respond, token: 'dead-process' }));
+    jest.mocked(ImagePicker.getPendingResultAsync).mockReset().mockResolvedValueOnce(photo).mockResolvedValue(null);
+    await claimer.claimPickerLaunch('respond', 'farmer-a');
+    expect(await claimer.listPickerRescues('farmer-a')).toMatchObject([{ managedUri: 'file:///managed/leaf.jpg' }]);
+    await AsyncStorage.clear();
+    const competitor = freshRuntime();
+    competitor.setPickerRescueSaver(saver);
+    await AsyncStorage.setItem(competitor.PICKER_LAUNCH_KEY, JSON.stringify({ ...respond, token: 'dead-process-2' }));
+    jest.mocked(ImagePicker.getPendingResultAsync).mockReset().mockResolvedValueOnce(photo).mockResolvedValue(null);
+    await competitor.launchPicker({ flow: 'validation' }, async () => cancelled);
+    expect(await competitor.listPickerRescues('farmer-a')).toMatchObject([{ id: 'dead-process-2', managedUri: 'file:///managed/leaf.jpg' }]);
+  });
+
+  it('keeps Scan and Field Validation launches working while the rescue index is unreadable, holding the Respond photo in memory', async () => {
+    const runtime = freshRuntime();
+    await AsyncStorage.setItem(runtime.PICKER_RESCUE_KEY, '{not json');
+    await AsyncStorage.setItem(runtime.PICKER_LAUNCH_KEY, JSON.stringify({ ...respond, token: 'dead-process' }));
+    jest.mocked(ImagePicker.getPendingResultAsync).mockReset().mockResolvedValueOnce(photo).mockResolvedValue(null);
+    const opened = jest.fn();
+    await runtime.launchPicker(scan, async () => { opened(); return cancelled; });
+    await runtime.launchPicker({ flow: 'validation' }, async () => { opened(); return cancelled; });
+    expect(opened).toHaveBeenCalledTimes(2);
+    // The unreadable entries are untouched, and the farmer's photo is still available to their recovery.
+    expect(await AsyncStorage.getItem(runtime.PICKER_RESCUE_KEY)).toBe('{not json');
+    expect(await runtime.listPickerRescues('farmer-a')).toMatchObject([{ id: 'dead-process', result: photo }]);
+  });
+
+  it('removes a farmer\'s staged photos and pending Respond marker with their local data, so nothing is indexed again', async () => {
+    const runtime = freshRuntime();
+    await AsyncStorage.setItem(runtime.PICKER_RESCUE_KEY, '{not json');
+    await AsyncStorage.setItem(runtime.PICKER_LAUNCH_KEY, JSON.stringify({ ...respond, token: 'dead-process' }));
+    jest.mocked(ImagePicker.getPendingResultAsync).mockReset().mockResolvedValueOnce(photo).mockResolvedValue(null);
+    runtime.setPickerRescueSaver(async () => 'file:///managed/staged.jpg');
+    await runtime.launchPicker({ flow: 'validation' }, async () => cancelled);
+    await AsyncStorage.removeItem(runtime.PICKER_RESCUE_KEY);
+    await AsyncStorage.setItem(runtime.PICKER_LAUNCH_KEY, JSON.stringify({ ...respond, token: 'later-marker' }));
+    expect(await runtime.discardRescuedPhotos('farmer-a')).toEqual(['file:///managed/staged.jpg']);
+    expect(await stored()).toBeNull();
+    expect(await runtime.listPickerRescues('farmer-a')).toEqual([]);
+    expect(await runtime.listPickerRescues('farmer-b')).toEqual([]);
+  });
+
   it('treats an unreadable rescue index as unreadable, never as empty, and does not overwrite it', async () => {
     const runtime = freshRuntime();
     await AsyncStorage.setItem(runtime.PICKER_RESCUE_KEY, '{not json');

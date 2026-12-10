@@ -5,7 +5,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { CaneGuardDatabase } from '@/database/database';
 import { cacheFarmerFollowups, listFarmerFollowups, saveFarmerFollowupDraft } from '@/features/farmer-care/data/farmerFollowupRepository';
 import { deleteFarmerFollowupPhoto, saveFarmerFollowupPhoto } from '@/features/farmer-care/services/farmerFollowupPhoto';
-import { hasFollowupPicker, recoverFollowupPicker } from '@/features/farmer-care/services/followupPickerRecovery';
+import { hasFollowupPicker, recoverFollowupPicker, spendFollowupRescues } from '@/features/farmer-care/services/followupPickerRecovery';
 import { FARMER_A, openFarmerTestDatabase } from '../../../../test/farmerCareTestDatabase';
 
 jest.mock('expo-crypto', () => jest.requireActual('node:crypto'));
@@ -176,25 +176,39 @@ describe('a photo rescued when Android recreated the activity', () => {
     expect(await rescued()).toBeNull();
   });
 
-  // CAW-143 review: a replay after the draft was written must respect the farmer's later photo edit.
-  it('does not reattach a photo the farmer replaced after the draft took it, even though its file still exists', async () => {
-    const stored = JSON.parse(await (async () => { await rescue(FARMER_A, 'file:///managed/rescued.jpg'); return (await rescued()) as string; })());
-    const key = Object.keys(stored)[0];
-    stored[key].attemptedAt = '2000-01-01T00:00:00.000Z';
-    await AsyncStorage.setItem('@caneguard/rescued-picker-photo', JSON.stringify(stored));
-    saveFarmerFollowupDraft(database, FARMER_A, inquiryId, roundId, { body: 'The leaf has spots.', photoUri: null });
+  // CAW-143 review: a replay must respect a photo edit, but a sync refresh or text edit is not one.
+  it('keeps and attaches a rescue after a cached-round refresh bumps the draft, since the photo was not edited', async () => {
+    await rescue(FARMER_A, 'file:///managed/rescued.jpg');
+    cacheFarmerFollowups(database, FARMER_A, inquiryId, [{ id: roundId, round: 1, requested: 'both', prompt: 'Show the underside of the leaf.', state: 'waiting', createdAt: null, answeredAt: null, withdrawnAt: null, answer: null, missingInformation: false, missingPhoto: false, hasPhoto: false }]);
+    saveFarmerFollowupDraft(database, FARMER_A, inquiryId, roundId, { body: 'Edited text.', photoUri: null });
     await recoverFollowupPicker(database, FARMER_A, () => true);
-    expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0].photoUri).toBeNull();
-    expect(await rescued()).toBeNull();
+    expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0]).toMatchObject({ body: 'Edited text.', photoUri: 'file:///managed/rescued.jpg' });
   });
 
-  it('still attaches a rescue whose attempt never reached the draft', async () => {
-    const stored = JSON.parse(await (async () => { await rescue(FARMER_A, 'file:///managed/rescued.jpg'); return (await rescued()) as string; })());
-    const key = Object.keys(stored)[0];
-    stored[key].attemptedAt = '2999-01-01T00:00:00.000Z';
-    await AsyncStorage.setItem('@caneguard/rescued-picker-photo', JSON.stringify(stored));
+  it('spends a waiting rescue when the farmer picks or removes a photo, so a replay cannot restore it', async () => {
+    await rescue(FARMER_A, 'file:///managed/rescued.jpg');
+    saveFarmerFollowupDraft(database, FARMER_A, inquiryId, roundId, { body: 'The leaf has spots.', photoUri: 'file:///managed/newer.jpg' });
+    await spendFollowupRescues(database, FARMER_A, inquiryId, roundId);
+    expect(await rescued()).toBeNull();
+    expect(deleteFarmerFollowupPhoto).toHaveBeenCalledWith(FARMER_A, 'file:///managed/rescued.jpg');
     await recoverFollowupPicker(database, FARMER_A, () => true);
-    expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0].photoUri).toBe('file:///managed/rescued.jpg');
+    expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0].photoUri).toBe('file:///managed/newer.jpg');
+  });
+
+  it('does not delete the rescued file when the draft already holds it', async () => {
+    await rescue(FARMER_A, 'file:///managed/rescued.jpg');
+    saveFarmerFollowupDraft(database, FARMER_A, inquiryId, roundId, { body: 'The leaf has spots.', photoUri: 'file:///managed/rescued.jpg' });
+    await spendFollowupRescues(database, FARMER_A, inquiryId, roundId);
+    expect(deleteFarmerFollowupPhoto).not.toHaveBeenCalled();
+  });
+
+  it('rechecks the session after its last wait, so a farmer who signed out gets no photo and keeps the rescue', async () => {
+    await rescue(FARMER_A);
+    let current = true;
+    jest.mocked(saveFarmerFollowupPhoto).mockImplementationOnce(async () => { current = false; return 'file:///managed/leaf.jpg'; });
+    await recoverFollowupPicker(database, FARMER_A, () => current);
+    expect(listFarmerFollowups(database, FARMER_A, inquiryId)[0].photoUri).toBeNull();
+    expect(await rescued()).toContain('file:///managed/leaf.jpg');
   });
 
   it('gives a farmer who signs in while another farmer\'s pass is pending a pass of their own', async () => {

@@ -1,8 +1,11 @@
 import type { CaneGuardDatabase } from '@/database/database';
-import { claimPickerLaunch, completePickerRescue, launchPicker, listPickerRescues, readPickerLaunch, recordRescueAttempt, recordRescueCopy, type Rescue } from '@/features/detection/imagePicker/pickerLaunchRecord';
+import { claimPickerLaunch, completePickerRescue, launchPicker, listPickerRescues, readPickerLaunch, recordRescueCopy, setPickerRescueSaver, type Rescue } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import { isFarmerFollowupInquiryClosed, listFarmerFollowups, saveFarmerFollowupDraft } from '@/features/farmer-care/data/farmerFollowupRepository';
 import { deleteFarmerFollowupPhoto, farmerFollowupPhotoExists, saveFarmerFollowupPhoto } from '@/features/farmer-care/services/farmerFollowupPhoto';
 import { holdLiveScanImage, releaseLiveScanImage } from '@/features/records/services/liveScanImages';
+
+// Every picker launch can rescue a Respond photo, so its bytes always go to managed storage first.
+setPickerRescueSaver(saveFarmerFollowupPhoto);
 
 type Launch = { owner: string; inquiryId: string; roundId: string };
 
@@ -55,9 +58,6 @@ async function recoverRescue(database: CaneGuardDatabase, owner: string, isCurre
   const row = rounds().find((item) => item.roundId === launch.roundId);
   // Replay after the draft write: the draft holds this copy already, so only the entry remains.
   if (managedUri && row?.photoUri === managedUri) { releaseLiveScanImage(managedUri); await completePickerRescue(rescue); return; }
-  // Replay after an attempt: a draft written since then is the farmer's own choice (they may have replaced
-  // or removed the photo), so the rescue is spent whether or not its file still exists.
-  if (rescue.attemptedAt && row && row.updatedAt >= rescue.attemptedAt) { await discard(); return; }
   if (!row || row.sendState !== 'draft' || isFarmerFollowupInquiryClosed(database, owner, launch.inquiryId)) { await discard(); return; }
   let waiting = false;
   try { waiting = JSON.parse(row.roundJson).state === 'waiting'; } catch { await discard(); return; }
@@ -86,11 +86,23 @@ async function recoverRescue(database: CaneGuardDatabase, owner: string, isCurre
       await discard();
       return;
     }
-    await recordRescueAttempt(rescue, new Date().toISOString());
     if (!saveFarmerFollowupDraft(database, owner, launch.inquiryId, launch.roundId, { body: current.body, photoUri: uri })) return;
     await completePickerRescue(rescue);
     if (current.photoUri && current.photoUri !== uri) {
       try { deleteFarmerFollowupPhoto(owner, current.photoUri); } catch { /* Orphan cleanup retries later. */ }
     }
   } finally { releaseLiveScanImage(uri); }
+}
+
+/**
+ * The farmer chose a different photo, or none, for this draft: whatever rescue is still waiting for it
+ * is spent, so a replay can never put an older photo back over their choice. Its unowned copy goes too.
+ */
+export async function spendFollowupRescues(database: CaneGuardDatabase, owner: string, inquiryId: string, roundId: string): Promise<void> {
+  for (const rescue of await listPickerRescues(owner)) {
+    if (rescue.launch.inquiryId !== inquiryId || rescue.launch.roundId !== roundId) continue;
+    const owned = rescue.managedUri ? listFarmerFollowups(database, owner, inquiryId).some((item) => item.photoUri === rescue.managedUri) : true;
+    if (rescue.managedUri && !owned) { try { deleteFarmerFollowupPhoto(owner, rescue.managedUri); } catch { /* Orphan cleanup retries later. */ } }
+    await completePickerRescue(rescue);
+  }
 }

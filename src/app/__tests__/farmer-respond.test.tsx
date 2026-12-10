@@ -112,9 +112,10 @@ it.each([['gallery', 'Choose photo'], ['camera', 'Take photo']])('opens nothing 
   jest.mocked(ImagePicker.launchImageLibraryAsync).mockClear();
   jest.mocked(ImagePicker.launchCameraAsync).mockClear();
   let settle: () => void = () => undefined;
-  const opened = jest.fn();
+  let opened: () => void = () => undefined;
+  const isOpen = new Promise<void>((resolve) => { opened = resolve; });
   const firstRun = launchPicker({ flow: 'scan', sourceType: 'camera', followUpOf: 'scan-9' }, () => { opened(); return new Promise<{ canceled: boolean }>((resolve) => { settle = () => resolve({ canceled: true }); }); });
-  while (!opened.mock.calls.length) await new Promise((resolve) => setTimeout(resolve, 0));
+  await isOpen;
   try {
     await render(<FarmerRespondScreen />);
     await fireEvent.press(screen.getByText(label));

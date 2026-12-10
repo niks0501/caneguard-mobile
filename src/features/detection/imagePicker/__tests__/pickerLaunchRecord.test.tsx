@@ -33,12 +33,13 @@ const scan = { flow: 'scan', sourceType: 'gallery', followUpOf: null } as const;
 const refused = { canceled: true, assets: null } as ImagePicker.ImagePickerResult;
 const cancelled = { canceled: true, assets: null } as ImagePicker.ImagePickerResult;
 
-// Starts a launch whose native call stays open until `settle` is called.
+// Starts a launch whose native call stays open until `settle` is called; `started` resolves when the mocked picker is opened.
 function openPicker(launch: Parameters<typeof launchPicker>[0], native = jest.fn()) {
   let settle: (value: ImagePicker.ImagePickerResult | Error) => void = () => undefined;
-  const run = launchPicker(launch, () => { native(); return new Promise<ImagePicker.ImagePickerResult>((resolve, reject) => { settle = (value) => (value instanceof Error ? reject(value) : resolve(value)); }); });
-  const started = async () => { while (!native.mock.calls.length) await new Promise((resolve) => setTimeout(resolve, 0)); };
-  return { run, settle: (value: ImagePicker.ImagePickerResult | Error) => settle(value), started, native };
+  let started: () => void = () => undefined;
+  const opened = new Promise<void>((resolve) => { started = resolve; });
+  const run = launchPicker(launch, () => { native(); started(); return new Promise<ImagePicker.ImagePickerResult>((resolve, reject) => { settle = (value) => (value instanceof Error ? reject(value) : resolve(value)); }); });
+  return { run, settle: (value: ImagePicker.ImagePickerResult | Error) => settle(value), started: () => opened, native };
 }
 
 // CAW-143 review: Android keeps one pending result, so one launch record names its owner.
@@ -186,10 +187,11 @@ it('keeps a never-settling launch record and recovers it to its draft in a fresh
     });
     return loaded;
   };
-  const native = jest.fn();
   // The first runtime's launch never settles: Android killed its activity and process.
-  void runtime().launchPicker(respond, () => { native(); return new Promise<ImagePicker.ImagePickerResult>(() => undefined); });
-  while (!native.mock.calls.length) await new Promise((resolve) => setTimeout(resolve, 0));
+  const opened = new Promise<void>((resolve) => {
+    void runtime().launchPicker(respond, () => { resolve(); return new Promise<ImagePicker.ImagePickerResult>(() => undefined); });
+  });
+  await opened;
   expect(await stored()).toMatchObject(respond);
   jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(photo);
   expect(await runtime().claimPickerLaunch('respond')).toMatchObject({ kind: 'mine', launch: respond, result: photo });
@@ -203,6 +205,16 @@ it('keeps the record when the native read fails so recovery can retry', async ()
   await expect(claimPickerLaunch('respond')).rejects.toThrow('native read failed');
   expect(await readPickerLaunch()).toEqual(respond);
   expect(await claimPickerLaunch('respond')).toMatchObject({ kind: 'mine', result: photo });
+});
+
+// A marker that cannot be removed must not turn a picked photo into a picker error.
+it('returns the picked photo when removing the launch record fails', async () => {
+  jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(null);
+  const result = launchPicker(respond, async () => { jest.spyOn(AsyncStorage, 'removeItem').mockRejectedValueOnce(new Error('storage failed')); return photo; });
+  await expect(result).resolves.toBe(photo);
+  // The failed cleanup released the guard: the next pick opens.
+  await AsyncStorage.clear();
+  await expect(launchPicker(scan, async () => cancelled)).resolves.toBe(cancelled);
 });
 
 // CAW-138 keeps Scan unchanged: an upgrade must still read the shipped marker.

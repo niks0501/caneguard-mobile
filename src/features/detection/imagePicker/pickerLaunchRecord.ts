@@ -120,12 +120,14 @@ export async function launchPicker<T extends { canceled: boolean }>(launch: Pick
     });
     return await open();
   } finally {
+    // A marker that cannot be removed must not replace the picker's own result or error: the next
+    // launch overwrites it, and it holds no result of its own.
     try {
       if (token !== null) {
         const mine = token;
         await serialized(() => removeIfCurrent(mine));
       }
-    } finally {
+    } catch { /* Cleanup is best effort. */ } finally {
       inFlight = false;
     }
   }

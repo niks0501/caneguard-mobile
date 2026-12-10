@@ -799,9 +799,10 @@ describe('FieldValidationScreen', () => {
       jest.mocked(ImagePicker.launchCameraAsync).mockClear();
       jest.mocked(ImagePicker.launchImageLibraryAsync).mockClear();
       let settle: () => void = () => undefined;
-      const opened = jest.fn();
+      let opened: () => void = () => undefined;
+      const isOpen = new Promise<void>((resolve) => { opened = resolve; });
       const firstRun = launchPicker(first, () => { opened(); return new Promise<{ canceled: boolean }>((resolve) => { settle = () => resolve({ canceled: true }); }); });
-      while (!opened.mock.calls.length) await new Promise((resolve) => setTimeout(resolve, 0));
+      await isOpen;
       jest.mocked(ImagePicker.getPendingResultAsync).mockClear();
       try {
         await run();

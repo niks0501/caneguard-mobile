@@ -335,19 +335,15 @@ export function cacheRemoteFarmerInquiry(
   const existing = database.select().from(farmerInquiries).where(and(
     eq(farmerInquiries.ownerIdentity, owner),
     or(eq(farmerInquiries.remoteId, remote.remoteId), ...(remote.clientUuid ? [eq(farmerInquiries.id, remote.clientUuid)] : [])),
-  )).get();
-  if (existing) {
+  )).all();
+  if (existing.length > 0) {
     // A matching client UUID confirms that the office received this exact local submission.
-    if (!existing.remoteId && remote.clientUuid === existing.id) {
-      markFarmerInquirySent(database, owner, existing.id, remote, at);
-    } else if (existing.remoteId === remote.remoteId) {
-      const current = toItem(existing);
-      const olderStatus = (current.remoteStatus === 'replied' && remote.status !== 'replied') ||
-        (current.remoteStatus === 'reviewing' && remote.status === 'new');
-      if (!olderStatus && (remote.status !== 'replied' || remote.replies.length >= current.replies.length)) {
-        applyFarmerInquiryRemoteState(database, owner, remote.remoteId, remote, at);
+    for (const row of existing) {
+      if (!row.remoteId && remote.clientUuid === row.id) {
+        markFarmerInquirySent(database, owner, row.id, remote, at);
       }
     }
+    applyFarmerInquiryRemoteState(database, owner, remote.remoteId, remote, at);
     return;
   }
   const result = database.insert(farmerInquiries).values({
@@ -369,33 +365,28 @@ export function applyFarmerInquiryRemoteState(
   at: string,
 ): void {
   const owner = requireOwnerIdentity(ownerIdentity);
-  const existing = database.select().from(farmerInquiries).where(and(
+  const rows = database.select().from(farmerInquiries).where(and(
     eq(farmerInquiries.remoteId, remoteId), eq(farmerInquiries.ownerIdentity, owner),
-  )).get();
-  if (!existing) return;
-  // Do not replace a newer status or more complete reply history with an older response.
-  if ((existing.remoteStatus === 'replied' && remote.status !== 'replied') ||
-      (existing.remoteStatus === 'reviewing' && remote.status === 'new') ||
-      (remote.status === 'replied' && remote.replies.length < parseReplies(existing.repliesJson).length)) return;
-  const clearRefusal = existing.photoRefusalCode === PHOTO_LIMIT_CODE &&
-    typeof remote.photoCount === 'number' && remote.photoCount < FARMER_INQUIRY_PHOTO_LIMIT;
+  )).all();
   const repliesJson = JSON.stringify(remote.replies);
-  if (existing.syncStatus === 'synced' && existing.remoteStatus === remote.status &&
-      existing.repliesJson === repliesJson && !clearRefusal) return;
-  const result = database
-    .update(farmerInquiries)
-    .set({
-      syncStatus: 'synced',
-      remoteStatus: remote.status,
-      repliesJson,
-      photoRefusalCode: clearRefusal ? null : existing.photoRefusalCode,
-      lastSyncedAt: at,
-      updatedAt: at,
-    })
-    .where(and(eq(farmerInquiries.remoteId, remoteId), eq(farmerInquiries.ownerIdentity, owner)))
-    .run();
-  // An office reply must re-render a screen that is already open.
-  if (result.changes > 0) emitSyncRecordsChanged();
+  let changed = false;
+  for (const row of rows) {
+    // Each joined row keeps its own refusal and never regresses its own reply history.
+    if ((row.remoteStatus === 'replied' && remote.status !== 'replied') ||
+        (row.remoteStatus === 'reviewing' && remote.status === 'new') ||
+        (remote.status === 'replied' && remote.replies.length < parseReplies(row.repliesJson).length)) continue;
+    const clearRefusal = row.photoRefusalCode === PHOTO_LIMIT_CODE &&
+      typeof remote.photoCount === 'number' && remote.photoCount < FARMER_INQUIRY_PHOTO_LIMIT;
+    if (row.syncStatus === 'synced' && row.remoteStatus === remote.status &&
+        row.repliesJson === repliesJson && !clearRefusal) continue;
+    const result = database.update(farmerInquiries).set({
+      syncStatus: 'synced', remoteStatus: remote.status, repliesJson,
+      photoRefusalCode: clearRefusal ? null : row.photoRefusalCode,
+      lastSyncedAt: at, updatedAt: at,
+    }).where(and(eq(farmerInquiries.id, row.id), eq(farmerInquiries.ownerIdentity, owner))).run();
+    changed ||= result.changes > 0;
+  }
+  if (changed) emitSyncRecordsChanged();
 }
 
 /** Removes a request that never reached the office. A sent request stays as the farmer's record. */

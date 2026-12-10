@@ -18,7 +18,6 @@ import {
 } from '@/features/farmer-care/api/farmerCareApi';
 import {
   FARMER_INQUIRY_STALE_SYNCING_MS,
-  applyFarmerInquiryRemoteState,
   cacheRemoteFarmerInquiry,
   findFarmerInquiryPhotoSendCandidates,
   findFarmerInquirySendCandidates,
@@ -468,28 +467,10 @@ async function refreshRemoteState(
       missingInquiryOffsets.delete(ownerIdentity);
     }
     if (!isCurrent()) return 0;
-    let answered = 0;
     const at = new Date(now()).toISOString();
-    const current = listFarmerInquiries(database, ownerIdentity);
-    const knownIds = new Set(current.map((item) => item.remoteId));
-    const answeredIds = new Set(current.filter((item) => item.remoteStatus === 'replied').map((item) => item.remoteId));
+    const answered = [...openIds].filter((uuid) => remote.get(uuid)?.status === 'replied').length;
     for (const inquiry of remote.values()) {
-      if (!knownIds.has(inquiry.remoteId) || answeredIds.has(inquiry.remoteId)) {
-        cacheRemoteFarmerInquiry(database, ownerIdentity, inquiry, at);
-      }
-    }
-    const reviewingIds = new Set(current.filter((item) => item.remoteStatus === 'reviewing').map((item) => item.remoteId));
-    for (const uuid of openIds) {
-      const match = remote.get(uuid);
-      if (match?.remoteId !== uuid || answeredIds.has(uuid) || (match.status === 'new' && reviewingIds.has(uuid))) continue;
-      if (match.status === 'replied') answered += 1;
-      applyFarmerInquiryRemoteState(
-        database,
-        ownerIdentity,
-        match.remoteId,
-        { status: match.status, replies: match.replies, photoCount: match.photoCount },
-        at,
-      );
+      cacheRemoteFarmerInquiry(database, ownerIdentity, inquiry, at);
     }
     return answered;
   } catch {

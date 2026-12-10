@@ -22,6 +22,7 @@ const { buildValidationApk, nativeBuildInputs, signerDigest } = require('./valid
 const { inspectApk, listVerifiedApks, projectCacheRoot } = require('./validation-apk-cache');
 const { VALIDATION_API, PAIRED_API, VALIDATION_PACKAGE: APP_PACKAGE } = require('./android-validation-identity');
 const { ownedDriverCloseArgs, scopedRequest, startRunDriver, requestRunDriver } = require('./validation-run-driver');
+const { recoverJournal } = require('./validation-recovery');
 
 const REPO_ROOT = fs.realpathSync(path.join(__dirname, '..'));
 const METRO_PORT = 8081;
@@ -152,6 +153,7 @@ function evidencePaths(revision, root = process.env.CANEGUARD_LIVE_EVIDENCE_DIR 
     manifest: path.join(dir, 'run.json'),
     stubLog: path.join(dir, 'stub.log'),
     metroLog: path.join(dir, 'metro.log'),
+    driverErrorLog: path.join(dir, 'driver-errors.log'),
   };
 }
 
@@ -365,6 +367,27 @@ function makeRunner(transcript) {
   };
 }
 
+function driverStateRoot(worktree = REPO_ROOT) {
+  const parent = `/run/user/${process.getuid()}`;
+  const stat = fs.lstatSync(parent);
+  if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o077)) throw new Error('The user runtime directory must be private.');
+  const root = path.join(parent, 'caneguard-validation-' + crypto.createHash('sha256').update(worktree).digest('hex').slice(0, 16));
+  try { fs.mkdirSync(root, { mode: 0o700 }); } catch (error) { if (error.code !== 'EEXIST') throw error; }
+  const rootStat = fs.lstatSync(root);
+  if (!rootStat.isDirectory() || rootStat.uid !== process.getuid() || (rootStat.mode & 0o077)) throw new Error('The validation driver state root must be private.');
+  return root;
+}
+
+function recordDriverError(file, operation, result) {
+  if (result.ok) return;
+  const fd = fs.openSync(file, fs.constants.O_APPEND | fs.constants.O_CREAT | fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW, 0o600);
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || (stat.mode & 0o077)) throw new Error('The driver error log must be a private regular file.');
+    fs.writeFileSync(fd, `${operation} (status ${result.status ?? 'unavailable'}):\n${(result.stderr || '(no stderr)').slice(0, 16384)}\n`);
+  } finally { fs.closeSync(fd); }
+}
+
 function validationEnvForMode(paired, baseEnv = process.env) {
   return buildValidationEnv({ apiBaseUrl: paired ? PAIRED_API : VALIDATION_API, today: REFERENCE_TIME.slice(0, 10), baseEnv, paired });
 }
@@ -519,7 +542,7 @@ async function up(argv, deps = {}) {
     worktree: REPO_ROOT,
     package: APP_PACKAGE,
   };
-  manifest.stateDir = path.join(paths.dir, manifest.session);
+  manifest.stateDir = path.join(driverStateRoot(), manifest.session);
   const stubUrl = paired ? PAIRED_API : VALIDATION_API;
   const metroUrl = 'http://' + METRO_HOST + ':' + METRO_PORT;
   let stub;
@@ -560,7 +583,13 @@ async function up(argv, deps = {}) {
       const [closeArgs, stopArgs] = ownedDriverCloseArgs({ serial, session: manifest.session, stateDir: manifest.stateDir });
       const close = run(DRIVER, closeArgs, { timeoutMs: TIMEOUT_MS.driver, env: driverEnv });
       const stop = run(DRIVER, stopArgs, { timeoutMs: TIMEOUT_MS.driver, env: driverEnv });
-      if (!close.ok || !stop.ok) manifest.cleanupError = 'The owned driver session or daemon did not close cleanly.';
+      try {
+        recordDriverError(paths.driverErrorLog, 'close', close);
+        recordDriverError(paths.driverErrorLog, 'daemon stop', stop);
+      } catch {
+        manifest.cleanupError = 'The driver cleanup diagnostics could not be saved safely.';
+      }
+      if (!close.ok || !stop.ok) manifest.cleanupError ||= 'The owned driver session or daemon did not close cleanly.';
       sessionAttempted = !close.ok || !stop.ok;
     }
     try {
@@ -824,6 +853,7 @@ async function up(argv, deps = {}) {
     const binding = { serial, session: manifest.session, stateDir: manifest.stateDir, metro: metroUrl };
     const launchRequest = scopedRequest(['metro', 'reload'], binding, {});
     const opened = run(DRIVER, ['open', APP_PACKAGE, '--foreground', '--platform', 'android', '--serial', serial, '--session', manifest.session, '--state-dir', manifest.stateDir, '--metro-host', METRO_HOST, '--metro-port', String(METRO_PORT)], { timeoutMs: TIMEOUT_MS.driver, env: driverEnv });
+    recordDriverError(paths.driverErrorLog, 'open', opened);
     if (!opened.ok) throw new LiveUpError('DRIVER_OPEN_FAILED', 'The validation app session did not open.', 'Inspect the owned driver session and emulator state.');
     checkInterrupted();
     launchValidation(run, serial, launchRequest);
@@ -950,6 +980,16 @@ async function main(argv = process.argv.slice(2)) {
   if (command === 'ad') {
     return ad(rest);
   }
+  if (command === 'recover') {
+    if (rest.length !== 1 || !path.isAbsolute(rest[0]) || !process.env.CANEGUARD_LIVE_EVIDENCE_DIR) throw new Error('Recovery requires an absolute run record and an explicit evidence root.');
+    const sharedRoot = projectCacheRoot(REPO_ROOT);
+    const lane = await acquireDeviceLane();
+    try {
+      const result = await recoverJournal({ journalPath: path.join(sharedRoot, 'device-cleanup.json'), recordPath: rest[0], evidenceRoot: process.env.CANEGUARD_LIVE_EVIDENCE_DIR, worktree: REPO_ROOT, requireFreePort: requireFreeLoopbackPort });
+      console.log('Archived the verified cleanup journal and its proof:', result.archive, result.proof);
+      return EXIT.OK;
+    } finally { await lane.release(); }
+  }
   if (command === 'build') {
     const paired = rest.includes('--paired');
     const cacheRoot = paired ? pairedCacheRoot() : projectCacheRoot(REPO_ROOT);
@@ -995,6 +1035,7 @@ module.exports = {
   launchValidation,
   main,
   pairedCacheRoot,
+  recordDriverError,
   parseAdbDevices,
   pickDevice,
   readyDevices,

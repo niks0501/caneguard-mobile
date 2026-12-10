@@ -15,6 +15,7 @@ const {
   launchValidation,
   parseAdbDevices,
   pairedCacheRoot,
+  recordDriverError,
   pickDevice,
   readyDevices,
   waitFor,
@@ -60,6 +61,20 @@ describe('live-up device selection', () => {
 
 // The paired runtime must reach its verified APK check without undefined identifiers.
 describe('live-up paired supervisor', () => {
+  it('keeps failed Agent Device stderr for open and cleanup diagnosis', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'driver-errors-'));
+    const file = path.join(root, 'driver-errors.log');
+    try {
+      recordDriverError(file, 'open', { ok: false, status: 1, stderr: 'Unable to open the validation session.' });
+      recordDriverError(file, 'close', { ok: false, status: 1, stderr: 'Session was not found.' });
+      recordDriverError(file, 'daemon stop', { ok: false, status: 1, stderr: 'Daemon was not running.' });
+      expect(fs.readFileSync(file, 'utf8')).toContain('Unable to open the validation session.');
+      expect(fs.readFileSync(file, 'utf8')).toContain('Session was not found.');
+      expect(fs.readFileSync(file, 'utf8')).toContain('Daemon was not running.');
+      expect(fs.statSync(file).mode & 0o077).toBe(0);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
   it('resolves identifiers used by the validation APK identity checks', () => {
     const { spawnSync } = require('node:child_process');
     const eslintBin = path.join(path.dirname(require.resolve('eslint/package.json')), 'bin', 'eslint.js');

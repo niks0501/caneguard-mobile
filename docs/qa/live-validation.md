@@ -50,6 +50,11 @@ Stopping or suspending `live:up` stops accepting commands before it closes the o
 The shared cleanup record blocks other worktrees if an interrupted run may still own a resource.
 On the same serial, a later run can confirm a pending reverse is absent but must leave an uncertain mapping untouched.
 Never claim a clean teardown when the run record reports a cleanup error.
+Agent Device session state uses a private per-worktree directory under the user runtime directory, while transcripts and driver error output remain in the configured evidence directory.
+To recover a cleanup journal after a stopped run, set `CANEGUARD_LIVE_EVIDENCE_DIR` and run `node scripts/live-up.js recover /absolute/path/to/run.json`.
+Recovery takes the device lane, matches the run to this worktree, and refuses unless the recorded supervisor, session references, claims, emulator and runtime listeners are absent.
+It records the same-user inspection scope and inaccessible process IDs, and archives the journal with the proof rather than deleting it.
+It refuses inaccessible same-user processes that cannot be identified or could be the driver.
 
 ## Isolated paired runtime
 

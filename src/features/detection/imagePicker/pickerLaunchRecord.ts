@@ -104,16 +104,38 @@ async function settle(): Promise<void> {
 export function beginPickerLaunch(launch: PickerLaunch): Promise<string> {
   return serialized(async () => {
     await ImagePicker.getPendingResultAsync();
+    const previous = await AsyncStorage.getItem(PICKER_LAUNCH_KEY);
     await removeRecord();
     const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    previousRecords.set(token, previous);
     await AsyncStorage.setItem(PICKER_LAUNCH_KEY, JSON.stringify({ ...launch, token }));
     return token;
   });
 }
 
+const previousRecords = new Map<string, string | null>();
+
+/**
+ * Gives a launch back when the native picker refused or failed to open it: the record it replaced,
+ * if its picker is still open, is restored so that picker's result keeps its owner.
+ */
+export function abandonPickerLaunch(token: string): Promise<void> {
+  return serialized(async () => {
+    const previous = previousRecords.get(token) ?? null;
+    previousRecords.delete(token);
+    const stored = await readStored();
+    if (stored && stored.token !== token) return;
+    await removeRecord();
+    if (previous !== null) await AsyncStorage.setItem(PICKER_LAUNCH_KEY, previous);
+  });
+}
+
 /** Finishes a launch; a newer launch's record is left alone. */
 export function endPickerLaunch(token: string): Promise<void> {
-  return serialized(() => removeIfCurrent(token));
+  return serialized(async () => {
+    previousRecords.delete(token);
+    await removeIfCurrent(token);
+  });
 }
 
 export type PickerClaim<F extends PickerFlow> =

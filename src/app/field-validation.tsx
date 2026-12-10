@@ -1,5 +1,5 @@
 import { LocationAccuracy } from '@/features/reports/components/LocationAccuracy';
-import { beginPickerLaunch, endPickerLaunch } from '@/features/detection/imagePicker/pickerLaunchRecord';
+import { abandonPickerLaunch, beginPickerLaunch, endPickerLaunch } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import { Feather } from '@expo/vector-icons';
 import { Image as ExpoImage } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
@@ -71,7 +71,10 @@ async function trackPickerLaunch<T>(launch: () => Promise<T>): Promise<T | { can
     // The earlier native result could not be cleared, so do not open a picker whose result could be mixed up.
     return { canceled: true, assets: null };
   }
-  try { return await launch(); } finally { try { if (token) await endPickerLaunch(token); } catch { /* Best effort. */ } }
+  try { return await launch(); } catch (error) {
+    await abandonPickerLaunch(token).catch(() => undefined);
+    throw error;
+  } finally { try { if (token) await endPickerLaunch(token); } catch { /* Best effort. */ } }
 }
 
 export default function FieldValidationScreen() {

@@ -1,6 +1,6 @@
 import * as ImagePicker from 'expo-image-picker';
 
-import { beginPickerLaunch, endPickerLaunch } from '@/features/detection/imagePicker/pickerLaunchRecord';
+import { abandonPickerLaunch, beginPickerLaunch, endPickerLaunch } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import {
   readPickerOutcome,
   type PickerOutcome,
@@ -85,6 +85,8 @@ export async function pickScanImage(
         : await ImagePicker.launchImageLibraryAsync(SCAN_IMAGE_PICKER_OPTIONS);
     return readPickerOutcome(result, sourceType);
   } catch {
+    // The picker did not open, so the record it replaced still owns any open picker's result.
+    await abandonPickerLaunch(launchToken).catch(() => undefined);
     return {
       code: 'PICKER_FAILED',
       kind: 'error',

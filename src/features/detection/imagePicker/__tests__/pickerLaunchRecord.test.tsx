@@ -4,6 +4,7 @@ import * as ImagePicker from 'expo-image-picker';
 import {
   beginPickerLaunch,
   PICKER_LAUNCH_KEY,
+  abandonPickerLaunch,
   claimPickerLaunch,
   endPickerLaunch,
   readPickerLaunch,
@@ -119,14 +120,28 @@ it('keeps the record when the native read fails so recovery can retry', async ()
   expect(await claimPickerLaunch('respond')).toMatchObject({ kind: 'mine', result: photo });
 });
 
-it('leaves the last overlapping start as the one record', async () => {
+// CAW-143 review: a refused second launch must not take the first picker's photo from its draft.
+it('restores the first launch when the second picker is refused, so the first photo reaches its draft', async () => {
   jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(null);
-  await Promise.all([
-    begin({ flow: 'scan', sourceType: 'camera', followUpOf: null }),
-    begin(respond),
-    begin({ flow: 'scan', sourceType: 'gallery', followUpOf: 'scan-2' }),
-  ]);
-  expect(await readPickerLaunch()).toEqual({ flow: 'scan', sourceType: 'gallery', followUpOf: 'scan-2' });
+  const first = await begin(respond);
+  const second = await begin({ flow: 'scan', sourceType: 'camera', followUpOf: null });
+  expect(await readPickerLaunch()).toMatchObject({ flow: 'scan' });
+  await abandonPickerLaunch(second);
+  open.pop();
+  expect(await readPickerLaunch()).toEqual(respond);
+  // The first picker's activity is later recreated: its photo is claimed by its own draft.
+  jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(photo);
+  expect(await claimPickerLaunch('scan')).toEqual({ kind: 'other' });
+  expect(await claimPickerLaunch('respond')).toMatchObject({ kind: 'mine', launch: respond, result: photo });
+  await endPickerLaunch(first);
+});
+
+it('removes a refused launch when it replaced nothing', async () => {
+  jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(null);
+  const only = await begin(respond);
+  await abandonPickerLaunch(only);
+  open.pop();
+  expect(await readPickerLaunch()).toBeNull();
 });
 
 // CAW-138 keeps Scan unchanged: an upgrade must still read the shipped marker.

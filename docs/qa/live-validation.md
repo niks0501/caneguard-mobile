@@ -51,6 +51,21 @@ The shared cleanup record blocks other worktrees if an interrupted run may still
 On the same serial, a later run can confirm a pending reverse is absent but must leave an uncertain mapping untouched.
 Never claim a clean teardown when the run record reports a cleanup error.
 
+## Isolated paired runtime
+
+For an explicitly approved paired journey, prepare a disposable Web checkout and fixture launcher first.
+The launcher must own and clean up its processes, generated credentials, database and media, and must serve Web and API health on the fixed loopback ports.
+Create a private empty cache inside the chosen `TMPDIR`; set `CANEGUARD_PAIRED_CACHE` to that directory so the validation-only debug signer stays disposable.
+Set `CANEGUARD_PAIRED_LAUNCHER`, `CANEGUARD_PAIRED_WEB` and `CANEGUARD_PAIRED_SEED` to absolute paths to the reviewed disposable launcher, checkout and seed.
+Set `PATH` to include the fixture's isolated PHP wrapper when needed.
+
+Run `npm run live:build -- --paired` only if the paired cache lacks a matching validation build.
+Run `npm run live:up -- --paired` under the resource reservation and registered stop.
+The supervisor owns the fixture process, verifies the fixture and Web health, uses the emulator's host-loopback API alias, and closes the fixture with its own session.
+If an old cleanup journal is pending, either loopback port is occupied, the fixture exits, or cleanup cannot be confirmed, stop and coordinate rather than reusing another process.
+Do not use this mode with real accounts, production services, or production data.
+A paired SQLite journey does not prove MySQL locking or production database configuration.
+
 ## Local report scenario
 
 The stub's mobile scenario is opt-in and loopback-only.

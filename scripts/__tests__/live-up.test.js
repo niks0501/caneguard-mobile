@@ -1,7 +1,11 @@
 /* global afterEach, beforeEach, describe, expect, it, jest */
 
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const {
   EXIT,
+  buildValidationEnv,
   decideClientAction,
   describeDeviceSelectionFailure,
   evidencePaths,
@@ -9,6 +13,7 @@ const {
   installedApkIdentity,
   launchValidation,
   parseAdbDevices,
+  pairedCacheRoot,
   pickDevice,
   readyDevices,
   waitFor,
@@ -49,6 +54,28 @@ describe('live-up device selection', () => {
     expect(describeDeviceSelectionFailure(devices)).toContain('More than one emulator');
     expect(describeDeviceSelectionFailure(devices, 'R58M1234ABC')).toContain('not an Android emulator');
     expect(describeDeviceSelectionFailure(parseAdbDevices('List of devices attached\nemulator-5554 offline\n'), 'emulator-5554')).toContain('offline');
+  });
+});
+
+// Paired validation is restricted to the emulator's loopback alias, never a production host.
+describe('live-up paired API origin', () => {
+  it('uses only the fixed isolated origin when paired mode is selected', () => {
+    const env = buildValidationEnv({ apiBaseUrl: 'http://10.0.2.2:8089', today: '2026-12-10', baseEnv: {}, paired: true });
+    expect(env.EXPO_PUBLIC_API_BASE_URL).toBe('http://10.0.2.2:8089');
+    expect(() => buildValidationEnv({ apiBaseUrl: 'https://example.com', today: '2026-12-10', baseEnv: {}, paired: true })).toThrow();
+    expect(() => buildValidationEnv({ apiBaseUrl: 'http://10.0.2.2:8089', today: '2026-12-10', baseEnv: {} })).toThrow();
+  });
+
+  it('keeps the paired debug signer in a private temporary directory', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'paired-cache-'));
+    const cache = path.join(root, 'cache');
+    fs.mkdirSync(cache, { mode: 0o700 });
+    try {
+      expect(pairedCacheRoot({ TMPDIR: root, CANEGUARD_PAIRED_CACHE: cache })).toBe(fs.realpathSync(cache));
+      expect(() => pairedCacheRoot({ TMPDIR: cache, CANEGUARD_PAIRED_CACHE: root })).toThrow(/inside the temporary directory/);
+      fs.chmodSync(cache, 0o755);
+      expect(() => pairedCacheRoot({ TMPDIR: root, CANEGUARD_PAIRED_CACHE: cache })).toThrow(/private directory/);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 });
 

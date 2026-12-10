@@ -5,6 +5,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
+const net = require('node:net');
 const path = require('node:path');
 const os = require('node:os');
 const { spawn, spawnSync } = require('node:child_process');
@@ -25,6 +26,9 @@ const { ownedDriverCloseArgs, scopedRequest, startRunDriver, requestRunDriver } 
 const REPO_ROOT = fs.realpathSync(path.join(__dirname, '..'));
 const METRO_PORT = 8081;
 const METRO_HOST = '127.0.0.1';
+const PAIRED_API = 'http://10.0.2.2:8089';
+const PAIRED_HOST_API = 'http://127.0.0.1:8089';
+const PAIRED_WEB = 'http://127.0.0.1:4179';
 const ADB = process.env.LIVE_UP_ADB || 'adb';
 const DRIVER = 'agent-device';
 const EXIT = { OK: 0, FAILED: 1, DEVICE_UNAVAILABLE: 3, USAGE: 64 };
@@ -152,9 +156,9 @@ function evidencePaths(revision, root = process.env.CANEGUARD_LIVE_EVIDENCE_DIR 
   };
 }
 
-function buildValidationEnv({ apiBaseUrl, today, baseEnv = process.env }) {
+function buildValidationEnv({ apiBaseUrl, today, baseEnv = process.env, paired = false }) {
   const url = new URL(apiBaseUrl);
-  if (apiBaseUrl !== VALIDATION_API) {
+  if (apiBaseUrl !== (paired ? PAIRED_API : VALIDATION_API)) {
     throw new Error('Android validation requires an explicit loopback HTTP API origin.');
   }
   const env = {};
@@ -173,6 +177,26 @@ function buildValidationEnv({ apiBaseUrl, today, baseEnv = process.env }) {
     EXPO_PUBLIC_ANDROID_VALIDATION: '1',
     EXPO_PUBLIC_VALIDATION_WORKTREE_MARKER: 'caneguard-validation-' + crypto.createHash('sha256').update(fs.realpathSync(REPO_ROOT)).digest('hex'),
   };
+}
+
+function pairedCacheRoot(baseEnv = process.env) {
+  const temporary = baseEnv.TMPDIR;
+  const cache = baseEnv.CANEGUARD_PAIRED_CACHE;
+  if (!temporary || !cache || !path.isAbsolute(temporary) || !path.isAbsolute(cache)) throw new Error('Paired validation requires an absolute temporary cache.');
+  const root = fs.realpathSync(temporary);
+  const stat = fs.lstatSync(cache);
+  if (!stat.isDirectory() || (stat.mode & 0o077)) throw new Error('The paired validation cache must be a private directory, not a link.');
+  const resolved = fs.realpathSync(cache);
+  if (!resolved.startsWith(root + path.sep)) throw new Error('Paired validation cache must be inside the temporary directory.');
+  return resolved;
+}
+
+async function requireFreeLoopbackPort(port) {
+  await new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen({ host: '127.0.0.1', port, exclusive: true }, () => server.close(resolve));
+  });
 }
 
 function shellQuote(value) {
@@ -472,6 +496,7 @@ function startMetro(env, logFile) {
 
 async function up(argv, deps = {}) {
   const exitAfterReady = argv.includes('--exit-after-ready');
+  const paired = argv.includes('--paired');
   const revision = revisionStamp();
   const paths = evidencePaths(revision, deps.evidenceRoot);
   const transcript = createTranscript(paths, revision);
@@ -491,9 +516,10 @@ async function up(argv, deps = {}) {
     package: APP_PACKAGE,
   };
   manifest.stateDir = path.join(paths.dir, manifest.session);
-  const stubUrl = VALIDATION_API;
+  const stubUrl = paired ? PAIRED_API : VALIDATION_API;
   const metroUrl = 'http://' + METRO_HOST + ':' + METRO_PORT;
   let stub;
+  let fixture;
   let metro;
   let lane;
   let serial;
@@ -503,7 +529,7 @@ async function up(argv, deps = {}) {
   let ownsJournal = false;
   const checkpoint = () => {
     if (ownsJournal) writeJsonAtomic(journal, { serial, session: manifest.session, driverAttempted: sessionAttempted,
-      metroAttempted: Boolean(metro), pendingCleanup: manifest.pendingCleanup, cleanupError: manifest.cleanupError });
+      metroAttempted: Boolean(metro), fixtureAttempted: Boolean(fixture), pendingCleanup: manifest.pendingCleanup, cleanupError: manifest.cleanupError });
   };
   let sessionAttempted = false;
   let interrupted = false;
@@ -559,6 +585,15 @@ async function up(argv, deps = {}) {
         manifest.cleanupError = 'The owned stub server could not be closed.';
       }
     }
+    if (fixture) {
+      try {
+        await stopOwnedMetro(fixture);
+        if (await httpGet(PAIRED_HOST_API + '/api/health') || await httpGet(PAIRED_WEB + '/')) throw new Error('Fixture listener remains.');
+        fixture = undefined;
+      } catch {
+        manifest.cleanupError = 'The owned paired fixture did not close cleanly.';
+      }
+    }
     try {
       if (ownsJournal) {
         if (manifest.pendingCleanup || manifest.cleanupError) checkpoint();
@@ -585,11 +620,14 @@ async function up(argv, deps = {}) {
       }
     });
     checkInterrupted();
-    const cacheRoot = deps.cacheRoot ?? projectCacheRoot(REPO_ROOT);
-    fs.mkdirSync(cacheRoot, { recursive: true, mode: 0o700 });
+    const sharedRoot = deps.cacheRoot ?? projectCacheRoot(REPO_ROOT);
+    fs.mkdirSync(sharedRoot, { recursive: true, mode: 0o700 });
+    const sharedStat = fs.lstatSync(sharedRoot);
+    if (!sharedStat.isDirectory() || (sharedStat.mode & 0o077)) throw new Error('The shared validation cache must be a private directory.');
+    const cacheRoot = paired ? pairedCacheRoot() : sharedRoot;
     const cacheStat = fs.lstatSync(cacheRoot);
     if (!cacheStat.isDirectory() || (cacheStat.mode & 0o077)) throw new Error('The shared validation cache must be a private directory.');
-    journal = path.join(cacheRoot, 'device-cleanup.json');
+    journal = path.join(sharedRoot, 'device-cleanup.json');
     let previousManifest;
     try {
       previousManifest = JSON.parse(fs.readFileSync(journal, 'utf8'));
@@ -598,8 +636,8 @@ async function up(argv, deps = {}) {
     }
     if (previousManifest?.pendingCleanup) manifest.pendingCleanup = previousManifest.pendingCleanup;
     if (previousManifest?.cleanupError) manifest.cleanupError = previousManifest.cleanupError;
-    if (previousManifest?.cleanupError || previousManifest?.driverAttempted || previousManifest?.metroAttempted) {
-      throw new LiveUpError('CLEANUP_PENDING', 'A previous run may still own a driver session or Metro process.', 'Coordinate cleanup with the resource owner before preparing a new run.');
+    if (previousManifest?.cleanupError || previousManifest?.driverAttempted || previousManifest?.metroAttempted || previousManifest?.fixtureAttempted) {
+      throw new LiveUpError('CLEANUP_PENDING', 'A previous run may still own a driver, Metro or paired fixture process.', 'Coordinate cleanup with the resource owner before preparing a new run.');
     }
     // 1. Device. No ready native target is a recorded outcome, not a pass.
     const devicesRun = run(ADB, ['devices', '-l']);
@@ -614,7 +652,7 @@ async function up(argv, deps = {}) {
     }
     manifest.device = device;
     serial = device.serial;
-    driverEnv = buildValidationEnv({ apiBaseUrl: stubUrl, today: REFERENCE_TIME.slice(0, 10) });
+    driverEnv = buildValidationEnv({ apiBaseUrl: stubUrl, today: REFERENCE_TIME.slice(0, 10), paired });
     try {
       requireUnclaimedEmulator((command, args) => run(command, args, { env: driverEnv }), device.serial);
     } catch (error) {
@@ -688,18 +726,34 @@ async function up(argv, deps = {}) {
     }
 
     checkInterrupted();
-    // 3. Stub API and Metro on fixed ports, each waited on its health endpoint.
+    // 3. Own either the fixed stub or the disposable paired fixture for this session.
     const today = REFERENCE_TIME.slice(0, 10);
-    try {
-      stub = await startStubServer({
-        host: DEFAULT_STUB_API_HOST,
-        log: (line) => fs.appendFileSync(paths.stubLog, line + '\n'),
-        port: DEFAULT_STUB_API_PORT,
-        scenario: MOBILE_SCENARIO,
-        today,
-      });
-    } catch (error) {
-      throw new LiveUpError('STUB_PORT', 'The stub API could not start on :' + DEFAULT_STUB_API_PORT + ': ' + error.message, "ss -ltnp '( sport = :" + DEFAULT_STUB_API_PORT + ' or sport = :' + METRO_PORT + " )'");
+    if (paired) {
+      const args = [process.env.CANEGUARD_PAIRED_LAUNCHER, process.env.CANEGUARD_PAIRED_WEB, process.env.CANEGUARD_PAIRED_SEED];
+      if (args.some((value) => !value || !path.isAbsolute(value) || !fs.existsSync(value))) {
+        throw new LiveUpError('PAIRED_CONFIG', 'The paired fixture paths are missing or not absolute.', 'Supply the disposable launcher, checkout and seed paths.');
+      }
+      await requireFreeLoopbackPort(8089);
+      await requireFreeLoopbackPort(4179);
+      const out = fs.openSync(paths.stubLog, 'w', 0o600);
+      try {
+        fixture = spawn('bash', args, { cwd: REPO_ROOT, detached: true, env: driverEnv, stdio: ['ignore', out, out] });
+        const ownedFixture = fixture;
+        ownedFixture.on('error', (error) => { ownedFixture.startError = error; });
+        checkpoint();
+      } finally { fs.closeSync(out); }
+    } else {
+      try {
+        stub = await startStubServer({
+          host: DEFAULT_STUB_API_HOST,
+          log: (line) => fs.appendFileSync(paths.stubLog, line + '\n'),
+          port: DEFAULT_STUB_API_PORT,
+          scenario: MOBILE_SCENARIO,
+          today,
+        });
+      } catch (error) {
+        throw new LiveUpError('STUB_PORT', 'The stub API could not start on :' + DEFAULT_STUB_API_PORT + ': ' + error.message, "ss -ltnp '( sport = :" + DEFAULT_STUB_API_PORT + ' or sport = :' + METRO_PORT + " )'");
+      }
     }
     if ((await httpGet(metroUrl + '/status')) !== null) {
       throw new LiveUpError('METRO_PORT', 'Something already answers on :' + METRO_PORT + '; a fixed-port Metro must be the one this command starts.', "ss -ltnp '( sport = :" + METRO_PORT + " )'");
@@ -707,8 +761,15 @@ async function up(argv, deps = {}) {
     const metroEnv = { ...validationEnv, CANEGUARD_VALIDATION_METRO_RUN: manifest.session };
     metro = startMetro(metroEnv, paths.metroLog);
     checkpoint();
-    transcript.log('expo start --dev-client --host localhost --port ' + METRO_PORT + ' (EXPO_PUBLIC_API_BASE_URL=' + stub.baseUrl + ')', 'started');
+    transcript.log('expo start --dev-client --host localhost --port ' + METRO_PORT + ' (EXPO_PUBLIC_API_BASE_URL=' + stubUrl + ')', 'started');
     const stubUp = await waitFor(async () => {
+      if (paired) {
+        if (fixture.startError || fixture.exitCode !== null || fixture.signalCode !== null) throw new LiveUpError('PAIRED_EXITED', 'The paired fixture exited before readiness.', 'Inspect the private fixture logs.');
+        const ready = fs.readFileSync(paths.stubLog, 'utf8').includes('Fixture ready;');
+        const api = await httpGet(PAIRED_HOST_API + '/api/health');
+        const web = await httpGet(PAIRED_WEB + '/');
+        return ready && api?.status === 200 && web?.status === 200;
+      }
       const res = await httpGet(stubUrl + '/__validation__/health');
       try {
         const body = JSON.parse(res?.body ?? '');
@@ -716,10 +777,10 @@ async function up(argv, deps = {}) {
       } catch {
         return false;
       }
-    }, { timeoutMs: TIMEOUT_MS.stubHealth, interrupted: () => interrupted });
+    }, { timeoutMs: paired ? TIMEOUT_MS.metroHealth : TIMEOUT_MS.stubHealth, interrupted: () => interrupted });
     checkInterrupted();
     if (!stubUp) {
-      throw new LiveUpError('STUB_UNHEALTHY', 'The stub API did not answer on ' + stubUrl + ' within ' + TIMEOUT_MS.stubHealth + 'ms.', 'tail ' + paths.stubLog);
+      throw new LiveUpError('STUB_UNHEALTHY', paired ? 'The owned paired fixture did not become healthy.' : 'The stub API did not become healthy.', 'Inspect the private validation log.');
     }
     const metroUp = await waitFor(async () => {
       if (metro.startError || metro.exitCode !== null) {
@@ -737,7 +798,7 @@ async function up(argv, deps = {}) {
     }
 
     // 4. Reverses so the phone reaches both servers on 127.0.0.1.
-    manifest.reverse = verifyReverses(run, device.serial, [METRO_PORT, DEFAULT_STUB_API_PORT], ownedReverses, (socket) => {
+    manifest.reverse = verifyReverses(run, device.serial, paired ? [METRO_PORT] : [METRO_PORT, DEFAULT_STUB_API_PORT], ownedReverses, (socket) => {
       manifest.pendingCleanup = { serial: device.serial, mappings: [...ownedReverses, socket] };
       checkpoint();
     });
@@ -763,7 +824,7 @@ async function up(argv, deps = {}) {
     checkInterrupted();
     launchValidation(run, serial, launchRequest);
     driverControl = await startRunDriver({ session: manifest.session, run: (args) => {
-      if (manifest.result !== 'READY' || interrupted || !lane?.held() || metro?.exitCode !== null || metro?.signalCode !== null) {
+      if (manifest.result !== 'READY' || interrupted || !lane?.held() || metro?.exitCode !== null || metro?.signalCode !== null || (paired && (fixture?.exitCode !== null || fixture?.signalCode !== null))) {
         throw new Error('The validation supervisor is not accepting commands.');
       }
       const request = scopedRequest(args, binding, { root: REPO_ROOT, scenario: MOBILE_SCENARIO, reportIds: REPORT_IDS });
@@ -781,7 +842,7 @@ async function up(argv, deps = {}) {
     manifest.result = 'READY';
     manifest.stub = stubUrl;
     manifest.metro = metroUrl;
-    manifest.fixtureScenario = MOBILE_SCENARIO;
+    manifest.fixtureScenario = paired ? 'paired-local' : MOBILE_SCENARIO;
     manifest.readyAt = new Date().toISOString();
     writeManifest(paths, manifest);
     transcript.note('READY at ' + manifest.readyAt + ' on ' + device.serial + '; all later commands are agent-device commands logged via npm run live:ad.');
@@ -789,8 +850,8 @@ async function up(argv, deps = {}) {
     console.log('  revision    ' + revision.sha + (revision.dirty ? ' (dirty)' : ''));
     console.log('  device      ' + device.serial + ' (' + device.detail + ')');
     console.log('  dev client  ' + decision.action + ' ' + (decision.apk?.sha ?? '') + ' fingerprint ' + fingerprint);
-    console.log('  stub API    ' + stubUrl + '  (fake accounts only; reversed to the phone)');
-    console.log('  Metro       ' + metroUrl + '  (reversed; API base URL = stub)');
+    console.log('  API         ' + stubUrl + (paired ? '  (owned disposable paired fixture)' : '  (fake accounts only; reversed to the phone)'));
+    console.log('  Metro       ' + metroUrl + '  (reversed; API base URL shown above)');
     console.log('  driver      ' + DRIVER + ' via: npm run live:ad -- <agent-device args>');
     console.log('  evidence    ' + path.relative(REPO_ROOT, paths.dir) + '/ (screenshots/, db/, transcript.md, run.json)');
     if (exitAfterReady) {
@@ -803,7 +864,11 @@ async function up(argv, deps = {}) {
         console.error('live:up: Metro exited; stopping.');
         resolve(EXIT.FAILED);
       });
-      if (interrupted || metro.exitCode !== null || metro.signalCode !== null) resolve(EXIT.FAILED);
+      fixture?.once('exit', () => {
+        console.error('live:up: Paired fixture exited; stopping.');
+        resolve(EXIT.FAILED);
+      });
+      if (interrupted || metro.exitCode !== null || metro.signalCode !== null || (fixture && (fixture.exitCode !== null || fixture.signalCode !== null))) resolve(EXIT.FAILED);
     });
     await teardown();
     return manifest.pendingCleanup || manifest.cleanupError ? EXIT.FAILED : result;
@@ -853,7 +918,7 @@ async function ad(args) {
   }
 }
 
-function build() {
+function build(paired = false) {
   const revision = revisionStamp();
   const paths = evidencePaths(revision);
   const run = makeRunner(createTranscript(paths, revision));
@@ -861,7 +926,7 @@ function build() {
     const env = buildValidationEnv({ apiBaseUrl: VALIDATION_API, today: REFERENCE_TIME.slice(0, 10) });
     const result = buildValidationApk({
       root: REPO_ROOT,
-      cacheRoot: projectCacheRoot(REPO_ROOT),
+      cacheRoot: paired ? pairedCacheRoot() : projectCacheRoot(REPO_ROOT),
       env,
       run,
       fingerprintFor: (cwd) => generateFingerprint(run, env, cwd),
@@ -882,19 +947,20 @@ async function main(argv = process.argv.slice(2)) {
     return ad(rest);
   }
   if (command === 'build') {
-    const cacheRoot = projectCacheRoot(REPO_ROOT);
+    const paired = rest.includes('--paired');
+    const cacheRoot = paired ? pairedCacheRoot() : projectCacheRoot(REPO_ROOT);
     fs.mkdirSync(cacheRoot, { recursive: true, mode: 0o700 });
     if (!fs.lstatSync(cacheRoot).isDirectory()) throw new Error('The validation cache root must not be a link.');
     const buildLock = path.join(cacheRoot, 'validation-build.lock');
     const lane = await acquireDeviceLane({ lockPath: buildLock });
     try {
-      return build();
+      return build(paired);
     } finally {
       await lane.release();
     }
   }
   if (argv.includes('--help') || argv.includes('-h')) {
-    console.log('npm run live:up [-- --exit-after-ready] | live:ad -- <agent-device args> | live:build. See docs/qa/live-validation.md.');
+    console.log('npm run live:up [-- --paired] [-- --exit-after-ready] | live:ad -- <agent-device args> | live:build. See docs/qa/live-validation.md.');
     return EXIT.OK;
   }
   return await up(argv);
@@ -923,6 +989,7 @@ module.exports = {
   installedApkIdentity,
   launchValidation,
   main,
+  pairedCacheRoot,
   parseAdbDevices,
   pickDevice,
   readyDevices,

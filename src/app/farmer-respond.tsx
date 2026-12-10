@@ -12,6 +12,7 @@ import { useAuth } from '@/features/auth/hooks/useAuth';
 import { isFarmerFollowupInquiryClosed, listFarmerFollowups, queueFarmerFollowupResponse, saveFarmerFollowupDraft } from '@/features/farmer-care/data/farmerFollowupRepository';
 import { useFarmerCare } from '@/features/farmer-care/hooks/useFarmerCare';
 import { deleteFarmerFollowupPhoto, saveFarmerFollowupPhoto } from '@/features/farmer-care/services/farmerFollowupPhoto';
+import { clearFollowupPicker, markFollowupPicker } from '@/features/farmer-care/services/followupPickerRecovery';
 import { useTheme } from '@/hooks/use-theme';
 import { releaseLiveScanImage } from '@/features/records/services/liveScanImages';
 import { useFarmerCopy } from '@/providers/LanguagePreferenceProvider';
@@ -55,6 +56,8 @@ function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) 
     if (!ownerIdentity || !access.current) return;
     setBusy(true);
     try {
+      if (!inquiryId || !roundId) return;
+      await markFollowupPicker({ owner: ownerIdentity, inquiryId, roundId });
       const result = camera ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'] })
         : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'] });
       if (!access.current || result.canceled || !result.assets[0]) return;
@@ -70,7 +73,10 @@ function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) 
           try { deleteFarmerFollowupPhoto(ownerIdentity, previous); } catch { /* Orphan cleanup retries later. */ }
         }
       } finally { releaseLiveScanImage(uri); }
-    } catch { if (access.current) setError(true); } finally { if (access.current) setBusy(false); }
+    } catch { if (access.current) setError(true); } finally {
+      try { await clearFollowupPicker(); } catch { if (access.current) setError(true); }
+      if (access.current) setBusy(false);
+    }
   };
   const remove = () => {
     if (!ownerIdentity || !save(bodyRef.current, null)) { setError(true); return; }

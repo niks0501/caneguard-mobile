@@ -5,6 +5,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import FarmerRespondScreen from '@/app/farmer-respond';
 import type { CaneGuardDatabase } from '@/database/database';
 import { cacheFarmerFollowups, listFarmerFollowups } from '@/features/farmer-care/data/farmerFollowupRepository';
+import { FarmerFollowupHistory } from '@/features/farmer-care/components/FarmerFollowupHistory';
+import { FARMER_COPY } from '@/constants/copy';
 import { deleteFarmerFollowupPhoto, saveFarmerFollowupPhoto } from '@/features/farmer-care/services/farmerFollowupPhoto';
 import { FARMER_A, openFarmerTestDatabase } from '../../../test/farmerCareTestDatabase';
 
@@ -64,7 +66,7 @@ it('keeps the committed replacement when deleting the old photo fails', async ()
 
 // CAW-138: a farmer can save a draft with text and one photo, then explicitly queue both.
 it('saves the response and selected photo in the same queued round', async () => {
-  await render(<FarmerRespondScreen />);
+  await render(<><FarmerFollowupHistory owner={FARMER_A} inquiryId={inquiryId} /><FarmerRespondScreen /></>);
   expect(screen.getByText('Show the underside of the leaf.')).toBeOnTheScreen();
   await fireEvent.changeText(screen.getByLabelText('Your response'), 'The spots appeared last week.');
   await fireEvent.press(screen.getByText('Choose photo'));
@@ -73,4 +75,6 @@ it('saves the response and selected photo in the same queued round', async () =>
   expect(listFarmerFollowups(mockDatabase, FARMER_A, inquiryId)[0]).toMatchObject({
     body: 'The spots appeared last week.', photoUri: 'file:///managed/leaf.jpg', sendState: 'pending',
   });
+  expect(screen.getByText(FARMER_COPY.en.care.followup.queued, { includeHiddenElements: true })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: FARMER_COPY.en.care.followup.respond, includeHiddenElements: true })).toBeNull();
 });

@@ -12,6 +12,7 @@ import { BrandedScreenHeader } from '@/components/ui/BrandedScreenHeader';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { ComponentTokens, Layout, Radius, Shadows, Spacing, Typography } from '@/constants/theme';
 import { useAuth } from '@/features/auth/hooks/useAuth';
+import { hasFollowupPicker } from '@/features/farmer-care/services/followupPickerRecovery';
 import { useScanDraft } from '@/features/detection/context/ScanSessionProvider';
 import { isPhotoNotUsable } from '@/features/detection/context/scanCheckState';
 import { useScanSession } from '@/features/detection/context/useScanSession';
@@ -127,10 +128,8 @@ export default function ScanScreen() {
 
     const recoverPendingResult = async () => {
       await withCleanup(() => withFailureHandler(async () => {
-        const [pendingResult, pendingLaunch] = await Promise.all([
-          ImagePicker.getPendingResultAsync(),
-          takePendingPickerSource(),
-        ]);
+        const pendingLaunch = await takePendingPickerSource();
+        const pendingResult = await hasFollowupPicker() ? null : await ImagePicker.getPendingResultAsync();
 
         // Never hand an interrupted selection to a different signed-in owner.
         if (!isMounted || !isOwnerCurrentRef.current(startingOwner)) {

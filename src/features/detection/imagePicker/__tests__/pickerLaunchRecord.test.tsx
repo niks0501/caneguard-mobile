@@ -638,6 +638,18 @@ describe('after Android recreates the activity in the same runtime', () => {
     expect(await AsyncStorage.getItem(runtime.PICKER_RESCUE_UNREADABLE_KEY)).toBe('not a list');
   });
 
+  it('never replaces an unreadable set-aside archive when another malformed index arrives', async () => {
+    const runtime = freshRuntime();
+    for (const archive of ['not a list', JSON.stringify(['{old', 7])]) {
+      await AsyncStorage.setItem(runtime.PICKER_RESCUE_UNREADABLE_KEY, archive);
+      await AsyncStorage.setItem(runtime.PICKER_RESCUE_KEY, '{new malformed');
+      await expect(runtime.listPickerRescues('farmer-a')).rejects.toThrow();
+      // Both keys stay as they were, so no older text is lost and nothing is guessed.
+      expect(await AsyncStorage.getItem(runtime.PICKER_RESCUE_UNREADABLE_KEY)).toBe(archive);
+      expect(await AsyncStorage.getItem(runtime.PICKER_RESCUE_KEY)).toBe('{new malformed');
+    }
+  });
+
   it('retires a staged photo that a newer stored one supersedes without writing the index', async () => {
     const runtime = freshRuntime();
     const older = { canceled: false, assets: [{ ...photo.assets![0], uri: 'file:///cache/older.jpg' }] } as ImagePicker.ImagePickerResult;

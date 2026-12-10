@@ -163,8 +163,8 @@ async function readRescues(): Promise<RescueMap> {
   let parsed: Record<string, unknown> | null = null;
   try { parsed = JSON.parse(raw) as Record<string, unknown> | null; } catch { parsed = null; }
   if (!parsed || typeof parsed !== 'object') {
-    let kept: string[] = [];
-    try { kept = JSON.parse((await AsyncStorage.getItem(PICKER_RESCUE_UNREADABLE_KEY)) ?? '[]') as string[]; } catch { /* Start a new list beside the old text. */ }
+    // An archive that cannot be read throws here, before anything is written, so older set-aside text is never replaced.
+    const kept = await readSetAside();
     await AsyncStorage.setItem(PICKER_RESCUE_UNREADABLE_KEY, JSON.stringify([...kept, raw]));
     await AsyncStorage.removeItem(PICKER_RESCUE_KEY);
     return map;
@@ -302,7 +302,8 @@ async function readSetAside(): Promise<string[]> {
   let list: unknown;
   try { list = JSON.parse(raw); } catch { throw new Error('The set-aside picker index could not be read.'); }
   if (!Array.isArray(list)) throw new Error('The set-aside picker index could not be read.');
-  return list.filter((item): item is string => typeof item === 'string');
+  if (!list.every((item) => typeof item === 'string')) throw new Error('The set-aside picker index could not be read.');
+  return list as string[];
 }
 
 /** The farmers a set-aside text names, by owner field or managed photo path, found by pattern since it cannot be parsed. Retention and removal share this. */

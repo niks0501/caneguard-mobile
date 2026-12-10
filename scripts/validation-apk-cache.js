@@ -17,6 +17,14 @@ function sha256(file) {
   return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
 
+function verifiedSigner(signature) {
+  const counts = [...signature.matchAll(/^Number of signers: (\d+)\r?$/gm)];
+  const certificates = [...signature.matchAll(/^([^\r\n]*certificate SHA-256 digest): ([0-9a-f]{64})\r?$/gmi)];
+  const supported = /^(?:Signer #1|V2 Signer:) certificate SHA-256 digest$/i;
+  return counts.length === 1 && counts[0][1] === '1' && certificates.length === 1 && supported.test(certificates[0][1])
+    ? certificates[0][2].toLowerCase() : null;
+}
+
 function inspectApk(file, tools = findAndroidBuildTools()) {
   const run = (command, args) => {
     const result = spawnSync(command, args, { encoding: 'utf8', timeout: 30000 });
@@ -24,13 +32,12 @@ function inspectApk(file, tools = findAndroidBuildTools()) {
     return result.stdout;
   };
   const badging = run(tools.aapt, ['dump', 'badging', file]);
-  const signature = run(tools.apksigner, ['verify', '--print-certs', file]);
+  const signature = run(tools.apksigner, ['verify', '--verbose', '--print-certs', file]);
   const manifest = run(tools.aapt, ['dump', 'xmltree', file, 'AndroidManifest.xml']);
   const packageName = /^package: name='([^']+)'/m.exec(badging)?.[1];
   const abiLine = /^native-code: (.+)$/m.exec(badging)?.[1] || '';
   const abis = [...abiLine.matchAll(/'([^']+)'/g)].map((match) => match[1]);
-  const certificates = [...signature.matchAll(/^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]+)$/gmi)];
-  const certSha256 = certificates.length === 1 ? certificates[0][1].toLowerCase() : null;
+  const certSha256 = verifiedSigner(signature);
   if (!packageName || !certSha256 || !abis.length) throw new Error('APK identity is incomplete or has multiple signers.');
   const updatesDisabled = /E: meta-data[^\n]*\n\s+A: android:name[^\n]*="expo\.modules\.updates\.ENABLED"[^\n]*\n\s+A: android:value[^\n]*=\(type 0x12\)0x0(?:\s|$)/.test(manifest);
   const hasUpdatesCredentials = /expo\.modules\.updates\.EXPO_UPDATE_URL|expo\.modules\.updates\.CODE_SIGNING_/.test(manifest);
@@ -150,4 +157,4 @@ function listVerifiedApks(root, expected, tools) {
   });
 }
 
-module.exports = { inspectApk, listVerifiedApks, projectCacheRoot, publishCachedApk, verifyCachedApk };
+module.exports = { inspectApk, listVerifiedApks, projectCacheRoot, publishCachedApk, verifiedSigner, verifyCachedApk };

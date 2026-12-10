@@ -2,6 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const yaml = require("js-yaml");
 
 const workflowsDir = path.resolve(__dirname, "..", "..", ".github", "workflows");
 
@@ -74,6 +75,17 @@ describe("GitHub Actions workflow triggers and safety gates", () => {
       expect(source).not.toContain("npm run verify:fast");
     }
     expect(readWorkflow("update.yml")).toContain("if: needs.classify.outputs.publish == 'true'");
+  });
+
+  it("allows a verified no-bump build without allowing cancellation or failed verification", () => {
+    // The job condition is a GitHub Actions scheduling contract, not a step condition.
+    const { jobs } = yaml.load(readWorkflow("build.yml"));
+    expect(jobs.release.if).toBe("inputs.bump != 'none'");
+    expect(jobs["verify-revision"].needs).toBe("release");
+    expect(jobs.build.needs).toBe("verify-revision");
+    expect(jobs.build.if).toBe("${{ !cancelled() && needs.verify-revision.result == 'success' }}");
+    expect(jobs.build.env.BUILD_SHA).toBe("${{ needs.verify-revision.outputs.sha }}");
+    expect(jobs.build.steps[0].with.ref).toBe("${{ needs.verify-revision.outputs.sha }}");
   });
 
   it("runs a bump end to end from one dispatch: release PR, merge wait, verified build, tag after success", () => {

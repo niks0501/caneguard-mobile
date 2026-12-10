@@ -43,6 +43,9 @@ function scopedRequest(args, binding, { root, scenario, reportIds }) {
   if (args.includes('--text-stdin') && !(args.length === 3 && args[0] === 'fill' && /^@e[0-9]+(?:-s[0-9]+)?$/.test(args[1]) && args[2] === '--text-stdin')) {
     throw new Error('Private input is only supported for fill on a snapshot reference.');
   }
+  if (args[0] === 'alert' && args.length === 2 && args[1] === 'accept') {
+    return { args: [...args, ...pinned] };
+  }
   if (!NAVIGATION.has(args[0]) || args.slice(1).some((arg) => arg.startsWith('-') && !NAVIGATION_FLAGS.has(arg))) {
     throw new Error('Use a supported navigation command without app, device, session, or driver overrides.');
   }

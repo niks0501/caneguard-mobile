@@ -12,6 +12,10 @@ describe('approved exact-run validation driver', () => {
   it('runs navigation and teardown with the supervisor serial, session and daemon, never with caller overrides', () => {
     const pinned = ['--platform', 'android', '--serial', 'emulator-5554', '--session', binding.session, '--state-dir', binding.stateDir];
     expect(scopedRequest(['snapshot', '-i'], binding, {}).args).toEqual(['snapshot', '-i', ...pinned]);
+    // CAW-143: Android's ANR prompt requires the bound session's Wait action.
+    expect(scopedRequest(['alert', 'accept'], binding, {}).args).toEqual(['alert', 'accept', ...pinned]);
+    expect(() => scopedRequest(['alert', 'dismiss'], binding, {})).toThrow(/without app, device, session/);
+    expect(() => scopedRequest(['alert', 'accept', '--serial', 'emulator-5556'], binding, {})).toThrow(/without app, device, session/);
     expect(scopedRequest(['route', 'storage-debug'], binding, {})).toEqual({ url: 'caneguard-validation://storage-debug' });
     expect(ownedDriverCloseArgs(binding)).toEqual([['close', ...pinned], ['daemon', 'stop', '--state-dir', binding.stateDir]]);
     expect(() => scopedRequest(['snapshot', '--serial', 'emulator-5556'], binding, {})).toThrow(/without app, device, session/);

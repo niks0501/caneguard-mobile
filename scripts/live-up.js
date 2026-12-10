@@ -20,13 +20,12 @@ const { acquireDeviceLane } = require('./validation-device-lane');
 const { requireUnclaimedEmulator } = require('./validation-device-claims');
 const { buildValidationApk, nativeBuildInputs, signerDigest } = require('./validation-build');
 const { inspectApk, listVerifiedApks, projectCacheRoot } = require('./validation-apk-cache');
-const { VALIDATION_API, VALIDATION_PACKAGE: APP_PACKAGE } = require('./android-validation-identity');
+const { VALIDATION_API, PAIRED_API, VALIDATION_PACKAGE: APP_PACKAGE } = require('./android-validation-identity');
 const { ownedDriverCloseArgs, scopedRequest, startRunDriver, requestRunDriver } = require('./validation-run-driver');
 
 const REPO_ROOT = fs.realpathSync(path.join(__dirname, '..'));
 const METRO_PORT = 8081;
 const METRO_HOST = '127.0.0.1';
-const PAIRED_API = 'http://10.0.2.2:8089';
 const PAIRED_HOST_API = 'http://127.0.0.1:8089';
 const PAIRED_WEB = 'http://127.0.0.1:4179';
 const ADB = process.env.LIVE_UP_ADB || 'adb';
@@ -170,6 +169,7 @@ function buildValidationEnv({ apiBaseUrl, today, baseEnv = process.env, paired =
     CI: '1',
     NODE_ENV: 'development',
     CANEGUARD_ANDROID_VALIDATION: '1',
+    ...(paired ? { CANEGUARD_ANDROID_PAIRED_VALIDATION: '1' } : {}),
     CANEGUARD_WEB_VALIDATE_TODAY: today,
     EXPO_NO_DOTENV: '1',
     EXPO_NO_TELEMETRY: '1',

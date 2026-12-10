@@ -1,5 +1,4 @@
 import { router } from 'expo-router';
-import { useMemo } from 'react';
 import { Image, Text, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
@@ -19,14 +18,9 @@ export function FarmerFollowupHistory({ owner, inquiryId }: { owner: string; inq
   const revision = useSyncRecordsRevision();
   const copy = useFarmerCopy().care.followup;
   const theme = useTheme();
-  // The revision is a real dependency: React Compiler would otherwise cache these reads and keep Respond after Send.
-  const { rows, closed } = useMemo(() => {
-    void revision;
-    return {
-      rows: listFarmerFollowups(database, owner, inquiryId),
-      closed: isFarmerFollowupInquiryClosed(database, owner, inquiryId),
-    };
-  }, [database, owner, inquiryId, revision]);
+  void revision;
+  const rows = listFarmerFollowups(database, owner, inquiryId);
+  const closed = isFarmerFollowupInquiryClosed(database, owner, inquiryId);
   return <View style={{ gap: Spacing.md }}>{rows.map((row) => {
     let round: FarmerInquiryFollowup;
     try { round = JSON.parse(row.roundJson) as FarmerInquiryFollowup; } catch { return null; }

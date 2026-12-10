@@ -81,11 +81,13 @@ function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) 
       const uri = await saveFarmerFollowupPhoto(ownerIdentity, result.assets[0].uri);
       try {
         if (!access.current) { deleteFarmerFollowupPhoto(ownerIdentity, uri); return; }
+        // The farmer's choice invalidates any photo still waiting for this draft before it is saved, so
+        // an interruption between the two can never let a replay put the older photo back.
+        try { await spendFollowupRescues(database, ownerIdentity, inquiryId, roundId); } catch { deleteFarmerFollowupPhoto(ownerIdentity, uri); setError(true); return; }
+        if (!access.current) { deleteFarmerFollowupPhoto(ownerIdentity, uri); return; }
         if (!save(bodyRef.current, uri)) { deleteFarmerFollowupPhoto(ownerIdentity, uri); setError(true); return; }
         const previous = photoRef.current;
         photoRef.current = uri;
-        // A photo still waiting for this draft must not come back over this choice.
-        void spendFollowupRescues(database, ownerIdentity, inquiryId, roundId).catch(() => undefined);
         setPhoto(uri);
         setError(false);
         if (previous !== uri) {
@@ -96,11 +98,12 @@ function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) 
       if (access.current) setBusy(false);
     }
   };
-  const remove = () => {
-    if (!ownerIdentity || !save(bodyRef.current, null)) { setError(true); return; }
+  const remove = async () => {
+    if (!ownerIdentity || !inquiryId || !roundId) { setError(true); return; }
+    try { await spendFollowupRescues(database, ownerIdentity, inquiryId, roundId); } catch { setError(true); return; }
+    if (!access.current || !save(bodyRef.current, null)) { setError(true); return; }
     const previous = photoRef.current;
     photoRef.current = null;
-    if (inquiryId && roundId) void spendFollowupRescues(database, ownerIdentity, inquiryId, roundId).catch(() => undefined);
     setPhoto(null);
     try { deleteFarmerFollowupPhoto(ownerIdentity, previous); } catch { /* Orphan cleanup retries later. */ }
   };
@@ -127,7 +130,7 @@ function FarmerRespondForm({ ownerIdentity }: { ownerIdentity: string | null }) 
         onChangeText={(value) => { if (save(value, photoRef.current)) { bodyRef.current = value; setBody(value); setError(false); } else setError(true); }}
         style={{ color: theme.text, borderColor: theme.border, borderWidth: 1, minHeight: 100, padding: Spacing.sm }} />
       {photo ? <><Image source={{ uri: photo }} style={{ width: '100%', height: 220 }} resizeMode="contain" />
-        <AppButton variant="secondary" disabled={!editable || busy} onPress={remove}>{copy.remove}</AppButton></> : null}
+        <AppButton variant="secondary" disabled={!editable || busy} onPress={() => { void remove(); }}>{copy.remove}</AppButton></> : null}
       <AppButton variant="secondary" disabled={!editable} busy={busy} onPress={() => void pick(true)}>{copy.camera}</AppButton>
       <AppButton variant="secondary" disabled={!editable} busy={busy} onPress={() => void pick(false)}>{copy.gallery}</AppButton>
     </View>

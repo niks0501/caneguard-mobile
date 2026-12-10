@@ -8,7 +8,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { launchPicker } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import FarmerRespondScreen from '@/app/farmer-respond';
 import type { CaneGuardDatabase } from '@/database/database';
-import { cacheFarmerFollowups, listFarmerFollowups } from '@/features/farmer-care/data/farmerFollowupRepository';
+import { cacheFarmerFollowups, listFarmerFollowups, saveFarmerFollowupDraft } from '@/features/farmer-care/data/farmerFollowupRepository';
 import { FarmerFollowupHistory } from '@/features/farmer-care/components/FarmerFollowupHistory';
 import { FARMER_COPY } from '@/constants/copy';
 import { deleteFarmerFollowupPhoto, saveFarmerFollowupPhoto } from '@/features/farmer-care/services/farmerFollowupPhoto';
@@ -70,18 +70,41 @@ it('keeps the committed replacement when deleting the old photo fails', async ()
   expect(listFarmerFollowups(mockDatabase, FARMER_A, inquiryId)[0]).toMatchObject({ body: 'The leaf is dry', photoUri: 'file:///managed/leaf-two.jpg' });
 });
 
-// CAW-143 review: a photo edit in the sheet spends a rescue still waiting for that draft, so a replay cannot undo it.
-it.each(['Choose photo', 'Remove photo'])('spends a waiting rescue for this draft when the farmer uses %s', async (action) => {
-  await AsyncStorage.clear();
-  const rescueKey = JSON.stringify([FARMER_A, inquiryId, roundId]);
+// CAW-143 review: a photo edit in the sheet invalidates a rescue still waiting for that draft before the draft is saved.
+describe('a rescue still waiting for this draft', () => {
+  const rescueKey = () => JSON.stringify([FARMER_A, inquiryId, roundId]);
   const other = JSON.stringify([FARMER_A, inquiryId, 'another-round']);
-  const entry = (round: string) => ({ id: `r-${round}`, launch: { flow: 'respond', owner: FARMER_A, inquiryId, roundId: round }, result: { canceled: false, assets: [] }, managedUri: 'file:///managed/rescued.jpg' });
-  await AsyncStorage.setItem('@caneguard/rescued-picker-photo', JSON.stringify({ [rescueKey]: entry(roundId), [other]: entry('another-round') }));
-  await render(<FarmerRespondScreen />);
-  await fireEvent.press(screen.getByText('Choose photo'));
-  await waitFor(() => expect(screen.getByText('Remove photo')).toBeOnTheScreen());
-  if (action === 'Remove photo') await fireEvent.press(screen.getByText('Remove photo'));
-  await waitFor(async () => expect(Object.keys(JSON.parse((await AsyncStorage.getItem('@caneguard/rescued-picker-photo')) ?? '{}'))).toEqual([other]));
+  const entry = (round: string) => ({ id: `r-${round}`, at: 1, launch: { flow: 'respond', owner: FARMER_A, inquiryId, roundId: round }, result: { canceled: false, assets: [] }, managedUri: 'file:///managed/rescued.jpg' });
+  const remaining = async () => Object.keys(JSON.parse((await AsyncStorage.getItem('@caneguard/rescued-picker-photo')) ?? '{}'));
+  beforeEach(async () => {
+    await AsyncStorage.clear();
+    await AsyncStorage.setItem('@caneguard/rescued-picker-photo', JSON.stringify({ [rescueKey()]: entry(roundId), [other]: entry('another-round') }));
+  });
+
+  it('is spent when the farmer picks a photo, and no other round is touched', async () => {
+    await render(<FarmerRespondScreen />);
+    await fireEvent.press(screen.getByText('Choose photo'));
+    await waitFor(() => expect(screen.getByText('Remove photo')).toBeOnTheScreen());
+    expect(await remaining()).toEqual([other]);
+  });
+
+  it('is spent when the farmer removes a photo the draft already had, without picking one first', async () => {
+    saveFarmerFollowupDraft(mockDatabase, FARMER_A, inquiryId, roundId, { body: '', photoUri: 'file:///managed/seeded.jpg' });
+    await render(<FarmerRespondScreen />);
+    await fireEvent.press(screen.getByText('Remove photo'));
+    await waitFor(() => expect(screen.queryByText('Remove photo')).toBeNull());
+    expect(await remaining()).toEqual([other]);
+    expect(listFarmerFollowups(mockDatabase, FARMER_A, inquiryId)[0].photoUri).toBeNull();
+  });
+
+  it('leaves the saved photo alone when the rescue cannot be invalidated, so no replay can contradict an edit', async () => {
+    saveFarmerFollowupDraft(mockDatabase, FARMER_A, inquiryId, roundId, { body: '', photoUri: 'file:///managed/seeded.jpg' });
+    await render(<FarmerRespondScreen />);
+    jest.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error('storage full'));
+    await fireEvent.press(screen.getByText('Remove photo'));
+    await waitFor(() => expect(screen.getByText('Remove photo')).toBeOnTheScreen());
+    expect(listFarmerFollowups(mockDatabase, FARMER_A, inquiryId)[0].photoUri).toBe('file:///managed/seeded.jpg');
+  });
 });
 
 // CAW-138: a farmer can save a draft with text and one photo, then explicitly queue both.

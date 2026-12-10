@@ -137,28 +137,44 @@ export function setPickerSessionOwner(owner: string | null): void { sessionOwner
  */
 export const PICKER_RESCUE_KEY = '@caneguard/rescued-picker-photo';
 type RespondLaunch = Extract<PickerLaunch, { flow: 'respond' }>;
-export type Rescue = { id: string; launch: RespondLaunch; result: ImagePicker.ImagePickerResult; managedUri?: string };
+export type Rescue = { id: string; launch: RespondLaunch; result: ImagePicker.ImagePickerResult; managedUri?: string; /** When the photo was read from the native slot; the newest choice for a draft wins. */ at: number };
 type RescueMap = Record<string, Rescue>;
 
 const rescueName = (launch: RespondLaunch) => JSON.stringify([launch.owner, launch.inquiryId, launch.roundId]);
+let lastStamp = 0;
+/** Strictly increasing, so two photos for one draft are always ordered. */
+const stamp = () => (lastStamp = Math.max(lastStamp + 1, Date.now()));
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 
+/** Where the raw text of an index that could not be parsed is kept, never overwritten. */
+export const PICKER_RESCUE_UNREADABLE_KEY = '@caneguard/rescued-picker-photo.unreadable';
+
 /**
- * The stored rescues. An index that cannot be read throws, never reads as empty: callers must not
- * delete a copy, or write over earlier entries, on the strength of an index they could not see.
+ * The stored rescues. An index that cannot be read at all (storage failure) throws, never reads as
+ * empty. One whose text is malformed is set aside whole under PICKER_RESCUE_UNREADABLE_KEY and a fresh
+ * index starts, so entries are never overwritten and one bad write cannot block pickers for good;
+ * cleanup treats the set-aside text as unknown entries and deletes no follow-up photo while it exists.
  */
 async function readRescues(): Promise<RescueMap> {
   const raw = await AsyncStorage.getItem(PICKER_RESCUE_KEY);
   const map: RescueMap = {};
   if (raw === null) return map;
-  const parsed = JSON.parse(raw) as Record<string, unknown> | null;
-  if (!parsed || typeof parsed !== 'object') throw new Error('The rescued photo index is unreadable.');
+  let parsed: Record<string, unknown> | null = null;
+  try { parsed = JSON.parse(raw) as Record<string, unknown> | null; } catch { parsed = null; }
+  if (!parsed || typeof parsed !== 'object') {
+    let kept: string[] = [];
+    try { kept = JSON.parse((await AsyncStorage.getItem(PICKER_RESCUE_UNREADABLE_KEY)) ?? '[]') as string[]; } catch { /* Start a new list beside the old text. */ }
+    await AsyncStorage.setItem(PICKER_RESCUE_UNREADABLE_KEY, JSON.stringify([...kept, raw]));
+    await AsyncStorage.removeItem(PICKER_RESCUE_KEY);
+    return map;
+  }
   for (const [name, value] of Object.entries(parsed)) {
-    const entry = value as { id?: unknown; launch?: Record<string, unknown>; result?: unknown; managedUri?: unknown } | null;
+    const entry = value as { id?: unknown; at?: unknown; launch?: Record<string, unknown>; result?: unknown; managedUri?: unknown } | null;
     const launch = parseLaunch(entry?.launch ?? null);
     if (launch?.flow === 'respond' && entry?.result && typeof entry.result === 'object') {
       map[name] = {
         id: typeof entry.id === 'string' ? entry.id : name,
+        at: typeof entry.at === 'number' ? entry.at : 0,
         launch,
         result: entry.result as ImagePicker.ImagePickerResult,
         ...(typeof entry.managedUri === 'string' ? { managedUri: entry.managedUri } : {}),
@@ -173,16 +189,23 @@ async function writeRescues(map: RescueMap): Promise<void> {
   else await AsyncStorage.setItem(PICKER_RESCUE_KEY, JSON.stringify(map));
 }
 
+/** Puts the entry in the map unless a newer photo for the same farmer, request and round is already there. */
+function mergeNewest(map: RescueMap, entry: Rescue): void {
+  const name = rescueName(entry.launch);
+  if ((map[name]?.at ?? -1) <= entry.at) map[name] = entry;
+}
+
 async function addRescue(entry: Rescue): Promise<void> {
   const map = await readRescues();
-  map[rescueName(entry.launch)] = entry;
+  mergeNewest(map, entry);
   await writeRescues(map);
 }
 
 /**
  * Results already read out of Android's native slot (which clears on read) but not yet stored in the
- * index, by launch id. Held in memory so a failed write loses nothing while this process lives; the
- * launch marker is kept until the entry is stored, and the next claim stores it first.
+ * index, by launch id. Held in memory only until its write succeeds, which a failed write retries on the
+ * next list; a competing launch that retires the marker writes the entry first, to the index (or a fresh
+ * one when the old text was malformed). Only a failing storage layer leaves a photo in memory alone.
  */
 const staged = new Map<string, Rescue>();
 
@@ -208,7 +231,7 @@ export function listPickerRescues(owner: string): Promise<Rescue[]> {
       const map = await readRescues();
       for (const [id, entry] of staged) {
         if (entry.launch.owner !== owner) continue;
-        try { map[rescueName(entry.launch)] = entry; await writeRescues(map); staged.delete(id); } catch { /* Retried on the next pass. */ }
+        try { mergeNewest(map, entry); await writeRescues(map); staged.delete(id); } catch { /* Retried on the next pass. */ }
       }
       indexed = Object.values(map).filter((entry) => entry.launch.owner === owner);
     } catch (error) { failure = error; }
@@ -262,7 +285,7 @@ async function rescueStoredRespond(stored: Stored & { launch: RespondLaunch }, t
     result = (await ImagePicker.getPendingResultAsync()) as ImagePicker.ImagePickerResult | null;
   }
   if (result && !result.canceled) {
-    const entry = await withManagedCopy(pending ?? { id, launch: stored.launch, result });
+    const entry = await withManagedCopy(pending ?? { id, at: stamp(), launch: stored.launch, result });
     staged.set(id, entry);
     try { await addRescue(entry); staged.delete(id); } catch (error) { if (!tolerant) throw error; }
   }
@@ -273,7 +296,10 @@ async function rescueStoredRespond(stored: Stored & { launch: RespondLaunch }, t
 export function listRescuedPhotoUris(owner: string): Promise<string[]> {
   return serialized(async () => {
     const held = [...staged.values()].filter((entry) => entry.launch.owner === owner && entry.managedUri).map((entry) => entry.managedUri as string);
-    return [...Object.values(await readRescues())
+    const indexed = await readRescues();
+    // Set-aside index text may name copies nobody can see: cleanup must delete none until it is resolved.
+    if ((await AsyncStorage.getItem(PICKER_RESCUE_UNREADABLE_KEY)) !== null) throw new Error('A rescued photo index was set aside unread.');
+    return [...Object.values(indexed)
       .filter((entry) => entry.launch.owner === owner && entry.managedUri)
       .map((entry) => entry.managedUri as string), ...held];
   });
@@ -291,15 +317,22 @@ export function discardRescuedPhotos(owner: string): Promise<string[]> {
       if (entry.managedUri) uris.push(entry.managedUri);
       staged.delete(id);
     }
-    const stored = await readStored();
-    if (stored?.launch.flow === 'respond' && stored.launch.owner === owner) await removeRecord();
-    const map = await readRescues();
-    for (const [name, entry] of Object.entries(map)) {
-      if (entry.launch.owner !== owner) continue;
-      if (entry.managedUri) uris.push(entry.managedUri);
-      delete map[name];
-    }
-    await writeRescues(map);
+    // Both steps run; any failure is thrown afterwards so removal is never reported complete.
+    let failure: unknown = null;
+    try {
+      const stored = await readStored();
+      if (stored?.launch.flow === 'respond' && stored.launch.owner === owner) await removeRecord();
+    } catch (error) { failure = error; }
+    try {
+      const map = await readRescues();
+      for (const [name, entry] of Object.entries(map)) {
+        if (entry.launch.owner !== owner) continue;
+        if (entry.managedUri) uris.push(entry.managedUri);
+        delete map[name];
+      }
+      await writeRescues(map);
+    } catch (error) { failure ??= error; }
+    if (failure) throw failure;
     return uris;
   });
 }
@@ -340,7 +373,7 @@ export async function abandonLaunchOnRootMount(saveManaged?: RescueSaver): Promi
           let found: ImagePicker.ImagePickerResult | null = null;
           try { found = (await ImagePicker.getPendingResultAsync()) as ImagePicker.ImagePickerResult | null; } catch { readFailed = true; }
           if (found && !found.canceled) {
-            const entry = await withManagedCopy({ id: dead.token ?? rescueName(respond), launch: respond, result: found }, saveManaged);
+            const entry = await withManagedCopy({ id: dead.token ?? rescueName(respond), at: stamp(), launch: respond, result: found }, saveManaged);
             staged.set(entry.id, entry);
             try { await addRescue(entry); staged.delete(entry.id); } catch { dead.keepRecord = true; }
             outcome = 'kept';

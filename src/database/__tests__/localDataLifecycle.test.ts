@@ -585,6 +585,18 @@ describe('local data lifecycle', () => {
     native.close();
   });
 
+  // CAW-143 review: a pending response photo that cannot be invalidated could return, so removal must say so.
+  it('reports incomplete removal when a pending response photo cannot be invalidated', async () => {
+    const { database, native } = openTestDatabase();
+    await AsyncStorage.setItem('@caneguard/pending-picker-launch', JSON.stringify({ flow: 'respond', owner: OWNER_ID, inquiryId: 'inquiry', roundId: 'round', token: 'dead-process' }));
+    const original = jest.mocked(AsyncStorage.removeItem).getMockImplementation();
+    jest.mocked(AsyncStorage.removeItem).mockImplementation(async (key: string) => { if (key === '@caneguard/pending-picker-launch') throw new Error('storage busy'); return original ? original(key) : undefined; });
+    const result = await clearLocalDataForOwner(database, OWNER_ID).finally(() => { jest.mocked(AsyncStorage.removeItem).mockImplementation(original as never); });
+    expect(result.imageCleanupErrors).toHaveLength(1);
+    expect(result.imageCleanupErrors[0].message).toMatch(/pending response photo/);
+    native.close();
+  });
+
   it('refuses a confirmation whose counts changed and keeps the records', async () => {
     const { database, native } = openTestDatabase();
     const scanId = '2b4666c0-ad10-4d0d-a233-cf9f8ef73ed2';

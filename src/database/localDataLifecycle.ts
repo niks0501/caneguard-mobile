@@ -394,12 +394,17 @@ export async function clearLocalDataForOwner(
     resetAdvisoryRefreshClock();
     const homeBarangayError = await clearOwnerHomeBarangay(owner);
     let followupPhotoError: StorageError | null = null;
-    try { await discardRescuedPhotos(owner); } catch { /* The photos are removed with the directory. */ }
+    let rescueError: StorageError | null = null;
+    // A pending photo that cannot be invalidated could return after a refresh, so removal reports it.
+    try { await discardRescuedPhotos(owner); } catch (error) {
+      rescueError = toStorageError(error, 'DELETE_FAILED', 'A pending response photo could not be removed.');
+    }
     try { clearFarmerFollowupPhotos(owner); } catch (error) {
       followupPhotoError = toStorageError(error, 'DELETE_FAILED', 'Clearing response photos failed.');
     }
     const imageCleanupErrors = [
       ...(followupPhotoError ? [followupPhotoError] : []),
+      ...(rescueError ? [rescueError] : []),
       ...(homeBarangayError ? [homeBarangayError] : []),
       ...cleanupImages(targets, owner),
       ...sweepOrphanedOwnerImages(database, owner),

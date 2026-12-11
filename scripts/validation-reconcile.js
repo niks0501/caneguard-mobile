@@ -3,6 +3,7 @@ const path = require('node:path');
 const { readStatus, requireUnclaimedEmulator } = require('./validation-device-claims');
 const { setConnectivity } = require('./validation-connectivity');
 const { removePhoto } = require('./validation-photo');
+const { DEFAULT_AVD, validAvdName } = require('./validation-avd');
 const { assertOwnedStateDirectory, recoveryIdentity, recoveryPorts, recoverJournal } = require('./validation-recovery');
 const { privateStateRoot } = require('./validation-state-path');
 
@@ -61,8 +62,10 @@ async function reconcileDeadOwner({ journalPath, evidenceRoot, worktree, run, re
   }
   if ((journal.connectivity || journal.photo) && journal.ownedEmulator === false) {
     requireUnclaimedEmulator(run, journal.serial);
+    const expectedAvd = record.avdName || DEFAULT_AVD;
+    if (!validAvdName(expectedAvd)) throw new Error('The recorded validation AVD name is invalid.');
     const avd = run('adb', ['-s', journal.serial, 'emu', 'avd', 'name']);
-    if (!avd.ok || avd.stdout.trim().split(/\r?\n/)[0] !== 'caneguard-api35') throw new Error('The borrowed validation emulator is unavailable for restoration.');
+    if (!avd.ok || avd.stdout.trim().split(/\r?\n/)[0] !== expectedAvd) throw new Error('The borrowed validation emulator is unavailable for restoration.');
     if (journal.connectivity) setConnectivity(run, journal.serial, journal.connectivity);
     if (journal.photo) removePhoto(run, journal.serial, journal.photo, journal.session);
   }

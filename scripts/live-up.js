@@ -28,6 +28,7 @@ const { reconcileDeadOwner } = require('./validation-reconcile');
 const { privateStateRoot } = require('./validation-state-path');
 const { probeStub, setConnectivity, snapshotConnectivity } = require('./validation-connectivity');
 const { addPhoto, photoIdentity, photoState, removePhoto } = require('./validation-photo');
+const { DEFAULT_AVD, resolveValidationAvd } = require('./validation-avd');
 
 const REPO_ROOT = fs.realpathSync(path.join(__dirname, '..'));
 const METRO_PORT = 8081;
@@ -516,7 +517,7 @@ function startMetro(env, logFile) {
 
 /** A resource counts as attempted once its start is intended, not only once its process exists. */
 function cleanupJournalEntry({ serial, manifest, paired, sessionAttempted, metro, metroIntent, fixture, fixtureIntent }) {
-  return { serial, session: manifest.session, recoveryRecord: manifest.recoveryRecord, ownedEmulator: manifest.ownsEmulator, driverAttempted: sessionAttempted, metroAttempted: Boolean(metro) || metroIntent, paired,
+  return { serial, session: manifest.session, recoveryRecord: manifest.recoveryRecord, ownedEmulator: manifest.ownsEmulator, avdName: manifest.avdName, driverAttempted: sessionAttempted, metroAttempted: Boolean(metro) || metroIntent, paired,
     fixtureAttempted: Boolean(fixture) || fixtureIntent, pendingCleanup: manifest.pendingCleanup, connectivity: manifest.connectivity, photo: manifest.photo, cleanupError: manifest.cleanupError };
 }
 
@@ -690,6 +691,8 @@ async function up(argv, deps = {}) {
   };
 
   try {
+    const avdName = resolveValidationAvd();
+    manifest.avdName = avdName;
     lane = await acquireDeviceLane();
     const heldLane = lane;
     void lane.lost.then(() => {
@@ -748,7 +751,8 @@ async function up(argv, deps = {}) {
       emulatorStartedAt = process.hrtime.bigint();
       try {
         emulatorOwner = spawn(process.execPath, [path.join(REPO_ROOT, 'scripts', 'validation-owned-command.js'), 'emulator',
-          '-avd', 'caneguard-api35', '-port', '5554', '-no-window', '-no-audio', '-no-boot-anim', '-read-only', '-no-snapshot-save'], {
+          '-avd', avdName, '-port', '5554', '-no-window', '-no-audio', '-no-boot-anim',
+          ...(avdName === DEFAULT_AVD ? ['-read-only', '-no-snapshot-save'] : [])], {
           stdio: ['pipe', out, out],
         });
       } finally { fs.closeSync(out); }
@@ -766,7 +770,7 @@ async function up(argv, deps = {}) {
       throw new LiveUpError('DEVICE_UNAVAILABLE', describeDeviceSelectionFailure(devices, process.env.ANDROID_SERIAL), 'Coordinate the emulator lane.', EXIT.DEVICE_UNAVAILABLE);
     }
     const avd = run(ADB, ['-s', device.serial, 'emu', 'avd', 'name']);
-    if (!avd.ok || avd.stdout.trim().split(/\r?\n/)[0] !== 'caneguard-api35') {
+    if (!avd.ok || avd.stdout.trim().split(/\r?\n/)[0] !== avdName) {
       throw new LiveUpError('WRONG_AVD', 'The selected emulator is not the validation AVD.', 'Coordinate the emulator lane.');
     }
     manifest.device = device;
@@ -797,7 +801,7 @@ async function up(argv, deps = {}) {
     fs.mkdirSync(recoveryDir, { recursive: true, mode: 0o700 });
     manifest.recoveryRecord = path.join(recoveryDir, 'run.json');
     writeJsonAtomic(manifest.recoveryRecord, { session: manifest.session, device: { serial: device.serial }, worktree: REPO_ROOT,
-      stateDir: manifest.stateDir, supervisorPid: manifest.supervisorPid, supervisorStart: manifest.supervisorStart, ownedEmulator: manifest.ownsEmulator });
+      stateDir: manifest.stateDir, supervisorPid: manifest.supervisorPid, supervisorStart: manifest.supervisorStart, ownedEmulator: manifest.ownsEmulator, avdName });
     checkpoint();
     const booted = await waitFor(() => {
       const result = run(ADB, ['-s', device.serial, 'shell', 'getprop', 'sys.boot_completed']);

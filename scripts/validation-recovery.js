@@ -17,7 +17,8 @@ function recoveryIdentity(journal, record, worktree, evidenceRoot) {
       record.session !== journal.session || record.device?.serial !== journal.serial || record.worktree !== worktree ||
       typeof record.stateDir !== 'string' || ![path.join(evidenceRoot, journal.session), path.join(privateStateRoot(worktree), journal.session)].includes(record.stateDir) ||
       !Number.isInteger(record.supervisorPid) || !/^\d+$/.test(record.supervisorStart || '') ||
-      (journal.ownedEmulator !== undefined && record.ownedEmulator !== journal.ownedEmulator)) {
+      (journal.ownedEmulator !== undefined && record.ownedEmulator !== journal.ownedEmulator) ||
+      (journal.avdName !== undefined && record.avdName !== journal.avdName)) {
     throw new Error('The cleanup journal does not match this worktree and its run evidence.');
   }
 }

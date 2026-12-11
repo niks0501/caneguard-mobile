@@ -27,6 +27,21 @@ export interface FarmerInquiryReply {
   createdAt: string | null;
 }
 
+export interface FarmerInquiryFollowup {
+  id: string;
+  round: number;
+  requested: 'information' | 'photo' | 'both';
+  prompt: string;
+  state: 'waiting' | 'answered' | 'withdrawn';
+  createdAt: string | null;
+  answeredAt: string | null;
+  withdrawnAt: string | null;
+  answer: string | null;
+  missingInformation: boolean;
+  missingPhoto: boolean;
+  hasPhoto: boolean;
+}
+
 /** Labels the on-device model can give, in the form the API accepts. */
 export const FARMER_AI_LABELS = ['healthy', 'mosaic', 'rssi', 'rust', 'smut', 'uncertain'] as const;
 

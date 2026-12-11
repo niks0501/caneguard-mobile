@@ -23,6 +23,8 @@ import { CaneGuardModelProvider } from '@/features/detection/model/useCaneGuardM
 import { GuardModelProvider } from '@/features/detection/model/useGuardModel';
 import { CaneGuardDatabaseProvider } from '@/database/DatabaseProvider';
 import { useAuth } from '@/features/auth/hooks/useAuth';
+import { PickerLossNotice } from '@/features/farmer-care/components/PickerLossNotice';
+import { FollowupPickerRecovery } from '@/features/farmer-care/components/FollowupPickerRecovery';
 import { AuthProvider } from '@/features/auth/providers/AuthProvider';
 import { SyncProvider } from '@/features/sync/providers/SyncProvider';
 import { ToastProvider } from '@/components/ui/Toast';
@@ -51,6 +53,7 @@ export default function RootLayout() {
         <AuthProvider>
           <LanguagePreferenceProvider>
             <ToastProvider>
+              <PickerLossNotice />
               <CaneGuardDatabaseProvider>
                 <ScanSessionProvider>
                   <CaneGuardModelProvider>
@@ -112,7 +115,7 @@ export function AppNavigator() {
 
   return (
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      {status === 'authenticated' ? <MobileAttentionLifecycle /> : null}
+      {status === 'authenticated' ? <><MobileAttentionLifecycle /><FollowupPickerRecovery /></> : null}
       <StatusBar style={colorScheme === 'dark' ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Protected guard={status === 'authenticated'}>
@@ -130,6 +133,7 @@ export function AppNavigator() {
           <Stack.Screen name="notification-details" />
           <Stack.Screen name="farmer-advice" />
           <Stack.Screen name="farmer-requests" />
+          <Stack.Screen name="farmer-respond" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.85, 1], sheetGrabberVisible: true }} />
           <Stack.Screen name="notifications" />
           <Stack.Screen name="settings" />
           <Stack.Screen name="notification-settings" />

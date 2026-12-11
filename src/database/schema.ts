@@ -876,6 +876,24 @@ export type CaneReferenceCacheRow = typeof caneReferenceCache.$inferSelect;
 export type FieldSurveyRow = typeof fieldSurveys.$inferSelect;
 export type NewFieldSurveyRow = typeof fieldSurveys.$inferInsert;
 
+/** Private response drafts and their durable send state, scoped to one owner and round. */
+export const farmerFollowupResponses = sqliteTable('farmer_followup_responses', {
+  ownerIdentity: text('owner_identity').notNull(),
+  inquiryId: text('inquiry_id').notNull(),
+  roundId: text('round_id').notNull(),
+  roundJson: text('round_json').notNull(),
+  body: text('body').notNull().default(''),
+  photoUri: text('photo_uri'),
+  clientUuid: text('client_uuid').notNull(),
+  sendState: text('send_state', { enum: ['draft', 'pending', 'sending', 'sent', 'failed'] }).notNull().default('draft'),
+  attemptedAt: text('attempted_at'),
+  errorCode: text('error_code'),
+  updatedAt: text('updated_at').notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.ownerIdentity, table.inquiryId, table.roundId] }),
+  index('farmer_followup_response_owner_state_idx').on(table.ownerIdentity, table.sendState),
+]);
+
 /**
  * D02: owner-scoped, versioned checkpoints for unfinished field work. These
  * rows are local-only recovery aids: nothing here is ever selected for upload,

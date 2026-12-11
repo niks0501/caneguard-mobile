@@ -1037,6 +1037,7 @@ export type FarmerCopyBlock = {
       settingsLabel: string;
       thisCase: string;
       fallback: { farmer: string; inspector: string };
+      inquiryFollowup: { farmer: string; inspector: string };
       reasons: Record<string, { inspector: string; farmer?: string }>;
     };
     /** The quiet "Updated 5m ago" line above the inbox. */
@@ -1141,7 +1142,7 @@ export type FarmerCopyBlock = {
     removedWithWarnings: string; removed: string;
     localItemsNote: (count: number) => string;
     cachedClearedMessage: (count: number) => string;
-    removalCounts: (counts: { reports: number; visits: number; boundaries: number; scans: number; drafts: number; assignments: number; notifications: number; requests?: number; guidance?: number }) => string;
+    removalCounts: (counts: { reports: number; visits: number; boundaries: number; scans: number; drafts: number; assignments: number; notifications: number; requests?: number; followups?: number; guidance?: number }) => string;
     /** Logout warning: office requests saved on this phone that have not been sent yet. */
     unsentRequestsNote: (count: number) => string;
     localItemsWarning: (count: number) => string;
@@ -1418,6 +1419,7 @@ export type FarmerCopyBlock = {
   };
   care: {
     requests: { title: string; empty: string; loading: string; unavailable: string; retry: string; open: string; back: string };
+    followup: { respond: string; answer: string; camera: string; gallery: string; remove: string; send: string; cancel: string; queued: string; sent: string; failed: string; saveFailed: string; missingInfo: string; missingPhoto: string; withdrawn: string; rejected: string; unsentResponse: string; roundLabel: string; photoLabel: string; requestedInformation: string; requestedPhoto: string; requestedBoth: string; photoNotSaved: string };
     ask: {
       action: string;
       actionHint: string;
@@ -1575,6 +1577,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         item: 'Why am I seeing this?', itemLabel: 'Why am I seeing this update?',
         title: 'Why you got this', settings: 'Notification settings', settingsLabel: 'Open notification settings',
         thisCase: 'this case',
+        inquiryFollowup: { farmer: 'The office asked for more information about your request.', inspector: 'The office asked for more information.' },
         fallback: {
           inspector: "You got this because it's about a case you're linked to.",
           farmer: "The office sent this about a case you're linked to as the farmer.",
@@ -1755,7 +1758,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       removed: 'Saved scans, drafts, reports, field maps, visits, and cached account data were removed from this device.',
       localItemsNote: (count) => `${count} saved item${count === 1 ? ' remains' : 's remain'} only on this phone.`,
       cachedClearedMessage: (count) => `${count} downloaded ${count === 1 ? 'item was' : 'items were'} removed. Saved scans and drafts were kept.`,
-      removalCounts: (counts) => `${counts.reports} reports · ${counts.visits} visits · ${counts.boundaries} field maps · ${counts.scans} scans · ${counts.drafts} drafts · ${counts.assignments} downloaded visits · ${counts.notifications} office updates${counts.requests ? ` · ${counts.requests} office ${counts.requests === 1 ? 'request' : 'requests'}` : ''}${counts.guidance ? ` · ${counts.guidance} barangay ${counts.guidance === 1 ? 'advisory' : 'advisories'}` : ''}.`,
+      removalCounts: (counts) => `${counts.reports} reports · ${counts.visits} visits · ${counts.boundaries} field maps · ${counts.scans} scans · ${counts.drafts} drafts · ${counts.assignments} downloaded visits · ${counts.notifications} office updates${counts.requests ? ` · ${counts.requests} office ${counts.requests === 1 ? 'request' : 'requests'}` : ''}${counts.followups ? ` · ${counts.followups} follow-up ${counts.followups === 1 ? 'round' : 'rounds'}` : ''}${counts.guidance ? ` · ${counts.guidance} barangay ${counts.guidance === 1 ? 'advisory' : 'advisories'}` : ''}.`,
       unsentRequestsNote: (count) => `${count} request${count === 1 ? '' : 's'} to the office ${count === 1 ? 'has' : 'have'} not been sent yet. ${count === 1 ? 'It stays' : 'They stay'} on this phone and will send when you sign in again with signal.`,
       localItemsWarning: (count) => `Removing these ${count} local-only item${count === 1 ? '' : 's'} will permanently erase them from this phone.`,
       localItemsDeletionMessage: (count) => `This will permanently delete ${count} item${count === 1 ? '' : 's'} stored only on this phone.`,
@@ -2177,6 +2180,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
     },
     care: {
       requests: { title: 'Your requests', empty: 'You have no requests yet.', loading: 'Loading request', unavailable: 'This request is not available. Check your connection and try again.', retry: 'Try again', open: 'View request', back: 'All requests' },
+      followup: { respond: 'Respond', answer: 'Your response', camera: 'Take photo', gallery: 'Choose photo', remove: 'Remove photo', send: 'Send', cancel: 'Close', queued: 'Waiting to send', sent: 'Sent to the office', failed: 'This response could not be sent. The request may have changed.', saveFailed: 'Could not save your response. Try again.', missingInfo: 'Information not provided', missingPhoto: 'Photo not provided', withdrawn: 'The office withdrew this request.', rejected: 'The photo or response could not be accepted. Change it and send again.', unsentResponse: 'Your unsent response', roundLabel: 'Follow-up round', photoLabel: 'Follow-up photo', requestedInformation: 'Information requested', requestedPhoto: 'Photo requested', requestedBoth: 'Information and photo requested', photoNotSaved: 'The photo was not saved. Please take it again.'  },
       ask: {
         action: 'Ask the office to look',
         actionHint: 'Optional. Your scan stays on your phone until you ask.',
@@ -2342,6 +2346,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
         item: 'Bakit ko ito nakikita?', itemLabel: 'Bakit ko nakikita ang update na ito?',
         title: 'Bakit ito dumating', settings: 'Mga setting ng abiso', settingsLabel: 'Buksan ang mga setting ng abiso',
         thisCase: 'kasong ito',
+        inquiryFollowup: { farmer: 'Humingi ang opisina ng dagdag na impormasyon tungkol sa hiling mo.', inspector: 'Humingi ng dagdag na impormasyon ang opisina.' },
         fallback: {
           inspector: 'Dumating ito dahil tungkol ito sa kasong konektado sa iyo.',
           farmer: 'Ipinadala ito ng opisina tungkol sa kasong konektado sa inyo bilang magsasaka.',
@@ -2523,7 +2528,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
       removed: 'Inalis sa teleponong ito ang mga na-save na scan, scan na hindi pa tapos, ulat, hangganan, pagbisita at naka-cache na datos ng account.',
       localItemsNote: (count) => `Nasa teleponong ito lamang ang ${count} na-save na item.`,
       cachedClearedMessage: (count) => `Inalis ang ${count} na-download na item. Napanatili ang mga na-save na scan at scan na hindi pa tapos.`,
-      removalCounts: (counts) => `${counts.reports} ulat · ${counts.visits} pagbisita · ${counts.boundaries} hangganan · ${counts.scans} scan · ${counts.drafts} hindi pa tapos · ${counts.assignments} na-download na pagbisita · ${counts.notifications} update sa opisina${counts.requests ? ` · ${counts.requests} tanong sa opisina` : ''}${counts.guidance ? ` · ${counts.guidance} payo para sa barangay` : ''}.`,
+      removalCounts: (counts) => `${counts.reports} ulat · ${counts.visits} pagbisita · ${counts.boundaries} hangganan · ${counts.scans} scan · ${counts.drafts} hindi pa tapos · ${counts.assignments} na-download na pagbisita · ${counts.notifications} update sa opisina${counts.requests ? ` · ${counts.requests} tanong sa opisina` : ''}${counts.followups ? ` · ${counts.followups} yugto ng follow-up` : ''}${counts.guidance ? ` · ${counts.guidance} payo para sa barangay` : ''}.`,
       unsentRequestsNote: (count) => `${count} tanong sa opisina ang hindi pa naipapadala. Mananatili ito sa teleponong ito at ipapadala kapag nag-sign in ka ulit at may signal.`,
       localItemsWarning: (count) => `Permanenteng mabubura sa teleponong ito ang ${count} item na dito lamang naka-save.`,
       localItemsDeletionMessage: (count) => `Permanenteng mabubura ang ${count} item na naka-save lamang sa teleponong ito.`
@@ -2946,6 +2951,7 @@ export const FARMER_COPY: Record<FarmerLanguage, FarmerCopyBlock> = {
     },
     care: {
       requests: { title: 'Mga hiling mo', empty: 'Wala ka pang hiling.', loading: 'Kinukuha ang hiling', unavailable: 'Hindi available ang hiling na ito. Suriin ang koneksyon at subukan muli.', retry: 'Subukan muli', open: 'Tingnan ang hiling', back: 'Lahat ng hiling' },
+      followup: { respond: 'Sumagot', answer: 'Sagot mo', camera: 'Kumuha ng larawan', gallery: 'Pumili ng larawan', remove: 'Alisin ang larawan', send: 'Ipadala', cancel: 'Isara', queued: 'Naghihintay na maipadala', sent: 'Naipadala sa opisina', failed: 'Hindi naipadala ang sagot. Maaaring nagbago ang hiling.', saveFailed: 'Hindi na-save ang sagot. Subukan muli.', missingInfo: 'Walang ibinigay na impormasyon', missingPhoto: 'Walang ibinigay na larawan', withdrawn: 'Binawi ng opisina ang hiling na ito.', rejected: 'Hindi tinanggap ang larawan o sagot. Baguhin ito at ipadala muli.', unsentResponse: 'Hindi mo pa naipadalang sagot', roundLabel: 'Yugto ng follow-up', photoLabel: 'Larawang ipinadala', requestedInformation: 'Impormasyon ang hinihingi', requestedPhoto: 'Larawan ang hinihingi', requestedBoth: 'Impormasyon at larawan ang hinihingi', photoNotSaved: 'Hindi na-save ang larawan. Pakikuha ulit.'  },
       ask: {
         action: 'Humingi ng tulong sa opisina',
         actionHint: 'Opsyonal. Nasa telepono mo lang ang scan hangga\u2019t hindi ka humihingi ng tulong.',

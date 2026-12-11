@@ -34,7 +34,9 @@ barangay, an optional landmark, one-tap concern and the scan's own result as an
 *unverified* hint. It is never a Field Report and is never sent automatically:
 saving a scan sends nothing. The record screen then shows Sent, Looking, Advice
 ready, and the office's reply reads offline. Server-backed history can also be
-cached without a local scan, and an inquiry reply alert opens its owned request.
+cached without a local scan, and an inquiry reply or follow-up alert opens its owned request.
+For a follow-up, a farmer can save an account-, request- and round-scoped draft with text and one managed photo.
+Explicit Send queues the response offline with a stable retry key; only the office's acknowledgement marks it sent.
 The request list contains the newest server results; a specific alert can open an
 older request by its ID. The same service downloads office
 guidance for the farmer's home barangay (`farmer_advisories`, cached, expiring)

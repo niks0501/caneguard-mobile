@@ -6,6 +6,7 @@ import { requireOwnerIdentity } from '@/database/ownerIdentity';
 import {
   aerialAnalysisOutbox,
   farmerAdvisories,
+  farmerFollowupResponses,
   farmerInquiries,
   farmerInquiryPhotos,
   fieldReportDetailRequests,
@@ -37,9 +38,11 @@ import {
   listManagedScanImageUris,
   managedDisplayImageUri,
 } from '@/features/records/services/scanImageStorage';
+import { discardRescuedPhotos, listRescuedPhotoUris } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import { isLiveScanImage } from '@/features/records/services/liveScanImages';
 import { invalidateMobileNotificationsRefresh } from '@/features/notifications/services/refreshMobileNotifications';
 import { beginInquiryClear, endInquiryClear } from '@/features/farmer-care/services/inquiryReadGeneration';
+import { clearFarmerFollowupPhotos, deleteFarmerFollowupPhoto, listFarmerFollowupPhotoUris } from '@/features/farmer-care/services/farmerFollowupPhoto';
 import {
   beginAuthorityReviewClear,
   endAuthorityReviewClear,
@@ -78,6 +81,7 @@ export interface LocalDataRemovalPreview {
   draftReports: number;
   farmerAdvisories?: number;
   farmerRequests?: number;
+  farmerFollowups?: number;
   finalizedUnsentReports: number;
   notifications: number;
   reports: number;
@@ -127,6 +131,8 @@ function readRemovalPreview(
     .from(farmerInquiries)
     .where(eq(farmerInquiries.ownerIdentity, owner))
     .all();
+  const followupResponses = database.select().from(farmerFollowupResponses)
+    .where(eq(farmerFollowupResponses.ownerIdentity, owner)).all();
   const detailAnswers = database
     .select({ syncStatus: fieldReportDetailResponses.syncStatus })
     .from(fieldReportDetailResponses)
@@ -158,7 +164,8 @@ function readRemovalPreview(
   const unsentVisits = visits.filter((row) => row.syncStatus !== 'synced').length;
   const unsentAerialUploads = aerialUploads.filter((row) => row.syncStatus !== 'synced').length;
   const unsentDetailAnswers = detailAnswers.filter((row) => row.syncStatus !== 'synced').length;
-  const unsentFarmerRequests = farmerRequests.filter((row) => row.syncStatus !== 'synced').length;
+  const unsentFarmerRequests = farmerRequests.filter((row) => row.syncStatus !== 'synced').length +
+    followupResponses.filter((row) => row.sendState !== 'sent' && (row.body.trim() !== '' || row.photoUri !== null)).length;
   const unsentBoundaries = boundaries.filter((row) => row.status !== 'synced').length;
   const reportSyncStatusByScanId = new Map(
     reports.map((row) => [row.scanRecordId, row.syncStatus]),
@@ -171,6 +178,7 @@ function readRemovalPreview(
     visits.some((row) => row.syncStatus === 'syncing') ||
     aerialUploads.some((row) => row.syncStatus === 'syncing') ||
     farmerRequests.some((row) => row.syncStatus === 'syncing') ||
+    followupResponses.some((row) => row.sendState === 'sending') ||
     detailAnswers.some((row) => row.syncStatus === 'syncing') ||
     boundaries.some((row) => row.status === 'syncing');
 
@@ -183,6 +191,7 @@ function readRemovalPreview(
     draftReports,
     farmerAdvisories: farmerGuidance.length,
     farmerRequests: farmerRequests.length,
+    farmerFollowups: followupResponses.length,
     finalizedUnsentReports,
     notifications: notifications.length,
     reports: reports.length,
@@ -192,6 +201,7 @@ function readRemovalPreview(
       visits.length +
       aerialUploads.length +
       farmerRequests.length +
+      followupResponses.length +
       farmerGuidance.length +
       boundaries.length +
       scans.length +
@@ -319,6 +329,10 @@ export async function clearLocalDataForOwner(
           .where(eq(aerialAnalysisOutbox.ownerIdentity, owner))
           .run().changes;
         deletedRows += transaction
+          .delete(farmerFollowupResponses)
+          .where(eq(farmerFollowupResponses.ownerIdentity, owner))
+          .run().changes;
+        deletedRows += transaction
           .delete(farmerInquiryPhotos)
           .where(eq(farmerInquiryPhotos.ownerIdentity, owner))
           .run().changes;
@@ -379,7 +393,18 @@ export async function clearLocalDataForOwner(
     clearOwnerMobileDataStore(database, owner);
     resetAdvisoryRefreshClock();
     const homeBarangayError = await clearOwnerHomeBarangay(owner);
+    let followupPhotoError: StorageError | null = null;
+    let rescueError: StorageError | null = null;
+    // A pending photo that cannot be invalidated could return after a refresh, so removal reports it.
+    try { await discardRescuedPhotos(owner); } catch (error) {
+      rescueError = toStorageError(error, 'DELETE_FAILED', 'A pending response photo could not be removed.');
+    }
+    try { clearFarmerFollowupPhotos(owner); } catch (error) {
+      followupPhotoError = toStorageError(error, 'DELETE_FAILED', 'Clearing response photos failed.');
+    }
     const imageCleanupErrors = [
+      ...(followupPhotoError ? [followupPhotoError] : []),
+      ...(rescueError ? [rescueError] : []),
       ...(homeBarangayError ? [homeBarangayError] : []),
       ...cleanupImages(targets, owner),
       ...sweepOrphanedOwnerImages(database, owner),
@@ -560,6 +585,7 @@ export async function purgeExpiredLocalData(
       .filter((uri): uri is string => Boolean(uri)),
   };
   let deletedRows = 0;
+  const removedFollowupPhotos: string[] = [];
   if (
     scanIds.length > 0 ||
     reportIds.length > 0 ||
@@ -627,18 +653,37 @@ export async function purgeExpiredLocalData(
           ),
         )
         .run().changes;
-      // An answered request keeps for the retention window; one still waiting is never purged.
-      deletedRows += transaction
-        .delete(farmerInquiries)
-        .where(
-          and(
-            eq(farmerInquiries.ownerIdentity, owner),
-            eq(farmerInquiries.syncStatus, 'synced'),
-            eq(farmerInquiries.remoteStatus, 'replied'),
-            lt(farmerInquiries.createdAt, cutoff),
-          ),
-        )
-        .run().changes;
+      // Keep a request and its rounds while any response contains unsent evidence.
+      const requests = transaction.select().from(farmerInquiries).where(eq(farmerInquiries.ownerIdentity, owner)).all();
+      const responses = transaction.select().from(farmerFollowupResponses).where(eq(farmerFollowupResponses.ownerIdentity, owner)).all();
+      const expired = (row: typeof requests[number]) => row.syncStatus === 'synced' && row.remoteStatus === 'replied' && row.createdAt < cutoff;
+      const removable = requests.filter((row) => expired(row) && (!row.remoteId || (
+        requests.filter((other) => other.remoteId === row.remoteId).every(expired) &&
+        !responses.some((response) => response.inquiryId === row.remoteId && response.sendState !== 'sent' &&
+          (response.body.trim() !== '' || response.photoUri !== null))
+      )));
+      const remoteIds = [...new Set(removable.flatMap((row) => row.remoteId ? [row.remoteId] : []))];
+      if (remoteIds.length) {
+        for (const response of responses) {
+          if (remoteIds.includes(response.inquiryId) && response.photoUri) removedFollowupPhotos.push(response.photoUri);
+        }
+        deletedRows += transaction.delete(farmerFollowupResponses).where(and(
+          eq(farmerFollowupResponses.ownerIdentity, owner), inArray(farmerFollowupResponses.inquiryId, remoteIds),
+        )).run().changes;
+      }
+      if (removable.length) deletedRows += transaction.delete(farmerInquiries).where(and(
+        eq(farmerInquiries.ownerIdentity, owner), inArray(farmerInquiries.id, removable.map((row) => row.id)),
+      )).run().changes;
+      // Earlier cleanups may have removed a parent without its completed response.
+      for (const row of responses) {
+        if (row.sendState !== 'sent' || row.updatedAt >= cutoff || requests.some((request) => request.remoteId === row.inquiryId)) continue;
+        const removed = transaction.delete(farmerFollowupResponses).where(and(
+          eq(farmerFollowupResponses.ownerIdentity, owner), eq(farmerFollowupResponses.inquiryId, row.inquiryId),
+          eq(farmerFollowupResponses.roundId, row.roundId), eq(farmerFollowupResponses.sendState, 'sent'),
+        )).run().changes;
+        deletedRows += removed;
+        if (removed && row.photoUri) removedFollowupPhotos.push(row.photoUri);
+      }
       // An open office request is never purged; an ended one keeps for the retention window.
       deletedRows += transaction
         .delete(fieldReportDetailRequests)
@@ -702,10 +747,18 @@ export async function purgeExpiredLocalData(
   if (deletedRows > 0) {
     clearOwnerMobileDataStore(database, owner, { cacheFetchedAt: 0 });
   }
+  let rescuedPhotos: Set<string> | null = null;
+  // An unreadable index is not an empty one: follow-up photos are left alone until it can be read.
+  try { rescuedPhotos = new Set(await listRescuedPhotoUris(owner)); } catch { /* Skipped below. */ }
   const imageCleanupErrors = [
     ...cleanupImages(targets, owner),
-    ...sweepOrphanedOwnerImages(database, owner),
+    ...sweepOrphanedOwnerImages(database, owner, rescuedPhotos),
   ];
+  for (const uri of removedFollowupPhotos) {
+    try { deleteFarmerFollowupPhoto(owner, uri); } catch (error) {
+      imageCleanupErrors.push(toStorageError(error, 'DELETE_FAILED', 'Removing expired response photos failed.'));
+    }
+  }
   if (deletedRows > 0 || imageCleanupErrors.length > 0) {
     emitSyncRecordsChanged();
   }
@@ -892,6 +945,8 @@ function cleanupImages(
 function sweepOrphanedOwnerImages(
   database: CaneGuardDatabase,
   owner: string,
+  /** Null when the rescue index could not be read: nothing it might protect may be deleted then. */
+  rescuedPhotos: ReadonlySet<string> | null = new Set(),
 ): StorageError[] {
   const referenced = readReferencedImageUris(database, owner);
   const errors: StorageError[] = [];
@@ -927,6 +982,17 @@ function sweepOrphanedOwnerImages(
         ),
       );
     }
+  }
+  try {
+    for (const uri of rescuedPhotos ? listFarmerFollowupPhotoUris(owner) : []) {
+      // A rescued picker photo waits for its draft, so it is not an orphan.
+      if (referenced.has(uri) || isLiveScanImage(uri) || rescuedPhotos?.has(uri)) continue;
+      try { deleteFarmerFollowupPhoto(owner, uri); } catch (error: unknown) {
+        errors.push(toStorageError(error, 'IMAGE_DELETE_FAILED', 'A leftover follow-up photo could not be removed during local-data cleanup.'));
+      }
+    }
+  } catch (error: unknown) {
+    errors.push(toStorageError(error, 'IMAGE_DELETE_FAILED', 'Follow-up photos could not be listed during local-data cleanup.'));
   }
   for (const uri of listAerialUploadPhotoUris(owner)) {
     if (referenced.has(uri)) {
@@ -971,6 +1037,9 @@ function readReferencedImageUris(
         referenced.add(displayUri);
       }
     }
+  }
+  for (const row of database.select({ photoUri: farmerFollowupResponses.photoUri, state: farmerFollowupResponses.sendState }).from(farmerFollowupResponses).where(eq(farmerFollowupResponses.ownerIdentity, owner)).all()) {
+    if (row.photoUri && row.state !== 'sent') referenced.add(row.photoUri);
   }
   const completionRows = database
     .select({ freshPhotoUri: fieldValidationCompletions.freshPhotoUri })

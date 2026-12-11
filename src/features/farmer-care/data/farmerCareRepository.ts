@@ -11,7 +11,8 @@ import {
   type FarmerInquiryPhotoRow,
   type FarmerInquiryRow,
 } from '@/database/schema';
-import type { FarmerInquiryReply } from '@/features/farmer-care/domain/farmerCareTypes';
+import type { FarmerInquiryFollowup, FarmerInquiryReply } from '@/features/farmer-care/domain/farmerCareTypes';
+import { cacheFarmerFollowups } from '@/features/farmer-care/data/farmerFollowupRepository';
 import { emitSyncRecordsChanged } from '@/features/sync/services/syncEvents';
 
 /** A request that was tried a moment ago waits before the next automatic try. */
@@ -328,10 +329,11 @@ export function markFarmerInquiryFailed(
 export function cacheRemoteFarmerInquiry(
   database: CaneGuardDatabase,
   ownerIdentity: string,
-  remote: { remoteId: string; clientUuid: string | null; status: string; replies: FarmerInquiryReply[]; photoCount?: number | null; barangay?: string; landmark?: string | null; concern?: string | null; createdAt?: string | null },
+  remote: { remoteId: string; clientUuid: string | null; status: string; replies: FarmerInquiryReply[]; followups?: FarmerInquiryFollowup[]; photoCount?: number | null; barangay?: string; landmark?: string | null; concern?: string | null; createdAt?: string | null },
   at: string,
 ): void {
   const owner = requireOwnerIdentity(ownerIdentity);
+  if (remote.followups) cacheFarmerFollowups(database, owner, remote.remoteId, remote.followups);
   const existing = database.select().from(farmerInquiries).where(and(
     eq(farmerInquiries.ownerIdentity, owner),
     or(eq(farmerInquiries.remoteId, remote.remoteId), ...(remote.clientUuid ? [eq(farmerInquiries.id, remote.clientUuid)] : [])),

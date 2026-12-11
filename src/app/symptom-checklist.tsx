@@ -132,6 +132,7 @@ export default function SymptomChecklistScreen() {
     await withCleanup(async () => {
       const outcome = await pickScanImage(sourceType, {
         followUpOf: state.followUpOf ?? null,
+        owner: startingOwner,
       });
       if (!isMounted.current || !draft.isOwnerCurrent(startingOwner)) {
         return;

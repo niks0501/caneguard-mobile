@@ -163,6 +163,7 @@ jest.mock('@/features/notifications/components/MobileAttentionLifecycle', () => 
 // The rest of the root layout's imports only compose RootLayout, which this suite
 // never renders. Stubbing them keeps Jest from evaluating the whole app tree
 // (auth, push, sync, model, crash reporting) just to reach AppNavigator.
+jest.mock('@/features/farmer-care/components/FollowupPickerRecovery', () => ({ FollowupPickerRecovery: () => null }));
 jest.mock('@/features/push/providers/PushProvider', () => ({ PushProvider: () => null }));
 jest.mock('@/features/notifications/providers/OfficeUpdatesProvider', () => ({
   OfficeUpdatesProvider: () => null,

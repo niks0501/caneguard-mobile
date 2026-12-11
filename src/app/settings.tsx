@@ -187,7 +187,7 @@ export default function SettingsScreen() {
   };
 
   const describeRemovalPreview = (preview: LocalDataRemovalPreview): string => isFarmer
-    ? `${copy.removalCounts({ reports: preview.reports, visits: preview.visits, boundaries: preview.boundaries, scans: preview.scans, drafts: preview.draftCheckpoints, assignments: preview.assignments, notifications: preview.notifications, requests: preview.farmerRequests, guidance: preview.farmerAdvisories })}\n${preview.totalUnsent > 0 ? copy.localItemsWarning(preview.totalUnsent) : copy.removeLocalMessage}`
+    ? `${copy.removalCounts({ reports: preview.reports, visits: preview.visits, boundaries: preview.boundaries, scans: preview.scans, drafts: preview.draftCheckpoints, assignments: preview.assignments, notifications: preview.notifications, requests: preview.farmerRequests, followups: preview.farmerFollowups, guidance: preview.farmerAdvisories })}\n${preview.totalUnsent > 0 ? copy.localItemsWarning(preview.totalUnsent) : copy.removeLocalMessage}`
     : [
       `${preview.reports} report${preview.reports === 1 ? '' : 's'} (${preview.draftReports} draft, ${preview.finalizedUnsentReports} finalized but not sent)`,
       `${preview.visits} completed visit${preview.visits === 1 ? '' : 's'} (${preview.unsentVisits} not sent)`,

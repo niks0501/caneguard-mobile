@@ -1,5 +1,5 @@
 import type { MobileNotification } from '@/features/notifications/domain/notificationTypes';
-import { farmerInquiryRoute } from '@/features/notifications/domain/farmerInquiryRoute';
+import { farmerInquiryRoute, isFarmerInquiryEvent } from '@/features/notifications/domain/farmerInquiryRoute';
 import {
   farmerAdviceRoute,
   notificationDestinationRoute,
@@ -70,7 +70,7 @@ export async function routePushTap(payload: PushPayload, deps: PushTapDeps): Pro
     return 'updates-not-on-phone';
   }
 
-  if (deps.audience === 'farmer' && notification.eventType === 'farmer_inquiry_reply') {
+  if (deps.audience === 'farmer' && isFarmerInquiryEvent(notification.eventType)) {
     const route = farmerInquiryRoute(notification);
     if (!route) {
       openUpdates(deps, 'all');

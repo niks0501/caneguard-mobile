@@ -164,6 +164,7 @@ const MIGRATIONS = [
   '0049_cane_truckload_cross_check.sql',
   '0048_farmer_link_legacy_marker.sql',
   '0055_farmer_inquiry_photo_refusal.sql',
+  '0056_farmer_followup_responses.sql',
 ] as const;
 
 function readMigration(filename: string): string {
@@ -581,6 +582,18 @@ describe('local data lifecycle', () => {
       /Wait for it to finish/,
     );
     expect(countRows(native, 'field_reports', OWNER_ID, 'submitter_identity')).toBe(1);
+    native.close();
+  });
+
+  // CAW-143 review: a pending response photo that cannot be invalidated could return, so removal must say so.
+  it('reports incomplete removal when a pending response photo cannot be invalidated', async () => {
+    const { database, native } = openTestDatabase();
+    await AsyncStorage.setItem('@caneguard/pending-picker-launch', JSON.stringify({ flow: 'respond', owner: OWNER_ID, inquiryId: 'inquiry', roundId: 'round', token: 'dead-process' }));
+    const original = jest.mocked(AsyncStorage.removeItem).getMockImplementation();
+    jest.mocked(AsyncStorage.removeItem).mockImplementation(async (key: string) => { if (key === '@caneguard/pending-picker-launch') throw new Error('storage busy'); return original ? original(key) : undefined; });
+    const result = await clearLocalDataForOwner(database, OWNER_ID).finally(() => { jest.mocked(AsyncStorage.removeItem).mockImplementation(original as never); });
+    expect(result.imageCleanupErrors).toHaveLength(1);
+    expect(result.imageCleanupErrors[0].message).toMatch(/pending response photo/);
     native.close();
   });
 

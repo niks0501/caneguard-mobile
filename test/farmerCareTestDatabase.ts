@@ -30,11 +30,11 @@ function createStatementAdapter(statement: StatementSync): SQLiteStatement {
   } as unknown as SQLiteStatement;
 }
 
-/** An in-memory database with every migration applied, as the app's tests do elsewhere. */
-export function openFarmerTestDatabase(): { database: CaneGuardDatabase; native: DatabaseSync } {
-  const native = new DatabaseSync(':memory:');
+/** Open a test profile in memory or at a file path; skip migrations only when reopening it. */
+export function openFarmerTestDatabase(path = ':memory:', migrate = true): { database: CaneGuardDatabase; native: DatabaseSync } {
+  const native = new DatabaseSync(path);
   native.exec('PRAGMA foreign_keys = ON');
-  for (const filename of readdirSync(join(process.cwd(), 'drizzle'))
+  for (const filename of (migrate ? readdirSync(join(process.cwd(), 'drizzle')) : [])
     .filter((name) => name.endsWith('.sql'))
     .sort()) {
     native.exec(

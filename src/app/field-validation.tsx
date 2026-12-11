@@ -1,4 +1,6 @@
 import { LocationAccuracy } from '@/features/reports/components/LocationAccuracy';
+import { ensureCameraPermission } from '@/features/detection/imagePicker/ensureCameraPermission';
+import { launchPicker } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import { Feather } from '@expo/vector-icons';
 import { Image as ExpoImage } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
@@ -62,6 +64,9 @@ interface ValidationPhotoSelection {
   asset: ImagePicker.ImagePickerAsset | null;
   uri: string;
 }
+
+/** Field Validation has no recovery; its launch is recorded so no other flow claims its result. A failed start reaches the caller's failure handler. */
+const trackPickerLaunch = <T extends { canceled: boolean }>(launch: () => Promise<T>): Promise<T> => launchPicker({ flow: 'validation' }, launch);
 
 export default function FieldValidationScreen() {
   const theme = useTheme();
@@ -164,7 +169,7 @@ export default function FieldValidationScreen() {
   ]);
 
   const pickAerialPhoto = () => withFailureHandler(async () => {
-      const result = await ImagePicker.launchImageLibraryAsync({
+      const result = await trackPickerLaunch(() => ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsEditing: false,
         allowsMultipleSelection: false,
@@ -172,7 +177,7 @@ export default function FieldValidationScreen() {
         base64: false,
         exif: false,
         quality: 1,
-      });
+      }));
       const asset = !result.canceled ? result.assets[0] : null;
       if (!asset) return;
       const queued = await state.attachAerialPhoto(asset);
@@ -193,14 +198,14 @@ export default function FieldValidationScreen() {
   const capturePhoto = async () => {
     setFieldError(null);
     await withFailureHandler(async () => {
-      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      const permission = await ensureCameraPermission();
       if (!permission.granted) {
         const msg = 'Camera access was not granted. You can complete the visit without a fresh photo.';
         setFieldError(msg);
         showToast('Camera access denied', 'error');
         return;
       }
-      const result = await ImagePicker.launchCameraAsync({
+      const result = await trackPickerLaunch(() => ImagePicker.launchCameraAsync({
         mediaTypes: ['images'],
         allowsEditing: false,
         allowsMultipleSelection: false,
@@ -209,7 +214,7 @@ export default function FieldValidationScreen() {
         exif: false,
         quality: 1,
         cameraType: ImagePicker.CameraType.back,
-      });
+      }));
       const asset = !result.canceled ? result.assets[0] : null;
       if (!asset) {
         return;

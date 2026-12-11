@@ -5,21 +5,11 @@ description: Verify and debug native, React Native, Expo, or Flutter apps on an 
 
 # Android Emulator
 
-Require the `agent-device` CLI to be installed separately before driving an emulator:
-
-```bash
-npm install -g agent-device@latest
-```
-
-Treat installation and upgrades as user-owned setup steps. Do not run that command autonomously or substitute a mutable `npx -y agent-device@latest` invocation.
-
-For a normal app-driving task, start immediately. Do not probe first with `--help`, `--version`, `devices`, `appstate`, `snapshot`, or `screenshot`. Target Android explicitly when opening an app or package id:
-
-```bash
-agent-device open <app-or-package-id> --platform android --foreground
-```
-
-Follow the initial interactive snapshot and corrective error hints. If the shell reports that `agent-device` is unavailable, stop and ask the user to install it or expose their existing installation on `PATH`.
+For this project, first establish explicit device intent and obtain the exclusive emulator lane.
+Follow `docs/qa/live-validation.md`: start `npm run live:up`, then drive the bound session with `npm run live:ad`.
+The supervisor uses the pinned Agent Device CLI and can start the local validation AVD on demand.
+It stops only the emulator it started, and the app uses `10.0.2.2` for Metro and the selected test API without ADB reverse mappings.
+Do not install or upgrade Agent Device, wipe an emulator, or operate another owner's session to recover a failure.
 
 Only when the task is specialized or a command shape is unclear, read the relevant version-matched help topic:
 

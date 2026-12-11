@@ -331,20 +331,36 @@ describe('after Android recreates the activity in the same runtime', () => {
     expect(native).toHaveBeenCalledTimes(2);
   });
 
-  it('does not repeat a cancel the farmer made inside a picker that opened', async () => {
+  // CAW-143 camera proof: native checks the camera permission before it refuses, so the permission screen has
+  // always paused the app by the time the refusal returns; the pause cannot tell a refusal from a real picker.
+  it('retries the refused first launch even though a permission screen took the app out of the foreground', async () => {
     const runtime = freshRuntime();
     await openLaunch(runtime, respond).opened;
     await runtime.abandonLaunchOnRootMount();
     let handler: (state: string) => void = () => undefined;
     jest.spyOn(AppState, 'addEventListener').mockImplementation(((_event: string, listener: (state: string) => void) => { handler = listener; return { remove: jest.fn() }; }) as never);
-    const native = jest.fn(async () => { handler('background'); handler('active'); return cancelled; });
+    const native = jest.fn()
+      .mockImplementationOnce(async () => { handler('background'); handler('active'); return cancelled; })
+      .mockResolvedValueOnce(photo);
+    await expect(runtime.launchPicker(respond, native)).resolves.toEqual(photo);
+    expect(native).toHaveBeenCalledTimes(2);
+    jest.restoreAllMocks();
+  });
+
+  it('does not repeat a cancel when the lost launch had already returned from native, so native refused nothing', async () => {
+    const runtime = freshRuntime();
+    const lost = openLaunch(runtime, respond);
+    await lost.opened;
+    await runtime.abandonLaunchOnRootMount();
+    lost.settle(cancelled);
+    await lost.outcome;
+    const native = jest.fn(async () => cancelled);
     await expect(runtime.launchPicker(respond, native)).resolves.toEqual(cancelled);
     expect(native).toHaveBeenCalledTimes(1);
-    // Only the first retry is absorbed: later cancels are never repeated.
+    // Only the first launch can be a refusal: later cancels are never repeated.
     const later = jest.fn(async () => cancelled);
     await runtime.launchPicker(respond, later);
     expect(later).toHaveBeenCalledTimes(1);
-    jest.restoreAllMocks();
   });
 
   it('opens a launch once when nothing was lost', async () => {
@@ -763,18 +779,14 @@ describe('after Android recreates the activity in the same runtime', () => {
     expect(native).toHaveBeenCalledTimes(2);
   });
 
-  it('removes the retry listener when a second recreation abandons the retry', async () => {
+  it('settles the caller as cancelled when a second recreation abandons the retry', async () => {
     const runtime = freshRuntime();
     await openLaunch(runtime, respond).opened;
     await runtime.abandonLaunchOnRootMount();
-    const remove = jest.fn();
-    const spy = jest.spyOn(AppState, 'addEventListener').mockImplementation((() => ({ remove })) as never);
     const retry = runtime.launchPicker(respond, () => new Promise<ImagePicker.ImagePickerResult>(() => undefined));
     await jest.advanceTimersByTimeAsync(10);
     await runtime.abandonLaunchOnRootMount();
     await expect(retry).resolves.toEqual({ canceled: true, assets: null });
-    expect(remove).toHaveBeenCalledTimes(1);
-    spy.mockRestore();
   });
 });
 

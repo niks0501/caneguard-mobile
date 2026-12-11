@@ -27,6 +27,7 @@ npm run live:ad -- offline off              # restore the saved radio state and 
 npm run live:ad -- photo add                # copy and index the checked-in fixture
 npm run live:ad -- metro reload             # reopen the validation app with its Metro URL
 npm run live:ad -- route storage-debug      # validation-only fixture controls
+npm run live:ad -- supervisor stop          # stop this run and its owned resources
 ```
 
 Run one sign-in replay for the desired role from a signed-out screen.

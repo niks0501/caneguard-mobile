@@ -14,6 +14,7 @@ function scopedRequest(args, binding, { root, scenario, reportIds, paired = fals
     throw new Error('Expected a validation navigation, launch or replay command.');
   }
   const pinned = ['--platform', 'android', '--serial', binding.serial, '--session', binding.session, '--state-dir', binding.stateDir];
+  if (args.length === 2 && args[0] === 'supervisor' && args[1] === 'stop') return { stop: true };
   if (args.length === 2 && args[0] === 'photo' && args[1] === 'add') return { photo: 'add' };
   if (args.length === 2 && args[0] === 'offline' && ['on', 'off'].includes(args[1])) {
     if (paired) throw new Error('Offline control is restricted to the isolated mobile stub.');
@@ -80,7 +81,7 @@ function ownedDriverCloseArgs(binding) {
 // Run driver requests in the supervisor, not in the caller's environment. The
 // supervisor accepts at most one synchronous command at a time and closes this
 // listener before touching its private daemon or releasing the lane.
-async function startRunDriver({ session, run }) {
+async function startRunDriver({ session, run, onStop }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cgv-'));
   const socketPath = path.join(dir, 'driver.sock');
   let busy = false;
@@ -105,7 +106,8 @@ async function startRunDriver({ session, run }) {
         active = Promise.resolve().then(() => run(JSON.parse(Buffer.concat(chunks).toString('utf8'))));
         result = await active;
       } finally { busy = false; active = undefined; }
-      res.end(JSON.stringify(result));
+      const { stopSupervisor, ...response } = result;
+      res.end(JSON.stringify(response), () => { if (stopSupervisor && onStop) onStop(); });
     } catch (error) {
       res.end(JSON.stringify({ code: 1, stderr: error.message + '\n' }));
     }

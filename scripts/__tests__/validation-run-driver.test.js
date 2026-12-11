@@ -56,6 +56,29 @@ describe('approved exact-run validation driver', () => {
     expect(() => scopedRequest(['fill', '@e3', 'visible', '--text-stdin'], binding, {})).toThrow(/only supported for fill/);
   });
 
+  it('stops an owned stand-in only after acknowledging the requested supervisor stop', async () => {
+    const { spawn } = require('node:child_process');
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    const exited = new Promise((resolve) => child.once('exit', (_code, signal) => resolve(signal)));
+    const server = await startRunDriver({
+      session: binding.session,
+      run(args) {
+        const request = scopedRequest(args, binding, {});
+        return request.stop ? { code: 0, stdout: 'Stopping', stopSupervisor: true } : { code: 1 };
+      },
+      onStop() { child.kill('SIGTERM'); },
+    });
+    try {
+      const result = await requestRunDriver({ session: binding.session, socketPath: server.socketPath }, ['supervisor', 'stop'], 2000);
+      expect(result).toEqual({ code: 0, stdout: 'Stopping' });
+      expect(await exited).toBe('SIGTERM');
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+      await exited;
+      await server.close();
+    }
+  });
+
   it('does not admit a stale or different run at the supervisor command boundary', async () => {
     const requests = [];
     const server = await startRunDriver({ session: binding.session, run(args) {

@@ -930,7 +930,7 @@ async function up(argv, deps = {}) {
     if (!opened.ok) throw new LiveUpError('DRIVER_OPEN_FAILED', 'The validation app session did not open.', 'Inspect the owned driver session and emulator state.');
     checkInterrupted();
     launchValidation(run, serial, launchRequest);
-    driverControl = await startRunDriver({ session: manifest.session, run: async (payload) => {
+    driverControl = await startRunDriver({ session: manifest.session, onStop: () => controller.abort(), run: async (payload) => {
       const args = Array.isArray(payload) ? payload : payload?.args;
       const input = Array.isArray(payload) ? undefined : payload?.input;
       if (input !== undefined && (typeof input !== 'string' || !args?.includes('--text-stdin') || Buffer.byteLength(input) > 8192)) throw new Error('Invalid private input.');
@@ -939,6 +939,7 @@ async function up(argv, deps = {}) {
         throw new Error('The validation supervisor is not accepting commands.');
       }
       const request = scopedRequest(args, binding, { root: REPO_ROOT, scenario: MOBILE_SCENARIO, reportIds: REPORT_IDS, paired });
+      if (request.stop) return { code: 0, stdout: 'Stopping the owned validation supervisor.\n', stopSupervisor: true };
       if (request.photo) {
         if (manifest.photo) throw new Error('This run already added a validation photo.');
         const photo = photoIdentity(REPO_ROOT, manifest.session);

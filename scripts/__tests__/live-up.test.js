@@ -267,6 +267,7 @@ describe('live-up evidence and environment', () => {
     const run = jest.fn(async (_command, args) => ({ ok: args.includes('id=home.screen') }));
     await expect(waitForFirstScreen(run, binding, () => false)).resolves.toBe('home.screen');
     expect(run.mock.calls.map(([, args]) => args[1])).toEqual(['id=welcome.screen', 'id=auth.login-screen', 'id=home.screen']);
+    expect(run.mock.calls.every(([, args]) => args[2] === '8000')).toBe(true);
   });
 
   it('reloads only the validation package on the pinned Android serial', async () => {

@@ -461,7 +461,7 @@ async function waitForFirstScreen(run, binding, interrupted) {
   const pinned = ['--platform', 'android', '--serial', binding.serial, '--session', binding.session, '--state-dir', binding.stateDir];
   return waitFor(async () => {
     for (const screen of ['welcome.screen', 'auth.login-screen', 'home.screen']) {
-      const result = await run(DRIVER, ['wait', 'id=' + screen, '1000', ...pinned], { timeoutMs: 6000, env: binding.env });
+      const result = await run(DRIVER, ['wait', 'id=' + screen, '8000', ...pinned], { timeoutMs: 12000, env: binding.env });
       if (result.ok) return screen;
       if (interrupted()) return null;
     }
@@ -995,7 +995,9 @@ async function up(argv, deps = {}) {
         if (!manifest.connectivity) throw new Error('No offline check is active.');
         stub.setOffline(false);
         setConnectivity(run, serial, manifest.connectivity);
-        if (!await probeStub(serial)) throw new Error('The emulator cannot reach the restored stub.');
+        if (!await waitFor(() => probeStub(serial), { timeoutMs: 30000, intervalMs: 500, interrupted: () => interrupted })) {
+          throw new Error('The emulator cannot reach the restored stub.');
+        }
         delete manifest.connectivity;
         checkpoint();
         return { code: 0, stdout: 'The emulator can reach the restored stub.\n' };

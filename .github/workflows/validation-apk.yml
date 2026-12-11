@@ -57,13 +57,13 @@ jobs:
             exit 1
           fi
       - name: Build the validation APK
-        if: steps.existing.outputs.exists == 'false'
+        if: true
         run: npm run live:build
       - name: Export verified release assets
-        if: steps.existing.outputs.exists == 'false'
+        if: true
         run: node scripts/validation-release.js export "$RUNNER_TEMP/validation-release"
       - name: Publish fingerprinted prerelease
-        if: steps.existing.outputs.exists == 'false'
+        if: false
         env:
           GH_TOKEN: ${{ github.token }}
           FINGERPRINT: ${{ steps.fingerprint.outputs.fingerprint }}

@@ -1,4 +1,5 @@
 import { LocationAccuracy } from '@/features/reports/components/LocationAccuracy';
+import { ensureCameraPermission } from '@/features/detection/imagePicker/ensureCameraPermission';
 import { launchPicker } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import { Feather } from '@expo/vector-icons';
 import { Image as ExpoImage } from 'expo-image';
@@ -197,7 +198,7 @@ export default function FieldValidationScreen() {
   const capturePhoto = async () => {
     setFieldError(null);
     await withFailureHandler(async () => {
-      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      const permission = await ensureCameraPermission();
       if (!permission.granted) {
         const msg = 'Camera access was not granted. You can complete the visit without a fresh photo.';
         setFieldError(msg);

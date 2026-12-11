@@ -1,5 +1,6 @@
 import * as ImagePicker from 'expo-image-picker';
 
+import { ensureCameraPermission } from '@/features/detection/imagePicker/ensureCameraPermission';
 import { launchPicker } from '@/features/detection/imagePicker/pickerLaunchRecord';
 import {
   readPickerOutcome,
@@ -32,7 +33,7 @@ export async function pickScanImage(
 ): Promise<ScanPickOutcome> {
   if (sourceType === 'camera') {
     try {
-      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      const permission = await ensureCameraPermission();
       if (!permission.granted) {
         return {
           kind: 'permission-denied',

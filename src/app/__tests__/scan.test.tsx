@@ -27,6 +27,7 @@ jest.mock('expo-image-picker', () => ({
   getPendingResultAsync: jest.fn(),
   launchCameraAsync: jest.fn(),
   launchImageLibraryAsync: jest.fn(),
+  getCameraPermissionsAsync: jest.fn(async () => ({ granted: false, canAskAgain: true })),
   requestCameraPermissionsAsync: jest.fn(),
 }));
 

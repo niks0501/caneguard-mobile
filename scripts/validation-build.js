@@ -1,4 +1,3 @@
-const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -6,15 +5,6 @@ const { spawnSync } = require('node:child_process');
 const { VALIDATION_PACKAGE } = require('./android-validation-identity');
 const { publishCachedApk } = require('./validation-apk-cache');
 const { findAndroidBuildTools } = require('./android-build-tools');
-
-function nativeBuildInputs(root, abi) {
-  const hash = crypto.createHash('sha256').update('android-validation-v2\0' + abi);
-  for (const name of ['package-lock.json', '.npmrc', 'app.json', 'app.config.js', 'scripts/android-validation-identity.js',
-    'scripts/qa-env.js', 'scripts/validation-build.js', 'plugins/withSecurityAndroid.js']) {
-    hash.update(name + '\0').update(fs.readFileSync(path.join(root, name)));
-  }
-  return hash.digest('hex');
-}
 
 function stageBuildSource(root, project, revision) {
   if (!/^[0-9a-f]{40}$/.test(revision ?? '')) throw new Error('A full source revision is required.');
@@ -46,57 +36,39 @@ function signerDigest(run, keystore, env) {
   return digest;
 }
 
+function templateSignerDigest(root, run, env) {
+  const template = path.join(root, 'node_modules', 'expo', 'template.tgz');
+  const extract = spawnSync('tar', ['-xOf', template, 'package/android/app/debug.keystore'], { timeout: 30000, maxBuffer: 1024 * 1024 });
+  if (extract.status !== 0 || !extract.stdout?.length) throw new Error('The Expo template debug signer is unavailable.');
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'caneguard-template-signer-'));
+  try {
+    const keystore = path.join(scratch, 'debug.keystore');
+    fs.writeFileSync(keystore, extract.stdout, { mode: 0o600 });
+    return signerDigest(run, keystore, env);
+  } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
+}
+
 function buildValidationApk({ root, cacheRoot, env, run, fingerprintFor, revision, abi = 'x86_64', timeoutMs }) {
   if (abi !== 'x86_64') throw new Error('This validation build currently supports x86_64 only.');
-  const signerHome = path.join(cacheRoot, 'validation-debug-home');
-  if (/\s/.test(signerHome)) throw new Error('The validation signer home cannot contain whitespace.');
   fs.mkdirSync(cacheRoot, { recursive: true, mode: 0o700 });
   if (!fs.lstatSync(cacheRoot).isDirectory()) throw new Error('The validation cache root must not be a link.');
-  try {
-    fs.mkdirSync(signerHome, { mode: 0o700 });
-  } catch (error) {
-    if (error.code !== 'EEXIST') throw error;
-  }
-  const signerStat = fs.lstatSync(signerHome);
-  if (!signerStat.isDirectory() || (signerStat.mode & 0o077)) throw new Error('The validation signer home must be a private directory.');
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'caneguard-validation-build-'));
   try {
     const project = path.join(scratch, 'project');
     fs.mkdirSync(project);
     const sourceTree = stageBuildSource(root, project, revision);
     const fingerprint = fingerprintFor(project);
-    const buildInputs = nativeBuildInputs(project, abi);
     const sdkRoot = path.dirname(path.dirname(path.dirname(findAndroidBuildTools().aapt)));
+    const signerHome = path.join(scratch, 'home');
+    fs.mkdirSync(signerHome, { mode: 0o700 });
     const buildEnv = { ...env, HOME: signerHome, LC_ALL: 'C', ANDROID_HOME: sdkRoot, ANDROID_SDK_ROOT: sdkRoot, JAVA_TOOL_OPTIONS: '-Duser.home=' + signerHome };
-    const androidHome = path.join(signerHome, '.android');
-    try {
-      fs.mkdirSync(androidHome, { mode: 0o700 });
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-    }
-    if (!fs.lstatSync(androidHome).isDirectory()) throw new Error('The disposable signing directory must not be a link.');
-    const keystore = path.join(androidHome, 'debug.keystore');
-    let hasKeystore = false;
-    try {
-      hasKeystore = fs.lstatSync(keystore).isFile();
-      if (!hasKeystore) throw new Error('The disposable validation signer must be a regular file.');
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
-    if (!hasKeystore) {
-      const generate = run('keytool', ['-genkeypair', '-keystore', keystore, '-alias', 'androiddebugkey', '-storepass:env', 'VALIDATION_DEBUG_STOREPASS', '-keypass:env', 'VALIDATION_DEBUG_STOREPASS', '-dname', 'CN=Android Debug,O=Android,C=US', '-keyalg', 'RSA', '-keysize', '2048', '-validity', '10000'], {
-        env: { ...buildEnv, VALIDATION_DEBUG_STOREPASS: 'android' }, timeoutMs: 30000,
-      });
-      if (!generate.ok) throw new Error('Could not generate the disposable validation debug signer.');
-    }
-    if (!fs.lstatSync(keystore).isFile()) throw new Error('The disposable validation signer must be a regular file.');
-    const certSha256 = signerDigest(run, keystore, buildEnv);
+    const certSha256 = templateSignerDigest(project, run, buildEnv);
     const prebuild = run('npx', ['--no-install', 'expo', 'prebuild', '--platform', 'android', '--no-install'], { cwd: project, env: buildEnv, timeoutMs });
     if (!prebuild.ok) throw new Error('Validation Expo prebuild failed: ' + (prebuild.stderr || prebuild.stdout).slice(-300));
     const android = path.join(project, 'android');
     const templateKeystore = path.join(android, 'app', 'debug.keystore');
     if (!fs.lstatSync(templateKeystore).isFile()) throw new Error('The generated debug signer destination is not a regular file.');
-    fs.copyFileSync(keystore, templateKeystore);
+    if (signerDigest(run, templateKeystore, buildEnv) !== certSha256) throw new Error('Generated signer does not match the Expo template debug signer.');
     const gradle = run('./gradlew', [':app:assembleDebug', '--no-daemon', '--max-workers=2', '-Dorg.gradle.jvmargs=-Xmx2048m', '-PreactNativeArchitectures=' + abi], { cwd: android, env: buildEnv, timeoutMs });
     if (!gradle.ok) throw new Error('Validation Gradle build failed: ' + (gradle.stderr || gradle.stdout).slice(-300));
     const apk = path.join(android, 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk');
@@ -104,7 +76,6 @@ function buildValidationApk({ root, cacheRoot, env, run, fingerprintFor, revisio
       packageName: VALIDATION_PACKAGE,
       abi,
       fingerprint,
-      buildInputs,
       certSha256,
     };
     return publishCachedApk(apk, cacheRoot, expected, { revision, sourceTree });
@@ -113,4 +84,4 @@ function buildValidationApk({ root, cacheRoot, env, run, fingerprintFor, revisio
   }
 }
 
-module.exports = { buildValidationApk, nativeBuildInputs, signerDigest, stageBuildSource };
+module.exports = { buildValidationApk, signerDigest, stageBuildSource, templateSignerDigest };

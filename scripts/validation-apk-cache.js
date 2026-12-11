@@ -46,11 +46,11 @@ function inspectApk(file, tools = findAndroidBuildTools()) {
 }
 
 function verifyCachedApk(file, metadata, expected, tools) {
-  if (!metadata || !expected || !expected.abi || !expected.fingerprint || !expected.buildInputs ||
+  if (!metadata || !expected || !expected.abi || !expected.fingerprint ||
       !/^[0-9a-f]{64}$/.test(expected.certSha256 || '') || metadata.variant !== 'android-validation' ||
       metadata.packageName !== VALIDATION_PACKAGE || expected.packageName !== VALIDATION_PACKAGE ||
       metadata.abi !== expected.abi || metadata.fingerprint !== expected.fingerprint ||
-      metadata.buildInputs !== expected.buildInputs || metadata.certSha256 !== expected.certSha256 ||
+      metadata.certSha256 !== expected.certSha256 ||
       !/^[0-9a-f]{40}$/.test(metadata.revision || '') || !/^[0-9a-f]{64}$/.test(metadata.sha256 || '') ||
       !/^[0-9a-f]{40}$/.test(metadata.sourceTree || '')) {
     throw new Error('Cached APK metadata does not match the requested validation build.');
@@ -66,11 +66,10 @@ function verifyCachedApk(file, metadata, expected, tools) {
 
 function cacheDirectory(root, expected) {
   if (!['x86_64', 'arm64-v8a'].includes(expected.abi) ||
-      !/^[0-9a-f]{32,128}$/.test(expected.fingerprint || '') ||
-      !/^[0-9a-f]{64}$/.test(expected.buildInputs || '')) {
+      !/^[0-9a-f]{32,128}$/.test(expected.fingerprint || '')) {
     throw new Error('Invalid validation cache identity.');
   }
-  return path.join(root, 'android-validation', expected.abi, expected.fingerprint, expected.buildInputs);
+  return path.join(root, 'android-validation', expected.abi, expected.fingerprint);
 }
 
 function ensureCacheDirectory(root, expected) {
@@ -109,7 +108,6 @@ function publishCachedApk(file, root, expected, { revision, sourceTree, tools } 
     packageName: VALIDATION_PACKAGE,
     abi: expected.abi,
     fingerprint: expected.fingerprint,
-    buildInputs: expected.buildInputs,
     certSha256: expected.certSha256,
     sha256: identity.sha256,
     revision,

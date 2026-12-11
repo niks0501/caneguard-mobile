@@ -18,7 +18,8 @@ const {
 const { MOBILE_SCENARIO, REFERENCE_TIME, REPORT_IDS } = require('../validation/stub-api/mobile-scenario');
 const { acquireDeviceLane } = require('./validation-device-lane');
 const { requireUnclaimedEmulator } = require('./validation-device-claims');
-const { buildValidationApk, nativeBuildInputs, signerDigest } = require('./validation-build');
+const { buildValidationApk, signerDigest, templateSignerDigest } = require('./validation-build');
+const { downloadValidationApk } = require('./validation-apk-download');
 const { inspectApk, listVerifiedApks, projectCacheRoot } = require('./validation-apk-cache');
 const { VALIDATION_API, PAIRED_API, VALIDATION_PACKAGE: APP_PACKAGE } = require('./android-validation-identity');
 const { ownedDriverCloseArgs, scopedRequest, startRunDriver, requestRunDriver } = require('./validation-run-driver');
@@ -185,18 +186,6 @@ function buildValidationEnv({ apiBaseUrl, today, baseEnv = process.env, paired =
   };
 }
 
-function pairedCacheRoot(baseEnv = process.env) {
-  const temporary = baseEnv.TMPDIR;
-  const cache = baseEnv.CANEGUARD_PAIRED_CACHE;
-  if (!temporary || !cache || !path.isAbsolute(temporary) || !path.isAbsolute(cache)) throw new Error('Paired validation requires an absolute temporary cache.');
-  const root = fs.realpathSync(temporary);
-  const stat = fs.lstatSync(cache);
-  if (!stat.isDirectory() || (stat.mode & 0o077)) throw new Error('The paired validation cache must be a private directory, not a link.');
-  const resolved = fs.realpathSync(cache);
-  if (!resolved.startsWith(root + path.sep)) throw new Error('Paired validation cache must be inside the temporary directory.');
-  return resolved;
-}
-
 async function requireFreeLoopbackPort(port) {
   await new Promise((resolve, reject) => {
     const server = net.createServer();
@@ -206,18 +195,6 @@ async function requireFreeLoopbackPort(port) {
 }
 
 const PAIRED_PORTS = [8089, 4179];
-
-// A paired build uses its own temporary signer under the shared validation package name,
-// so installing it on a shared emulator would block the normal validation APK there.
-function requireDisposablePairedTarget(serial, baseEnv = process.env) {
-  if (baseEnv.CANEGUARD_PAIRED_DISPOSABLE_SERIAL !== serial) {
-    throw new LiveUpError(
-      'PAIRED_TARGET_SHARED',
-      'A paired install needs a task-owned disposable emulator, and ' + serial + ' is not confirmed as one.',
-      'Set CANEGUARD_PAIRED_DISPOSABLE_SERIAL=' + serial + ' only when this task owns that emulator and may replace its validation package signer.',
-    );
-  }
-}
 
 async function requirePortsReleased(ports, { attempts = 25, delayMs = 200 } = {}) {
   for (const port of ports) {
@@ -487,25 +464,6 @@ function reverseMappings(run, serial) {
     .map(([device, local, remote]) => ({ device, local, remote }));
 }
 
-function verifyReverses(run, serial, ports, owned, beforeCreate) {
-  const before = reverseMappings(run, serial);
-  for (const port of ports) {
-    const socket = 'tcp:' + port;
-    if (before.some((mapping) => mapping.local === socket)) {
-      throw new LiveUpError('REVERSE_BUSY', 'The emulator already has a mapping for ' + socket + '.', 'Coordinate the existing mapping with its owner.');
-    }
-    beforeCreate(socket);
-    const result = run(ADB, ['-s', serial, 'reverse', '--no-rebind', socket, socket]);
-    if (!result.ok) throw new LiveUpError('REVERSE_FAILED', 'Could not create the owned mapping for ' + socket + '.', 'Inspect the selected emulator mappings.');
-    owned.push(socket);
-  }
-  const after = reverseMappings(run, serial);
-  if (owned.some((socket) => !after.some((mapping) => mapping.local === socket && mapping.remote === socket))) {
-    throw new LiveUpError('REVERSE_MISSING', 'An owned emulator mapping did not match its requested port.', 'Inspect the selected emulator mappings.');
-  }
-  return after;
-}
-
 function removeOwnedReverses(run, serial, owned) {
   if (!serial || !owned.length) return [];
   const current = reverseMappings(run, serial);
@@ -723,7 +681,7 @@ async function up(argv, deps = {}) {
     fs.mkdirSync(sharedRoot, { recursive: true, mode: 0o700 });
     const sharedStat = fs.lstatSync(sharedRoot);
     if (!sharedStat.isDirectory() || (sharedStat.mode & 0o077)) throw new Error('The shared validation cache must be a private directory.');
-    const cacheRoot = paired ? pairedCacheRoot() : sharedRoot;
+    const cacheRoot = sharedRoot;
     const cacheStat = fs.lstatSync(cacheRoot);
     if (!cacheStat.isDirectory() || (cacheStat.mode & 0o077)) throw new Error('The shared validation cache must be a private directory.');
     journal = path.join(sharedRoot, 'device-cleanup.json');
@@ -830,10 +788,14 @@ async function up(argv, deps = {}) {
     if (emulatorStartedAt) manifest.timingsMs.snapshotBoot = Number(process.hrtime.bigint() - emulatorStartedAt) / 1e6;
     finishPhase('device');
     // 2. Verify the validation signer and cache before selecting an APK.
-    const { fingerprint, decision } = planValidationClient({ run, serial: device.serial, paired, cacheRoot, checkInterrupted });
+    const { fingerprint, decision } = await planValidationClient({ run, serial: device.serial, paired, cacheRoot, checkInterrupted, signal: controller.signal });
     manifest.fingerprint = fingerprint;
     manifest.devClient = { action: decision.action, reason: decision.reason, apkSha: decision.apk?.sha ?? null };
-    if (decision.action === 'install-cached') {
+    if (decision.action === 'replace-legacy') {
+      const remove = run(ADB, ['-s', device.serial, 'uninstall', '--user', 'current', APP_PACKAGE], { timeoutMs: TIMEOUT_MS.install });
+      if (!remove.ok || !/^Success\s*$/m.test(remove.stdout)) throw new Error('Could not replace the verified legacy validation package.');
+    }
+    if (decision.action === 'install-cached' || decision.action === 'replace-legacy') {
       const install = run(ADB, ['-s', device.serial, 'install', '-r', decision.apk.file], { timeoutMs: TIMEOUT_MS.install });
       if (!install.ok) {
         throw new LiveUpError('INSTALL_FAILED', 'Installing the verified validation APK failed: ' + install.stderr.trim().slice(0, 200), 'Inspect the validation package and signer; do not uninstall the ordinary app.');
@@ -1050,44 +1012,48 @@ async function ad(args) {
 
 /**
  * Chooses the validation client for the effective environment: computes the fingerprint,
- * checks the installed APK against the mode's signer, and picks reuse, install or build.
+ * checks the installed APK against the template signer, and downloads a verified cache miss.
  */
-function planValidationClient({ run, serial, paired, cacheRoot, baseEnv = process.env, checkInterrupted = () => {}, deps = {} }) {
+async function planValidationClient({ run, serial, paired, cacheRoot, baseEnv = process.env, checkInterrupted = () => {}, signal, deps = {} }) {
   const env = validationEnvForMode(paired, baseEnv);
-  const signer = deps.signerDigest ?? signerDigest;
-  const listApks = deps.listVerifiedApks ?? listVerifiedApks;
-  const buildInputs = deps.nativeBuildInputs ?? nativeBuildInputs;
   const fingerprint = generateFingerprint(run, env);
-  const signerHome = path.join(cacheRoot, 'validation-debug-home');
-  const keystore = path.join(signerHome, '.android', 'debug.keystore');
+  const certSha256 = (deps.templateSignerDigest ?? templateSignerDigest)(REPO_ROOT, run, env);
   const installed = installedApkIdentity(run, serial);
-  let cached = [];
-  if (fs.existsSync(keystore)) {
-    for (const component of [cacheRoot, signerHome, path.dirname(keystore)]) {
-      if (!fs.lstatSync(component).isDirectory()) throw new Error('The validation signer path must contain only directories.');
+  let legacy = false;
+  if (installed) {
+    if (installed.packageName !== APP_PACKAGE || installed.abis.length !== 1 || installed.abis[0] !== 'x86_64' || !installed.debuggable || !installed.updatesDisabled) {
+      throw new LiveUpError('INSTALLED_IDENTITY_MISMATCH', 'The installed validation APK has an unexpected identity.', 'Coordinate the existing validation app with its owner.');
     }
-    if (!fs.lstatSync(keystore).isFile()) throw new Error('The validation signer must be a regular file.');
-    const certSha256 = signer(run, keystore, { ...env, HOME: signerHome, LC_ALL: 'C' });
-    if (installed && (installed.packageName !== APP_PACKAGE || installed.certSha256 !== certSha256 ||
-        installed.abis.length !== 1 || installed.abis[0] !== 'x86_64' || !installed.debuggable || !installed.updatesDisabled)) {
-      throw new LiveUpError('INSTALLED_IDENTITY_MISMATCH', 'The installed validation APK has an unexpected package, signer or ABI.', 'Coordinate the existing validation app with its owner; do not uninstall it.');
+    if (installed.certSha256 !== certSha256) {
+      const home = path.join(cacheRoot, 'validation-debug-home');
+      const keystore = path.join(home, '.android', 'debug.keystore');
+      try {
+        for (const dir of [cacheRoot, home, path.dirname(keystore)]) {
+          const stat = fs.lstatSync(dir);
+          if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o077)) throw new Error('Invalid legacy signer path.');
+        }
+        const stat = fs.lstatSync(keystore);
+        if (!stat.isFile() || stat.uid !== process.getuid() || (stat.mode & 0o077)) throw new Error('Invalid legacy signer.');
+        legacy = (deps.signerDigest ?? signerDigest)(run, keystore, { ...env, HOME: home, LC_ALL: 'C' }) === installed.certSha256;
+      } catch { legacy = false; }
+      if (!legacy) throw new LiveUpError('INSTALLED_IDENTITY_MISMATCH', 'The installed validation APK does not match a verified legacy signer.', 'Coordinate the existing validation app with its owner.');
     }
-    cached = listApks(cacheRoot, {
-      packageName: APP_PACKAGE,
-      abi: 'x86_64',
-      fingerprint,
-      buildInputs: buildInputs(REPO_ROOT, 'x86_64'),
-      certSha256,
-    });
-  } else if (installed) {
-    throw new LiveUpError('SIGNER_UNAVAILABLE', 'The installed validation APK cannot be matched to the shared validation signer.', 'Coordinate the existing validation app with its owner; do not uninstall it.');
+  }
+  const expected = { packageName: APP_PACKAGE, abi: 'x86_64', fingerprint, certSha256 };
+  let cached = (deps.listVerifiedApks ?? listVerifiedApks)(cacheRoot, expected);
+  if (!cached.length) {
+    try {
+      const downloadSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(180000)]) : AbortSignal.timeout(180000);
+      const downloaded = await (deps.downloadValidationApk ?? downloadValidationApk)({ cacheRoot, expected, signal: downloadSignal });
+      cached = [downloaded];
+    } catch (error) {
+      checkInterrupted();
+      throw new LiveUpError('ASSET_UNAVAILABLE', 'The matching verified validation APK is unavailable: ' + error.message, 'npm run live:build');
+    }
   }
   checkInterrupted();
   const decision = decideClientAction({ cached, installedSha: installed?.sha256 ?? null });
-  if (decision.action === 'install-cached' && paired) requireDisposablePairedTarget(serial, baseEnv);
-  if (decision.action === 'build') {
-    throw new LiveUpError('NATIVE_DELTA', decision.reason + '. Fingerprint ' + fingerprint + '.', 'npm run live:build' + (paired ? ' -- --paired' : ''));
-  }
+  if (legacy) decision.action = 'replace-legacy';
   return { fingerprint, installed, decision };
 }
 
@@ -1099,7 +1065,7 @@ function build(paired = false, deps = {}) {
     const env = validationEnvForMode(paired, deps.env);
     const result = (deps.buildApk ?? buildValidationApk)({
       root: REPO_ROOT,
-      cacheRoot: paired ? pairedCacheRoot(deps.env) : deps.cacheRoot ?? projectCacheRoot(REPO_ROOT),
+      cacheRoot: deps.cacheRoot ?? projectCacheRoot(REPO_ROOT),
       env,
       run,
       fingerprintFor: (cwd) => generateFingerprint(run, env, cwd),
@@ -1131,7 +1097,7 @@ async function main(argv = process.argv.slice(2)) {
   }
   if (command === 'build') {
     const paired = rest.includes('--paired');
-    const cacheRoot = paired ? pairedCacheRoot() : projectCacheRoot(REPO_ROOT);
+    const cacheRoot = projectCacheRoot(REPO_ROOT);
     fs.mkdirSync(cacheRoot, { recursive: true, mode: 0o700 });
     if (!fs.lstatSync(cacheRoot).isDirectory()) throw new Error('The validation cache root must not be a link.');
     const buildLock = path.join(cacheRoot, 'validation-build.lock');
@@ -1170,14 +1136,13 @@ module.exports = {
   describeDeviceSelectionFailure,
   evidencePaths,
   formatCommand,
+  generateFingerprint,
   installedApkIdentity,
   launchValidation,
   main,
   build,
   cleanupJournalEntry,
-  pairedCacheRoot,
   planValidationClient,
-  requireDisposablePairedTarget,
   requirePortsReleased,
   recordDriverError,
   parseAdbDevices,

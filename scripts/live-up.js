@@ -457,16 +457,25 @@ function installedApkIdentity(run, serial) {
   return { sha256: parsed[1] };
 }
 
+function firstScreenFromSnapshot(text) {
+  const screens = new Set(['welcome.screen', 'auth.login-screen', 'home.screen']);
+  let root;
+  try { root = JSON.parse(text); } catch { return null; }
+  function find(value) {
+    if (!value || typeof value !== 'object') return null;
+    for (const key of ['identifier', 'resourceId', 'testID']) if (screens.has(value[key])) return value[key];
+    for (const child of Object.values(value)) { const found = find(child); if (found) return found; }
+    return null;
+  }
+  return find(root);
+}
+
 async function waitForFirstScreen(run, binding, interrupted) {
   const pinned = ['--platform', 'android', '--serial', binding.serial, '--session', binding.session, '--state-dir', binding.stateDir];
   return waitFor(async () => {
-    for (const screen of ['welcome.screen', 'auth.login-screen', 'home.screen']) {
-      const result = await run(DRIVER, ['wait', 'id=' + screen, '8000', ...pinned], { timeoutMs: 12000, env: binding.env });
-      if (result.ok) return screen;
-      if (interrupted()) return null;
-    }
-    return null;
-  }, { timeoutMs: TIMEOUT_MS.driver, intervalMs: 250, interrupted });
+    const result = await run(DRIVER, ['snapshot', '--json', ...pinned], { timeoutMs: 15000, env: binding.env });
+    return result.ok ? firstScreenFromSnapshot(result.stdout) : null;
+  }, { timeoutMs: 180000, intervalMs: 250, interrupted });
 }
 
 async function launchValidationAsync(run, serial, { url, restart }) {
@@ -625,7 +634,7 @@ async function up(argv, deps = {}) {
       try {
         if (!lane.held()) throw new Error('The validation lane was lost.');
         stub?.setOffline(false);
-        setConnectivity(run, serial, manifest.connectivity);
+        await setConnectivity(run, serial, manifest.connectivity);
         delete manifest.connectivity;
         checkpoint();
       } catch {
@@ -671,7 +680,7 @@ async function up(argv, deps = {}) {
           emulatorOwner.stdin.end();
           let timer;
           try {
-            await Promise.race([exited, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Emulator did not stop.')), 60000); })]);
+            await Promise.race([exited, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Emulator did not stop.')), 90000); })]);
           } finally { clearTimeout(timer); }
         }
       } catch {
@@ -773,7 +782,7 @@ async function up(argv, deps = {}) {
         emulatorOwner = spawn(process.execPath, [path.join(REPO_ROOT, 'scripts', 'validation-owned-command.js'), 'emulator',
           '-avd', avdName, '-port', '5554', '-no-window', '-no-audio', '-no-boot-anim',
           ...(avdName === DEFAULT_AVD ? ['-read-only', '-no-snapshot-save'] : [])], {
-          stdio: ['pipe', out, out],
+          stdio: ['pipe', out, out], env: { ...process.env, ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL: '60' },
         });
       } finally { fs.closeSync(out); }
       const ready = await waitFor(() => {
@@ -982,20 +991,21 @@ async function up(argv, deps = {}) {
           manifest.connectivity = snapshotConnectivity(run, serial);
           checkpoint();
           try {
-            setConnectivity(run, serial, { airplane: true, wifi: false, data: false });
+            await setConnectivity(run, serial, { airplane: true, wifi: false, data: false });
             stub.setOffline(true);
             if (await probeStub(serial)) throw new Error('The emulator can still reach the offline stub.');
           } catch (error) {
             stub.setOffline(false);
-            try { setConnectivity(run, serial, manifest.connectivity); delete manifest.connectivity; checkpoint(); } catch { checkpoint(); }
+            try { await setConnectivity(run, serial, manifest.connectivity); delete manifest.connectivity; checkpoint(); } catch { checkpoint(); }
             throw error;
           }
           return { code: 0, stdout: 'The emulator cannot reach the isolated stub.\n' };
         }
         if (!manifest.connectivity) throw new Error('No offline check is active.');
         stub.setOffline(false);
-        setConnectivity(run, serial, manifest.connectivity);
-        if (!await waitFor(() => probeStub(serial), { timeoutMs: 30000, intervalMs: 500, interrupted: () => interrupted })) {
+        const reconnectDeadline = Date.now() + 30000;
+        await setConnectivity(run, serial, manifest.connectivity, { timeoutMs: Math.max(0, reconnectDeadline - Date.now()) });
+        if (!await waitFor(() => probeStub(serial), { timeoutMs: Math.max(0, reconnectDeadline - Date.now()), intervalMs: 500, interrupted: () => interrupted })) {
           throw new Error('The emulator cannot reach the restored stub.');
         }
         delete manifest.connectivity;
@@ -1209,6 +1219,7 @@ module.exports = {
   launchValidationAsync,
   makeAsyncRunner,
   waitForFirstScreen,
+  firstScreenFromSnapshot,
   main,
   build,
   cleanupJournalEntry,

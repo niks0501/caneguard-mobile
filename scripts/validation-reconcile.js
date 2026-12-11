@@ -66,7 +66,7 @@ async function reconcileDeadOwner({ journalPath, evidenceRoot, worktree, run, re
     if (!validAvdName(expectedAvd)) throw new Error('The recorded validation AVD name is invalid.');
     const avd = run('adb', ['-s', journal.serial, 'emu', 'avd', 'name']);
     if (!avd.ok || avd.stdout.trim().split(/\r?\n/)[0] !== expectedAvd) throw new Error('The borrowed validation emulator is unavailable for restoration.');
-    if (journal.connectivity) setConnectivity(run, journal.serial, journal.connectivity);
+    if (journal.connectivity) await setConnectivity(run, journal.serial, journal.connectivity);
     if (journal.photo) removePhoto(run, journal.serial, journal.photo, journal.session);
   }
   const released = await waitFor(async () => {

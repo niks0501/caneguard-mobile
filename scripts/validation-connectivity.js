@@ -19,7 +19,7 @@ function snapshotConnectivity(run, serial) {
   return state;
 }
 
-function setConnectivity(run, serial, state) {
+async function setConnectivity(run, serial, state, { timeoutMs = 30000 } = {}) {
   if (!state || ['airplane', 'wifi', 'data'].some((key) => typeof state[key] !== 'boolean')) throw new Error('Invalid saved connectivity state.');
   const commands = [
     ['cmd', 'connectivity', 'airplane-mode', state.airplane ? 'enable' : 'disable'],
@@ -29,8 +29,14 @@ function setConnectivity(run, serial, state) {
   for (const args of commands) {
     if (!run(ADB, ['-s', serial, 'shell', ...args]).ok) throw new Error('Could not apply the emulator connectivity settings.');
   }
-  const actual = snapshotConnectivity(run, serial);
-  if (['airplane', 'wifi', 'data'].some((key) => actual[key] !== state[key])) throw new Error('The emulator connectivity state did not match the requested settings.');
+  const deadline = Date.now() + timeoutMs;
+  do {
+    const actual = snapshotConnectivity(run, serial);
+    if (['airplane', 'wifi', 'data'].every((key) => actual[key] === state[key])) return;
+    if (Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, Math.min(250, deadline - Date.now())));
+  } while (Date.now() < deadline);
+  throw new Error('The emulator connectivity state did not match the requested settings.');
 }
 
 function probeStub(serial) {

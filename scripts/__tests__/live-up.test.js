@@ -264,10 +264,10 @@ describe('live-up evidence and environment', () => {
   // The captain requires READY to wait for a real app screen, including a previously signed-in session.
   it('accepts the signed-in home screen after rejecting absent earlier screens', async () => {
     const binding = { serial: 'emulator-5554', session: 'validation-session', stateDir: '/run/validation' };
-    const run = jest.fn(async (_command, args) => ({ ok: args.includes('id=home.screen') }));
+    const run = jest.fn(async () => ({ ok: true, stdout: JSON.stringify({ data: { nodes: [{ identifier: 'home.screen' }] } }) }));
     await expect(waitForFirstScreen(run, binding, () => false)).resolves.toBe('home.screen');
-    expect(run.mock.calls.map(([, args]) => args[1])).toEqual(['id=welcome.screen', 'id=auth.login-screen', 'id=home.screen']);
-    expect(run.mock.calls.every(([, args]) => args[2] === '8000')).toBe(true);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0][1].slice(0, 2)).toEqual(['snapshot', '--json']);
   });
 
   it('reloads only the validation package on the pinned Android serial', async () => {

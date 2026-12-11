@@ -21,7 +21,7 @@ function scopedRequest(args, binding, { root, scenario, reportIds, paired = fals
     return { offline: args[1] };
   }
   if (args.length === 2 && args[0] === 'metro' && args[1] === 'reload') {
-    return { restart: true, url: `exp+${VALIDATION_SLUG}://expo-development-client/?url=${encodeURIComponent(binding.metro)}&disableOnboarding=1` };
+    return { restart: true, url: `exp+${VALIDATION_SLUG}://expo-development-client/?url=${encodeURIComponent(binding.metro)}&disableOnboarding=1&disableAutoLaunch=1` };
   }
   if (args.length === 2 && args[0] === 'route' && args[1] === 'storage-debug') {
     return { url: `${VALIDATION_SCHEME}://storage-debug` };

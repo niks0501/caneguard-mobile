@@ -13,18 +13,11 @@ The `akidev-mobile-verification` policy skill owns operating modes, runtime fres
 
 ## Android emulator preflight
 
-For React Native + Expo Android verification in WSL2, the developer starts and manages the Windows-hosted Android Studio emulator before development.
-That emulator is the default Android verification device for agents running in WSL2.
-Use the existing localhost ADB connection from WSL2 instead of creating a new connection.
-
-This skill remains behind explicit user intent for device, runtime, or E2E work.
-Before any Android device or E2E operation, run `adb devices -l` and discover the ready device at runtime from its output.
-Prefer the emulator over a physical device, and retain its current serial or device ID for the operation.
-If no usable emulator is listed, report a verification blocker and stop.
-Do not launch, recreate, wipe, reconfigure, or repair an AVD.
-Do not reconfigure or repair ADB networking.
-Do not set `ADB_SERVER_SOCKET`, start a second ADB server, or run `adb kill-server` in the healthy-connection path.
-Use a physical device only when the task explicitly requires physical-device behavior.
+After explicit device intent and exclusive lane assignment, follow `docs/qa/live-validation.md`.
+Use `npm run live:up` and `npm run live:ad` for isolated validation; the supervisor starts the local AVD on demand and stops only what it started.
+It uses `10.0.2.2` for Metro and the selected test API, without creating ADB reverse mappings.
+Foreign claims and ambiguous ownership block the run.
+Never wipe or repair the emulator, reconfigure ADB, or fall back to a physical phone.
 
 ## Project interface
 

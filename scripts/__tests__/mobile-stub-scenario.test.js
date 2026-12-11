@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { startStubServer } = require('../../validation/stub-api/server');
-const { FAKE_FARMER_TOKEN, FAKE_TOKEN } = require('../../validation/stub-api/fixtures');
+const { FAKE_ACCOUNT, FAKE_FARMER_ACCOUNT, FAKE_FARMER_TOKEN, FAKE_PASSWORD, FAKE_TOKEN } = require('../../validation/stub-api/fixtures');
 const { MOBILE_SCENARIO, REFERENCE_TIME, REPORT_IDS } = require('../../validation/stub-api/mobile-scenario');
 
 const REPORTER = { Authorization: `Bearer ${FAKE_TOKEN}` };
@@ -23,6 +23,38 @@ describe('approved local Android reconnect scenario', () => {
     } finally {
       await stub.close();
     }
+  });
+
+  it('cuts and restores the owned mobile stub HTTP path for the approved offline check', async () => {
+    const stub = await startStubServer({ port: 0, scenario: MOBILE_SCENARIO });
+    try {
+      const health = `${stub.baseUrl}/__validation__/health`;
+      expect((await fetch(health)).status).toBe(200);
+      stub.setOffline(true);
+      await expect(fetch(health)).rejects.toThrow();
+      stub.setOffline(false);
+      expect((await fetch(health)).status).toBe(200);
+    } finally { await stub.close(); }
+  });
+
+  it('allows the approved fake farmer and staff to sign in without granting farmer report access', async () => {
+    const stub = await startStubServer({ port: 0, scenario: MOBILE_SCENARIO });
+    try {
+      for (const account of [FAKE_FARMER_ACCOUNT, FAKE_ACCOUNT]) {
+        const response = await fetch(`${stub.baseUrl}/api/v1/mobile/auth/login`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: account.email, password: FAKE_PASSWORD }),
+        });
+        expect(response.status).toBe(200);
+        const session = await response.json();
+        expect(session.user).toEqual(account);
+        const logout = await fetch(`${stub.baseUrl}/api/v1/mobile/auth/logout`, {
+          method: 'DELETE', headers: { Authorization: `Bearer ${session.token}` },
+        });
+        expect(logout.status).toBe(200);
+      }
+      expect((await fetch(`${stub.baseUrl}/api/v3/mobile/reports/statuses`, { headers: { Authorization: `Bearer ${FAKE_FARMER_TOKEN}` } })).status).toBe(403);
+    } finally { await stub.close(); }
   });
 
   it('records one stable receipt per seeded report and rejects unexpected uploads', async () => {

@@ -22,28 +22,17 @@ The `akidev-mobile-verification` skill owns the evidence-driven policy, failure 
 The `akidev-e2e-verification` skill owns the project command interface and the deterministic PASS/FAIL gate.
 This router owns only capability choice and the one-device boundary.
 
-## WSL2 Android emulator preflight
+## Android validation preflight
 
-For React Native + Expo Android verification in WSL2, the developer starts and manages the Windows-hosted Android Studio emulator before development.
-That emulator is the default Android verification device for agents running in WSL2.
-Use the existing localhost ADB connection from WSL2 when it is healthy.
-
-Only after the user explicitly requests device, runtime, or E2E work, and before any Android device or E2E operation:
-
-1. Run `adb devices -l`.
-2. Discover a ready device from that output at runtime rather than assuming a serial or device ID.
-3. Prefer the ready emulator over a physical device.
-4. Keep the selected runtime device identity for the rest of the operation.
-
-If the emulator is missing, report a verification blocker.
-Do not launch, recreate, wipe, reconfigure, or repair an AVD to recover it.
-Do not reconfigure or repair ADB networking to recover it.
-Do not set `ADB_SERVER_SOCKET`, start a second ADB server, or run `adb kill-server` when the existing localhost connection is healthy.
-Do not fall back to a physical device unless the task explicitly requires physical-device behavior.
+After explicit device intent and exclusive lane assignment, use `npm run live:up` and the scoped `npm run live:ad` commands in `docs/qa/live-validation.md`.
+The harness starts the local validation AVD on demand and stops only an emulator it started.
+The app uses `10.0.2.2` for Metro and the selected test API, without new ADB reverse mappings.
+Do not wipe, recreate, or repair an AVD, reconfigure ADB networking, stop another owner's emulator, or fall back to a physical phone.
+A foreign live claim or ambiguous owner blocks the run.
 
 ## One-device owner
 
-The shared Windows-hosted emulator is mutable shared state.
+The Android emulator is mutable shared state.
 Only one agent or worktree may control a physical device or emulator at a time.
 Serialize `agent-device` sessions, device-oriented ADB, and MCP sessions through the designated verification lane.
 `agent-device` device claims block a second `open` while a foreign live claim exists; named sessions are for intentional sharing only.

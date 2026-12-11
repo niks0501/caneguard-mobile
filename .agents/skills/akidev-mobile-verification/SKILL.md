@@ -1,6 +1,6 @@
 ---
 name: akidev-mobile-verification
-description: Mobile verification policy for agent-device projects; explicit-intent gate, device ownership, WSL2 emulator contract, native-runtime freshness, two operating modes, failure classification, and evidence boundaries.
+description: Mobile verification policy for agent-device projects; explicit-intent gate, device ownership, local emulator contract, native-runtime freshness, two operating modes, failure classification, and evidence boundaries.
 ---
 
 <!-- Managed by AkiDev integration: akidev-mobile-verification -->
@@ -20,11 +20,11 @@ Use exactly one of two modes for device work, and say which one you are in.
 
 Work like a human tester against the current device state:
 
-1. Open a session and inspect the current UI with `agent-device open` and `agent-device snapshot -i`.
+1. Start the isolated session with `npm run live:up` and inspect it with `npm run live:ad -- snapshot -i`.
 2. Act on the current UI with the smallest command that answers the question (`press`, `click`, `fill`, `scroll`, `back`), using `--settle` where supported.
 3. Re-inspect from the printed diff after each action before deciding the next step.
 4. Diagnose unexpected states in place; recover only when it is safe, and continue from the existing session instead of restarting the whole journey.
-5. Close the session when done.
+5. Stop the supervisor when done so it closes the owned session and resources.
 
 Interactive evidence supports diagnosis and exploration.
 A fixed interactive pass is not regression acceptance; promoting a verified journey into a `.ad` script is how it becomes coverage.
@@ -32,7 +32,7 @@ A fixed interactive pass is not regression acceptance; promoting a verified jour
 ### Mode B - established regression/E2E coverage (deterministic)
 
 Checked-in `.ad` scripts under the project flow directory are the regression suite.
-Run a focused script with `agent-device replay <script>` and the suite through the project npm actions.
+For the isolated validation session, use its scoped replays through `npm run live:ad`; other established flows use the project npm actions.
 Scripts contain explicit verification steps so genuine regressions fail instead of being silently worked around.
 A replay failure returns a structured divergence report (step, file, line, post-failure snapshot digest, ranked selector suggestions).
 Use the guarded resume (`replay --from <step> --plan-digest <digest>`) only when the plan is unchanged and the repaired state is understood; there are exactly zero blind full-flow retries.
@@ -43,31 +43,18 @@ Device, runtime, and E2E capabilities are explicit-user-intent only.
 Task difficulty alone never activates them.
 `akidev-mobile-runtime`, `akidev-e2e-verification`, this skill, the `agent-device` CLI and MCP, and device-oriented ADB all sit behind that gate.
 Only one agent or worktree may actively control a physical device or emulator at a time.
-The shared Windows-hosted emulator is mutable state, so route active device work through the designated serialized verification lane.
+The Android emulator is mutable state, so route active device work through the designated serialized verification lane.
 `agent-device` device claims add tool-level enforcement: a foreign live claim blocks `open`, and ambiguous multi-device matches fail instead of guessing.
 
-## WSL2 Android emulator preflight
+## Android emulator preflight
 
-For React Native + Expo Android verification from WSL2, the developer starts and manages the Windows-hosted Android Studio emulator before development.
-That emulator is the default Android verification device for agents running in WSL2.
-Use the existing localhost ADB connection from WSL2 rather than changing host or ADB networking.
-
-After explicit user intent is established and before any Android device or E2E operation, run:
-
-```bash
-adb devices -l
-```
-
-Discover a ready device from the current output at runtime.
-Prefer the ready emulator over a physical device, and keep its current serial or device identity for the operation.
-If no usable emulator is listed, report a verification blocker and stop.
-Do not launch, recreate, wipe, reconfigure, or repair an AVD to recover it.
-Do not reconfigure or repair ADB networking to recover it.
-Do not set `ADB_SERVER_SOCKET`, start a second ADB server, or run `adb kill-server` in the healthy-connection path.
-Use a physical device only when the task explicitly requires physical-device behavior.
-
-All Agent Device Android transport is mediated by the `adb` client from `PATH` talking to the ADB server that owns the device, so the WSL2-to-Windows path is the same one `adb` and previous device tooling already used.
-On first helper-backed use, `agent-device` installs its bundled snapshot-helper and test-IME helper apps over that path; treat a one-time helper install as expected device-state mutation, not a regression.
+After explicit device intent and exclusive lane assignment, follow `docs/qa/live-validation.md`.
+Run `npm run live:up`, then use `npm run live:ad` for the supervisor's bound session.
+The harness can boot the local validation AVD and stops only the emulator it started.
+It uses the host alias `10.0.2.2` for Metro and the selected test API, not ADB reverse mappings.
+Foreign claims and ambiguous ownership block the run.
+Do not wipe, recreate, or repair an AVD, reconfigure ADB networking, stop another owner's emulator, or use a physical device as a fallback.
+Agent Device may install its bundled snapshot and test-IME helpers on first use; record this as device-state mutation.
 
 ## Verification order
 

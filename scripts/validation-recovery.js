@@ -16,7 +16,9 @@ function recoveryIdentity(journal, record, worktree, evidenceRoot) {
   if (!/^validation-[0-9a-f-]{36}$/.test(journal.session || '') || !/^emulator-\d+$/.test(journal.serial || '') ||
       record.session !== journal.session || record.device?.serial !== journal.serial || record.worktree !== worktree ||
       typeof record.stateDir !== 'string' || ![path.join(evidenceRoot, journal.session), path.join(privateStateRoot(worktree), journal.session)].includes(record.stateDir) ||
-      !Number.isInteger(record.supervisorPid) || !/^\d+$/.test(record.supervisorStart || '')) {
+      !Number.isInteger(record.supervisorPid) || !/^\d+$/.test(record.supervisorStart || '') ||
+      (journal.ownedEmulator !== undefined && record.ownedEmulator !== journal.ownedEmulator) ||
+      (journal.avdName !== undefined && record.avdName !== journal.avdName)) {
     throw new Error('The cleanup journal does not match this worktree and its run evidence.');
   }
 }
@@ -98,14 +100,23 @@ async function recoverJournal({ journalPath, recordPath, evidenceRoot, worktree,
   const run = (command, args) => { const result = spawnSync(command, args, { encoding: 'utf8', timeout: 30000 }); return { ok: result.status === 0, stdout: result.stdout }; };
   requireUnclaimedEmulator(run, journal.serial);
   const devices = checked('adb', ['devices']);
-  if (devices.split('\n').some((line) => line.trim().startsWith(journal.serial + '\t'))) throw new Error('The recorded emulator is still listed.');
+  const borrowed = journal.ownedEmulator === false;
+  const emulatorListed = devices.split('\n').some((line) => line.trim().startsWith(journal.serial + '\t'));
+  if (!borrowed && emulatorListed) throw new Error('The recorded emulator is still listed.');
+  if (borrowed && emulatorListed && journal.pendingCleanup) {
+    if (journal.pendingCleanup.serial !== journal.serial || !Array.isArray(journal.pendingCleanup.mappings)) throw new Error('The previous mapping record is ambiguous.');
+    const mappings = checked('adb', ['-s', journal.serial, 'reverse', '--list']);
+    if (mappings.split('\n').some((line) => journal.pendingCleanup.mappings.includes(line.trim().split(/\s+/)[1]))) {
+      throw new Error('A previous reverse mapping remains and its current ownership is not proven.');
+    }
+  }
   const port = Number(journal.serial.slice('emulator-'.length));
-  const ports = [port, port + 1, ...recoveryPorts(journal)];
+  const ports = [...(borrowed ? [] : [port, port + 1]), ...recoveryPorts(journal)];
   const listeners = checked('ss', ['-H', '-ltn']);
   if (listeners.split('\n').some((line) => ports.some((p) => new RegExp(`(?:^|\\s)\\S+:${p}\\s`).test(line)))) throw new Error('An emulator or paired runtime port is still listening.');
   for (const p of ports) await requireFreePort(p);
   const proof = path.join(archive, 'proof.json');
-  const proofBody = JSON.stringify({ session: journal.session, serial: journal.serial, processScope: `uid ${uid}`, unreadableSameUserPids: unreadable, checks: ['matching worktree and run record', 'owned private driver state directory without symlinks', 'recorded supervisor absent', 'no same-user process command line or open file names the session or state directory', 'no active or stale claims', 'emulator absent', 'emulator, Metro and the journaled mode\'s fixture ports free'] }, null, 2) + '\n';
+  const proofBody = JSON.stringify({ session: journal.session, serial: journal.serial, processScope: `uid ${uid}`, unreadableSameUserPids: unreadable, checks: ['matching worktree and run record', 'owned private driver state directory without symlinks', 'recorded supervisor absent', 'no same-user process command line or open file names the session or state directory', 'no active or stale claims', borrowed ? 'borrowed emulator left untouched' : 'owned emulator absent', borrowed ? 'Metro and fixture ports free' : 'emulator, Metro and fixture ports free'] }, null, 2) + '\n';
   archiveJournal({ journalPath, archive, stateDir: record.stateDir, session: journal.session, proofBody });
   return { archive, proof };
 }

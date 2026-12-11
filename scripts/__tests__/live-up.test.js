@@ -12,11 +12,11 @@ const {
   evidencePaths,
   formatCommand,
   installedApkIdentity,
-  launchValidation,
+  launchValidationAsync,
+  waitForFirstScreen,
   parseAdbDevices,
   build,
   cleanupJournalEntry,
-  pairedCacheRoot,
   planValidationClient,
   requirePortsReleased,
   recordDriverError,
@@ -89,49 +89,39 @@ describe('live-up paired API origin', () => {
     expect(() => buildValidationEnv({ apiBaseUrl: 'http://10.0.2.2:8089', today: '2026-12-10', baseEnv: {} })).toThrow();
   });
 
-  it('keeps the paired debug signer in a private temporary directory', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'paired-cache-'));
-    const cache = path.join(root, 'cache');
-    fs.mkdirSync(cache, { mode: 0o700 });
-    try {
-      expect(pairedCacheRoot({ TMPDIR: root, CANEGUARD_PAIRED_CACHE: cache })).toBe(fs.realpathSync(cache));
-      expect(() => pairedCacheRoot({ TMPDIR: cache, CANEGUARD_PAIRED_CACHE: root })).toThrow(/inside the temporary directory/);
-      fs.chmodSync(cache, 0o755);
-      expect(() => pairedCacheRoot({ TMPDIR: root, CANEGUARD_PAIRED_CACHE: cache })).toThrow(/private directory/);
-    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  it('uses the same Metro host alias for stub and paired validation', () => {
+    expect(validationEnvForMode(false, {}).REACT_NATIVE_PACKAGER_HOSTNAME).toBe('10.0.2.2');
+    expect(validationEnvForMode(true, {}).REACT_NATIVE_PACKAGER_HOSTNAME).toBe('10.0.2.2');
   });
 });
 
 // CAW-143 review: the paired build and the paired start must agree on the client they use.
 describe('live-up paired build and start boundary', () => {
-  const crypto = require('node:crypto');
   const serial = 'emulator-5554';
   const fakeRun = (seen) => (command, args, options = {}) => {
     if (command.endsWith('fingerprint')) {
       const env = options.env ?? {};
       seen.push(env);
-      const hash = crypto.createHash('sha1').update(`${env.EXPO_PUBLIC_API_BASE_URL}|${env.CANEGUARD_ANDROID_PAIRED_VALIDATION ?? ''}`).digest('hex');
-      return { ok: true, stdout: JSON.stringify({ hash }), stderr: '' };
+      return { ok: true, stdout: JSON.stringify({ hash: 'a'.repeat(40) }), stderr: '' };
     }
     if (args.includes('path')) return { ok: false, stdout: '', stderr: 'Error: package com.niks0501.caneguard.validation not found' };
     return { ok: true, stdout: '', stderr: '' };
   };
-  const withCache = (body) => {
+  const withCache = async (body) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'paired-boundary-'));
     const cache = path.join(root, 'cache');
-    fs.mkdirSync(path.join(cache, 'validation-debug-home', '.android'), { recursive: true, mode: 0o700 });
-    fs.chmodSync(cache, 0o700);
-    fs.writeFileSync(path.join(cache, 'validation-debug-home', '.android', 'debug.keystore'), 'stand-in keystore');
-    try { return body(root, cache); } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    fs.mkdirSync(cache, { mode: 0o700 });
+    try { return await body(root, cache); } finally { fs.rmSync(root, { recursive: true, force: true }); }
   };
 
-  it('starts from the APK the paired build cached, and installs it only on a confirmed disposable emulator', () => withCache((root, cache) => {
+  it('uses the same verified cached APK for the paired build and start', () => withCache(async (root, cache) => {
     const built = [];
     const buildSeen = [];
     const startSeen = [];
     const baseEnv = { TMPDIR: root, CANEGUARD_PAIRED_CACHE: cache, PATH: process.env.PATH };
     expect(build(true, {
       env: baseEnv,
+      cacheRoot: cache,
       revision: { sha: 'a'.repeat(40), short: 'aaaaaaaaaaaa', branch: 'test', dirty: false },
       evidenceRoot: path.join(root, 'evidence'),
       run: fakeRun(buildSeen),
@@ -145,29 +135,35 @@ describe('live-up paired build and start boundary', () => {
     expect(built[0]).toMatchObject({ cacheRoot: fs.realpathSync(cache), api: 'http://10.0.2.2:8089' });
 
     const deps = {
-      signerDigest: () => 'cert',
-      nativeBuildInputs: () => [],
+      templateSignerDigest: () => 'cert',
       listVerifiedApks: (cacheRoot, expected) => (cacheRoot === built[0].cacheRoot && expected.fingerprint === built[0].fingerprint
         ? [{ file: '/cache/app.apk', sha: 'apk-sha', mtimeMs: 1 }] : []),
     };
-    const disposable = { ...baseEnv, CANEGUARD_PAIRED_DISPOSABLE_SERIAL: serial };
-    // Startup passes only the mode; the planner derives the environment itself.
-    const plan = planValidationClient({ run: fakeRun(startSeen), serial, paired: true, cacheRoot: built[0].cacheRoot, baseEnv: disposable, deps });
+    const plan = await planValidationClient({ run: fakeRun(startSeen), serial, paired: true, cacheRoot: built[0].cacheRoot, baseEnv, deps });
     expect(plan.fingerprint).toBe(built[0].fingerprint);
     expect(plan.decision).toMatchObject({ action: 'install-cached', apk: { sha: 'apk-sha' } });
     expect(startSeen[0].EXPO_PUBLIC_API_BASE_URL).toBe(buildSeen[0].EXPO_PUBLIC_API_BASE_URL);
     expect(startSeen[0].CANEGUARD_ANDROID_PAIRED_VALIDATION).toBe('1');
 
-    expect(() => planValidationClient({ run: fakeRun([]), serial, paired: true, cacheRoot: built[0].cacheRoot, baseEnv, deps }))
-      .toThrow(/task-owned disposable emulator/);
   }));
 
-  it('names the paired build command when the paired cache holds no matching APK', () => withCache((root, cache) => {
-    let caught;
-    try {
-      planValidationClient({ run: fakeRun([]), serial, paired: true, cacheRoot: cache, baseEnv: {}, deps: { signerDigest: () => 'cert', nativeBuildInputs: () => [], listVerifiedApks: () => [] } });
-    } catch (error) { caught = error; }
-    expect(caught).toMatchObject({ code: 'NATIVE_DELTA', fix: 'npm run live:build -- --paired' });
+  // The captain requires installed bytes to match the locally signer-verified APK before reuse.
+  it('refuses an installed APK whose on-device hash is not in the verified cache', () => withCache(async (_root, cache) => {
+    const apk = '/data/app/~~AhHe51PcN-Re4wRBA-oK_Q==/com.niks0501.caneguard.validation-ub8jSecoOYq1GTxZrIh8QA==/base.apk';
+    const sha = '0934b007808373ceea9d45c59489b0ccae0eae62b0340ba3b44284f1154e19d9';
+    const run = (command, args) => {
+      if (command.endsWith('fingerprint')) return { ok: true, stdout: JSON.stringify({ hash: 'a'.repeat(40) }), stderr: '' };
+      if (args.includes('path')) return { ok: true, stdout: `package:${apk}\n`, stderr: '' };
+      return { ok: true, stdout: `${sha}  ${apk}\n`, stderr: '' };
+    };
+    const deps = { templateSignerDigest: () => 'cert', listVerifiedApks: () => [{ file: '/cache/app.apk', sha: 'different', mtimeMs: 1 }] };
+    await expect(planValidationClient({ run, serial, paired: false, cacheRoot: cache, deps })).rejects.toMatchObject({ code: 'INSTALLED_IDENTITY_MISMATCH' });
+  }));
+
+  it('offers the offline build when no matching release can be downloaded', () => withCache(async (_root, cache) => {
+    await expect(planValidationClient({ run: fakeRun([]), serial, paired: true, cacheRoot: cache, baseEnv: {}, deps: {
+      templateSignerDigest: () => 'cert', listVerifiedApks: () => [], downloadValidationApk: async () => { throw new Error('release missing'); },
+    } })).rejects.toMatchObject({ code: 'ASSET_UNAVAILABLE', fix: 'npm run live:build' });
   }));
 
   it('proves fixture release only when the ports are free', async () => {
@@ -202,8 +198,9 @@ describe('live-up dev client decision', () => {
     expect(decideClientAction({ cached, installedSha: 'old' })).toMatchObject({ action: 'reuse', apk: { sha: 'old' } });
   });
 
-  it('installs the newest cached build when the installed client differs or is absent', () => {
-    expect(decideClientAction({ cached, installedSha: 'other' })).toMatchObject({ action: 'install-cached', apk: { sha: 'new' } });
+  // The captain requires a mismatch to stop instead of replacing another installed APK.
+  it('refuses a mismatched installed client and installs only when absent', () => {
+    expect(decideClientAction({ cached, installedSha: 'other' })).toMatchObject({ action: 'refuse' });
     expect(decideClientAction({ cached, installedSha: null })).toMatchObject({ action: 'install-cached', apk: { sha: 'new' } });
   });
 
@@ -240,6 +237,21 @@ describe('live-up evidence and environment', () => {
     ]);
   });
 
+  // The captain requested on-device hashing, with unreadable and mismatched results refused.
+  it('reads the installed APK hash on the device and rejects invalid hash output', () => {
+    const apk = '/data/app/~~AhHe51PcN-Re4wRBA-oK_Q==/com.niks0501.caneguard.validation-ub8jSecoOYq1GTxZrIh8QA==/base.apk';
+    const sha = '0934b007808373ceea9d45c59489b0ccae0eae62b0340ba3b44284f1154e19d9';
+    const response = (output, ok = true) => jest.fn()
+      .mockReturnValueOnce({ ok: true, stdout: `package:${apk}\n`, stderr: '' })
+      .mockReturnValueOnce({ ok, stdout: output, stderr: '' });
+    const run = response(`${sha}  ${apk}\n`);
+    expect(installedApkIdentity(run, 'emulator-5554')).toEqual({ sha256: sha });
+    expect(run.mock.calls[1][1]).toEqual(['-s', 'emulator-5554', 'shell', 'sha256sum', apk]);
+    expect(() => installedApkIdentity(response('permission denied', false), 'emulator-5554')).toThrow(/verify/);
+    expect(() => installedApkIdentity(response(`${sha}  /data/app/other/base.apk\n`), 'emulator-5554')).toThrow(/verify/);
+    expect(() => installedApkIdentity(response(`not-a-hash  ${apk}\n`), 'emulator-5554')).toThrow(/verify/);
+  });
+
   it('refuses to treat an unavailable device or a contradicted path response as an absent APK', () => {
     const unavailable = () => ({ ok: false, stdout: '', stderr: 'adb: device offline' });
     expect(() => installedApkIdentity(unavailable, 'emulator-5554')).toThrow(/inspect one base APK/);
@@ -249,9 +261,18 @@ describe('live-up evidence and environment', () => {
     expect(() => installedApkIdentity(listed, 'emulator-5554')).toThrow(/inspect one base APK/);
   });
 
-  it('reloads only the validation package on the pinned Android serial', () => {
-    const run = jest.fn(() => ({ ok: true, stdout: 'Status: ok\n', stderr: '' }));
-    launchValidation(run, 'emulator-5554', { url: 'exp+caneguard-mobile-validation://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8081', restart: true });
+  // The captain requires READY to wait for a real app screen, including a previously signed-in session.
+  it('accepts the signed-in home screen after rejecting absent earlier screens', async () => {
+    const binding = { serial: 'emulator-5554', session: 'validation-session', stateDir: '/run/validation' };
+    const run = jest.fn(async () => ({ ok: true, stdout: JSON.stringify({ data: { nodes: [{ identifier: 'home.screen' }] } }) }));
+    await expect(waitForFirstScreen(run, binding, () => false)).resolves.toBe('home.screen');
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0][1].slice(0, 2)).toEqual(['snapshot', '--json']);
+  });
+
+  it('reloads only the validation package on the pinned Android serial', async () => {
+    const run = jest.fn(async () => ({ ok: true, stdout: 'Status: ok\n', stderr: '' }));
+    await launchValidationAsync(run, 'emulator-5554', { url: 'exp+caneguard-mobile-validation://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8081', restart: true });
     expect(run.mock.calls.map(([, args]) => args)).toEqual([
       ['-s', 'emulator-5554', 'shell', 'am force-stop com.niks0501.caneguard.validation'],
       ['-s', 'emulator-5554', 'shell', "am start -W -a android.intent.action.VIEW -d 'exp+caneguard-mobile-validation://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8081' -p com.niks0501.caneguard.validation"],

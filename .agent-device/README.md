@@ -22,71 +22,15 @@ details in IDs. System-owned UI, such as Android's photo picker, may require
 its own accessible system labels because CaneGuard cannot assign IDs inside
 another application.
 
-## Android Studio emulator workflow
+## Android validation workflow
 
-CaneGuard uses the Android Studio emulator running on the Windows host.
-When working from WSL2, the official `adb` command on the active `PATH`
-connects to the Windows-hosted ADB server that owns the emulator.
-Use that existing server for terminal and Agent Device commands.
-
-Start from the Mobile repository root:
-
-```bash
-adb devices -l
-adb reverse tcp:8081 tcp:8081
-adb reverse tcp:8000 tcp:8000
-adb reverse --list
-```
-
-The current emulator should appear as `emulator-5554` with state `device`.
-The reverse list should include the `8081` Metro mapping and the `8000` API
-mapping. With these mappings, keep
-`EXPO_PUBLIC_API_BASE_URL=http://localhost:8000` in the Mobile `.env` when the
-local API `APP_URL` uses the same origin.
-
-The development build is an Expo development client. After `clearState` or a
-cold start it can show a connect dialog; entering `http://127.0.0.1:8081`
-connects it to Metro. The reliable handoff when the launcher does not
-auto-connect is the deep link:
-
-```bash
-adb shell am start -a android.intent.action.VIEW -d 'exp://127.0.0.1:8081'
-```
-
-Do not launch, recreate, wipe, or repair an AVD, and do not reconfigure or
-repair ADB networking. Do not set `ADB_SERVER_SOCKET`, start a second ADB
-server, or run `adb kill-server` when the existing localhost connection is
-healthy. Only one agent or worktree may control the emulator at a time.
-
-### Native Linux workstation
-
-A native Linux workstation (not WSL2) runs the emulator locally instead of on a
-Windows host. The developer installs these once, in their home folder:
-
-- Java 17 (`JAVA_HOME`), the Android SDK (`ANDROID_HOME`, usually
-  `$HOME/Android/Sdk`), `platform-tools`, `emulator`, the compile SDK and
-  build tools React Native's version catalog names, and one `x86_64` Google
-  APIs system image;
-- the `agent-device` CLI on `PATH`;
-- membership of the `kvm` group, so the emulator gets hardware acceleration.
-
-`adb` and the emulator talk to the local ADB server, so no reverse-proxy or
-Windows networking applies.
-Coordinate the exclusive device lane before running device commands.
-The emulator's owner manages its lifecycle: do not start, stop, restart, wipe,
-recreate, or repair it as part of validation.
-A missing, offline, or unready emulator is an inconclusive device result, not
-permission to use a physical phone or alter the emulator.
-Never uninstall the ordinary app or clear its data to resolve a debug signer
-mismatch.
-
-Use the isolated validation launcher described in
-[`docs/qa/live-validation.md`](../docs/qa/live-validation.md) for the local
-stub scenario.
-A launcher readiness result only means its preparation succeeded; it is not a passing Android flow.
-Use `live:ad` for the active validation session, including its package-scoped reload and, after Mode A, its dedicated reconnect replay.
-Do not pass the isolated flow to the general suite runner.
-Web fallback remains separate evidence and cannot establish native behavior.
+Use the isolated local Linux harness in [`docs/qa/live-validation.md`](../docs/qa/live-validation.md).
+After the exclusive device lane is assigned, `npm run live:up` starts or selects the validation emulator and owns its Agent Device session.
+Use `npm run live:ad -- snapshot -i` and the other scoped commands in that guide.
+The app reaches Metro and the selected test API through `10.0.2.2`; do not create ADB reverse mappings for this workflow.
+The supervisor stops only the emulator it started and leaves the ordinary app and its data alone.
+A launcher READY result is preparation, not a passing Android journey.
+The general flow runner is not bound to the isolated validation session.
 
 ### Inspect a local validation APK without a device
 
@@ -124,7 +68,7 @@ They do not use a keystore, run Gradle, or require `adb` or an emulator.
 The Maestro commands `addMedia` and `setPermissions` are not part of the
 agent-device Maestro compatibility subset, and `.ad` scripts have no
 shell-out. Flows that need staged media or a known location-permission state
-rely on `scripts/ad-flow-env.sh`, run before the flow or suite:
+rely on `scripts/ad-flow-env.sh`, run before a legacy flow or suite. These commands do not apply to the isolated `live:up` workflow:
 
 ```bash
 scripts/ad-flow-env.sh preflight          # device check, reverse mappings, grant location, stage legacy fixture

@@ -34,17 +34,14 @@ describe('approved Android validation isolation', () => {
     expect(validation.extra.eas).toBeUndefined();
   });
 
-  it('permits only the paired loopback origin when the isolated paired launcher is selected', () => {
+  it('keeps the approved Metro-only API address out of native configuration', () => {
     process.env.CANEGUARD_ANDROID_VALIDATION = '1';
-    process.env.CANEGUARD_ANDROID_PAIRED_VALIDATION = '1';
     process.env.EXPO_NO_DOTENV = '1';
+    process.env.EXPO_PUBLIC_API_BASE_URL = 'http://10.0.2.2:8210';
+    const stub = resolveConfig({ config });
+    process.env.CANEGUARD_ANDROID_PAIRED_VALIDATION = '1';
     process.env.EXPO_PUBLIC_API_BASE_URL = 'http://10.0.2.2:8089';
-    expect(resolveConfig({ config }).android.package).toBe('com.niks0501.caneguard.validation');
-    process.env.EXPO_PUBLIC_API_BASE_URL = 'https://example.org';
-    expect(() => resolveConfig({ config })).toThrow('Use the Android validation launcher');
-    delete process.env.CANEGUARD_ANDROID_PAIRED_VALIDATION;
-    process.env.EXPO_PUBLIC_API_BASE_URL = 'http://10.0.2.2:8089';
-    expect(() => resolveConfig({ config })).toThrow('Use the Android validation launcher');
+    expect(resolveConfig({ config })).toEqual(stub);
   });
 
   it('refuses EAS and stops validation config resolution without the launcher settings', () => {

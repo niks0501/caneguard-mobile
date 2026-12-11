@@ -1,0 +1,6 @@
+# Approved isolated validation sign-in. The supervisor supplies fake fixture values.
+wait "id=auth.login-screen" 30000
+fill "id=auth.email-input" "${VALIDATION_EMAIL}"
+fill "id=auth.password-input" "${VALIDATION_PASSWORD}"
+click "id=auth.login-submit"
+wait "id=home.screen" 30000

@@ -41,17 +41,15 @@ AkiDev does not install, upgrade, repair, wrap, or register workstation tools fr
 
 ## Android emulator preflight
 
-For explicit React Native + Expo Android verification from WSL2, the developer starts and manages the Windows-hosted Android Studio emulator before development.
-That emulator is the default Android verification device for agents running in WSL2.
-Use the existing localhost ADB connection rather than changing host or ADB networking.
-Before any Android device or E2E operation, run `adb devices -l`, discover the ready device at runtime, and prefer the emulator over a physical device.
-If no usable emulator is listed, report a verification blocker instead of launching, recreating, wiping, reconfiguring, or repairing an AVD.
-Do not reconfigure or repair ADB networking.
-Do not set `ADB_SERVER_SOCKET`, start a second ADB server, or run `adb kill-server` in the healthy-connection path.
-Use a physical device only when the task explicitly requires physical-device behavior.
+After explicit device intent and exclusive lane assignment, follow `docs/qa/live-validation.md`.
+Use `npm run live:up` and `npm run live:ad` for the isolated validation session.
+The supervisor can boot the local AVD on demand and stops only the emulator it started.
+The app uses `10.0.2.2` for Metro and the selected test API without ADB reverse mappings.
+Foreign claims and ambiguous ownership block the run.
+Do not wipe or repair the emulator, reconfigure ADB, or fall back to a physical phone.
 
 ## Explicit mobile intent and ownership
 
 `akidev-mobile-runtime`, `akidev-mobile-verification`, `akidev-e2e-verification`, `agent-device`, and device-oriented ADB are explicit-user-intent capabilities.
 Only one agent or worktree may actively control a given physical device or emulator.
-The shared Windows-hosted emulator is mutable state, so route active device work through the designated serialized verification lane.
+The Android emulator is mutable state, so route active device work through the designated serialized verification lane.

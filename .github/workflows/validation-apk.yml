@@ -1,0 +1,75 @@
+name: Validation APK
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: validation-apk-publish
+  cancel-in-progress: false
+
+jobs:
+  validation-apk:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Compute Android fingerprint
+        id: fingerprint
+        run: |
+          fingerprint=$(node scripts/validation-release.js fingerprint)
+          [[ "$fingerprint" =~ ^[0-9a-f]{32,128}$ ]]
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Check for an existing complete release
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FINGERPRINT: ${{ steps.fingerprint.outputs.fingerprint }}
+        run: |
+          tag="validation-apk-$FINGERPRINT"
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$RUNNER_TEMP/release.json" 2> "$RUNNER_TEMP/release-error"; then
+            jq -e '[.assets[].name] | (index("metadata.json") != null and index("validation.apk") != null)' "$RUNNER_TEMP/release.json" >/dev/null || { echo 'Existing validation release is incomplete.' >&2; exit 1; }
+            echo 'exists=true' >> "$GITHUB_OUTPUT"
+          elif grep -q 'HTTP 404' "$RUNNER_TEMP/release-error"; then
+            echo 'exists=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Could not inspect the validation release.' >&2
+            exit 1
+          fi
+      - name: Build the validation APK
+        if: steps.existing.outputs.exists == 'false'
+        run: npm run live:build
+      - name: Export verified release assets
+        if: steps.existing.outputs.exists == 'false'
+        run: node scripts/validation-release.js export "$RUNNER_TEMP/validation-release"
+      - name: Publish fingerprinted prerelease
+        if: steps.existing.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FINGERPRINT: ${{ steps.fingerprint.outputs.fingerprint }}
+          REVISION: ${{ steps.fingerprint.outputs.revision }}
+        run: |
+          gh release create "validation-apk-$FINGERPRINT" \
+            --target "$REVISION" --prerelease --title "Android validation APK" \
+            "$RUNNER_TEMP/validation-release/validation.apk" \
+            "$RUNNER_TEMP/validation-release/metadata.json"

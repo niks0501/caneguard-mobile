@@ -158,6 +158,7 @@ it.each(Object.keys(paths) as (keyof typeof paths)[])(
   'refuses %s while an earlier picker is open, so the first photo reaches its draft',
   async (name) => {
     jest.mocked(ImagePicker.getPendingResultAsync).mockResolvedValue(null);
+    jest.mocked(ImagePicker.getCameraPermissionsAsync).mockResolvedValue({ granted: true, canAskAgain: true } as never);
     jest.mocked(ImagePicker.requestCameraPermissionsAsync).mockResolvedValue({ granted: true, canAskAgain: true } as never);
     jest.mocked(ImagePicker.launchCameraAsync).mockResolvedValue(refused);
     jest.mocked(ImagePicker.launchImageLibraryAsync).mockResolvedValue(refused);

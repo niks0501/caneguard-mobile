@@ -11,9 +11,8 @@ jest.mock('expo-image-picker', () => ({
   requestCameraPermissionsAsync: jest.fn(),
 }));
 
-// Intent: CAW-143 camera recreation proof, the first press after an Android
-// activity recreation hung at requestCameraPermissionsAsync although the
-// permission was already granted.
+// Intent: CAW-143 asked for a camera that is already granted to skip the
+// redundant JavaScript permission request on the Scan and Field Validation paths.
 const granted = { granted: true, canAskAgain: true } as ImagePicker.PermissionResponse;
 const notGranted = { granted: false, canAskAgain: true } as ImagePicker.PermissionResponse;
 

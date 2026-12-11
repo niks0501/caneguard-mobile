@@ -21,6 +21,7 @@ describe('paired validation cleanup recovery ownership', () => {
     expect(() => recoveryIdentity(journal, record, '/work/project', '/evidence/run')).not.toThrow();
     expect(() => recoveryIdentity(journal, { ...record, worktree: '/work/other' }, '/work/project', '/evidence/run')).toThrow();
     expect(() => recoveryIdentity(journal, { ...record, device: { serial: 'emulator-5556' } }, '/work/project', '/evidence/run')).toThrow();
+    expect(() => recoveryIdentity({ ...journal, ownedEmulator: false }, { ...record, ownedEmulator: true }, '/work/project', '/evidence/run')).toThrow();
     expect(() => recoveryIdentity(journal, { ...record, stateDir: '/elsewhere' }, '/work/project', '/evidence/run')).toThrow();
     const privateRecord = { ...record, stateDir: path.join(privateStateRoot('/work/project'), session) };
     expect(() => recoveryIdentity(journal, privateRecord, '/work/project', '/evidence/run')).not.toThrow();

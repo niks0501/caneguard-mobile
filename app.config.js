@@ -1,5 +1,5 @@
 const { validateQaEnvironment } = require('./scripts/qa-env');
-const { VALIDATION_API, PAIRED_API, VALIDATION_PACKAGE, VALIDATION_SCHEME, VALIDATION_SLUG } = require('./scripts/android-validation-identity');
+const { VALIDATION_PACKAGE, VALIDATION_SCHEME, VALIDATION_SLUG } = require('./scripts/android-validation-identity');
 
 const AUTH_LINK_SCHEME = 'caneguardmobile';
 const AUTH_LINK_PATHS = ['/reset-password', '/verify-email'];
@@ -88,9 +88,8 @@ module.exports = ({ config }) => {
         process.env.NODE_ENV === 'production' || process.env.EXPO_PUBLIC_QA_MODE === 'true') {
       throw new Error('The Android validation variant is restricted to local debug builds.');
     }
-    const expectedApi = process.env.CANEGUARD_ANDROID_PAIRED_VALIDATION === '1' ? PAIRED_API : VALIDATION_API;
-    if (process.env.EXPO_NO_DOTENV !== '1' || process.env.EXPO_PUBLIC_API_BASE_URL !== expectedApi) {
-      throw new Error('Use the Android validation launcher to set the local API and disable dotenv.');
+    if (process.env.EXPO_NO_DOTENV !== '1') {
+      throw new Error('Use the Android validation launcher to disable dotenv.');
     }
     const { eas: _eas, ...extra } = config.extra ?? {};
     const { googleServicesFile: _googleServicesFile, ...android } = config.android ?? {};

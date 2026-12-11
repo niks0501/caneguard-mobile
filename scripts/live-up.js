@@ -23,11 +23,13 @@ const { inspectApk, listVerifiedApks, projectCacheRoot } = require('./validation
 const { VALIDATION_API, PAIRED_API, VALIDATION_PACKAGE: APP_PACKAGE } = require('./android-validation-identity');
 const { ownedDriverCloseArgs, scopedRequest, startRunDriver, requestRunDriver } = require('./validation-run-driver');
 const { recoverJournal } = require('./validation-recovery');
+const { reconcileDeadOwner } = require('./validation-reconcile');
 const { privateStateRoot } = require('./validation-state-path');
 
 const REPO_ROOT = fs.realpathSync(path.join(__dirname, '..'));
 const METRO_PORT = 8081;
 const METRO_HOST = '127.0.0.1';
+const EMULATOR_HOST = '10.0.2.2';
 const PAIRED_HOST_API = 'http://127.0.0.1:8089';
 const PAIRED_WEB = 'http://127.0.0.1:4179';
 const ADB = process.env.LIVE_UP_ADB || 'adb';
@@ -161,7 +163,7 @@ function evidencePaths(revision, root = process.env.CANEGUARD_LIVE_EVIDENCE_DIR 
 function buildValidationEnv({ apiBaseUrl, today, baseEnv = process.env, paired = false }) {
   const url = new URL(apiBaseUrl);
   if (apiBaseUrl !== (paired ? PAIRED_API : VALIDATION_API)) {
-    throw new Error('Android validation requires an explicit loopback HTTP API origin.');
+    throw new Error('Android validation requires the selected fixed emulator-host API origin.');
   }
   const env = {};
   for (const key of ['PATH', 'HOME', 'JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'TMPDIR', 'LANG', 'AGENT_DEVICE_HOME', 'AGENT_DEVICE_CLAIMS_DIR']) {
@@ -176,6 +178,7 @@ function buildValidationEnv({ apiBaseUrl, today, baseEnv = process.env, paired =
     CANEGUARD_WEB_VALIDATE_TODAY: today,
     EXPO_NO_DOTENV: '1',
     EXPO_NO_TELEMETRY: '1',
+    REACT_NATIVE_PACKAGER_HOSTNAME: EMULATOR_HOST,
     EXPO_PUBLIC_API_BASE_URL: url.origin,
     EXPO_PUBLIC_ANDROID_VALIDATION: '1',
     EXPO_PUBLIC_VALIDATION_WORKTREE_MARKER: 'caneguard-validation-' + crypto.createHash('sha256').update(fs.realpathSync(REPO_ROOT)).digest('hex'),
@@ -283,14 +286,14 @@ async function prewarmAndroidBundle(metroUrl, marker, interruption) {
   const origin = new URL(metroUrl);
   const signal = AbortSignal.any([interruption, AbortSignal.timeout(TIMEOUT_MS.androidBundle)]);
   const manifestResponse = await fetch(origin, {
-    headers: { 'expo-platform': 'android', accept: 'application/expo+json' },
+    headers: { 'expo-platform': 'android', accept: 'application/expo+json', host: EMULATOR_HOST + ':' + origin.port },
     redirect: 'error', signal,
   });
   if (!manifestResponse.ok) throw new Error('Metro did not return an Android development manifest.');
   const manifest = await manifestResponse.json();
   if (typeof manifest.launchAsset?.url !== 'string') throw new Error('The development manifest has no bundle URL.');
   const bundleUrl = new URL(manifest.launchAsset.url, origin);
-  if (bundleUrl.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(bundleUrl.hostname) ||
+  if (bundleUrl.protocol !== 'http:' || bundleUrl.hostname !== EMULATOR_HOST ||
       bundleUrl.port !== origin.port || bundleUrl.username || bundleUrl.password ||
       bundleUrl.searchParams.get('platform') !== 'android') {
     throw new Error('The development manifest points outside the owned Android Metro origin.');
@@ -538,11 +541,11 @@ function startMetro(env, logFile) {
   }
   const out = fs.openSync(logFile, 'w');
   try {
-    const child = spawn(expo, ['start', '--dev-client', '--host', 'localhost', '--port', String(METRO_PORT), '--max-workers', '2'], {
+    const child = spawn(process.execPath, [path.join(REPO_ROOT, 'scripts', 'validation-owned-command.js'), expo, 'start', '--dev-client', '--host', 'localhost', '--port', String(METRO_PORT), '--max-workers', '2'], {
       cwd: REPO_ROOT,
       detached: true,
       env,
-      stdio: ['ignore', out, out],
+      stdio: ['pipe', out, out],
     });
     child.on('error', (error) => { child.startError = error; });
     return child;
@@ -553,7 +556,7 @@ function startMetro(env, logFile) {
 
 /** A resource counts as attempted once its start is intended, not only once its process exists. */
 function cleanupJournalEntry({ serial, manifest, paired, sessionAttempted, metro, metroIntent, fixture, fixtureIntent }) {
-  return { serial, session: manifest.session, driverAttempted: sessionAttempted, metroAttempted: Boolean(metro) || metroIntent, paired,
+  return { serial, session: manifest.session, recoveryRecord: manifest.recoveryRecord, ownedEmulator: manifest.ownsEmulator, driverAttempted: sessionAttempted, metroAttempted: Boolean(metro) || metroIntent, paired,
     fixtureAttempted: Boolean(fixture) || fixtureIntent, pendingCleanup: manifest.pendingCleanup, cleanupError: manifest.cleanupError };
 }
 
@@ -578,12 +581,22 @@ async function up(argv, deps = {}) {
     worktree: REPO_ROOT,
     package: APP_PACKAGE,
   };
+  const started = process.hrtime.bigint();
+  let phaseStarted = started;
+  manifest.timingsMs = {};
+  const finishPhase = (name) => {
+    const now = process.hrtime.bigint();
+    manifest.timingsMs[name] = Number(now - phaseStarted) / 1e6;
+    phaseStarted = now;
+  };
   manifest.stateDir = path.join(driverStateRoot(), manifest.session);
   const stubUrl = paired ? PAIRED_API : VALIDATION_API;
   const metroUrl = 'http://' + METRO_HOST + ':' + METRO_PORT;
   let stub;
   let fixture;
   let metro;
+  let emulatorOwner;
+  let emulatorStartedAt;
   let lane;
   let serial;
   let driverEnv;
@@ -649,6 +662,20 @@ async function up(argv, deps = {}) {
     } catch {
       manifest.cleanupError = 'The owned Metro process did not close cleanly.';
     }
+    if (emulatorOwner) {
+      try {
+        if (emulatorOwner.exitCode === null && emulatorOwner.signalCode === null) {
+          const exited = new Promise((resolve) => emulatorOwner.once('exit', resolve));
+          emulatorOwner.stdin.end();
+          let timer;
+          try {
+            await Promise.race([exited, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Emulator did not stop.')), 15000); })]);
+          } finally { clearTimeout(timer); }
+        }
+      } catch {
+        manifest.cleanupError = 'The owned emulator did not stop cleanly.';
+      }
+    }
     if (stub) {
       try {
         await stub.close();
@@ -706,6 +733,14 @@ async function up(argv, deps = {}) {
     } catch (error) {
       if (error.code !== 'ENOENT') throw new Error('The shared validation cleanup record cannot be read.');
     }
+    if (previousManifest?.recoveryRecord) {
+      try {
+        await reconcileDeadOwner({ journalPath: journal, evidenceRoot: paths.root, worktree: REPO_ROOT, run, requireFreePort: requireFreeLoopbackPort, waitFor });
+        previousManifest = undefined;
+      } catch (error) {
+        throw new LiveUpError('CLEANUP_PENDING', 'The prior run could not be safely reconciled: ' + error.message, 'Inspect the owned cleanup record.');
+      }
+    }
     if (previousManifest?.pendingCleanup) manifest.pendingCleanup = previousManifest.pendingCleanup;
     if (previousManifest?.cleanupError) manifest.cleanupError = previousManifest.cleanupError;
     if (previousManifest?.cleanupError || previousManifest?.driverAttempted || previousManifest?.metroAttempted || previousManifest?.fixtureAttempted) {
@@ -717,12 +752,44 @@ async function up(argv, deps = {}) {
       throw new LiveUpError('ADB_MISSING', 'adb is not on PATH.', 'npm run web:validate  # fallback only; record device-unavailable, then install platform-tools for the phone route', EXIT.DEVICE_UNAVAILABLE);
     }
     if (!devicesRun.ok) throw new LiveUpError('ADB_FAILED', 'ADB could not list available devices.', 'Coordinate with the emulator owner.');
-    const devices = parseAdbDevices(devicesRun.stdout);
-    const device = pickDevice(devices, process.env.ANDROID_SERIAL);
+    let devices = parseAdbDevices(devicesRun.stdout);
+    let device = pickDevice(devices, process.env.ANDROID_SERIAL);
+    if (!device && !devices.some((item) => /^emulator-\d+$/.test(item.serial)) && !process.env.ANDROID_SERIAL) {
+      const candidate = 'emulator-5554';
+      requireUnclaimedEmulator((command, args) => run(command, args, { env: validationEnvForMode(paired) }), candidate);
+      const processes = run('ps', ['-eo', 'comm=']);
+      if (!processes.ok || processes.stdout.split('\n').some((name) => /^(?:qemu-system|emulator)/.test(name.trim()))) {
+        throw new LiveUpError('EMULATOR_BUSY', 'An emulator process may already be running.', 'Coordinate the emulator lane.');
+      }
+      await requireFreeLoopbackPort(5554);
+      await requireFreeLoopbackPort(5555);
+      const out = fs.openSync(path.join(paths.dir, 'emulator.log'), 'w', 0o600);
+      emulatorStartedAt = process.hrtime.bigint();
+      try {
+        emulatorOwner = spawn(process.execPath, [path.join(REPO_ROOT, 'scripts', 'validation-owned-command.js'), 'emulator',
+          '-avd', 'caneguard-api35', '-port', '5554', '-no-window', '-no-audio', '-no-boot-anim', '-read-only', '-no-snapshot-save'], {
+          stdio: ['pipe', out, out],
+        });
+      } finally { fs.closeSync(out); }
+      const ready = await waitFor(() => {
+        if (emulatorOwner.exitCode !== null || emulatorOwner.signalCode !== null) throw new Error('The owned emulator exited before it became available.');
+        const listed = run(ADB, ['devices', '-l']);
+        if (!listed.ok) return false;
+        devices = parseAdbDevices(listed.stdout);
+        return pickDevice(devices, candidate);
+      }, { timeoutMs: 180000, interrupted: () => interrupted });
+      checkInterrupted();
+      device = ready;
+    }
     if (!device) {
-      throw new LiveUpError('DEVICE_UNAVAILABLE', describeDeviceSelectionFailure(devices, process.env.ANDROID_SERIAL), 'npm run web:validate', EXIT.DEVICE_UNAVAILABLE);
+      throw new LiveUpError('DEVICE_UNAVAILABLE', describeDeviceSelectionFailure(devices, process.env.ANDROID_SERIAL), 'Coordinate the emulator lane.', EXIT.DEVICE_UNAVAILABLE);
+    }
+    const avd = run(ADB, ['-s', device.serial, 'emu', 'avd', 'name']);
+    if (!avd.ok || avd.stdout.trim().split(/\r?\n/)[0] !== 'caneguard-api35') {
+      throw new LiveUpError('WRONG_AVD', 'The selected emulator is not the validation AVD.', 'Coordinate the emulator lane.');
     }
     manifest.device = device;
+    manifest.ownsEmulator = Boolean(emulatorOwner);
     serial = device.serial;
     driverEnv = validationEnvForMode(paired);
     try {
@@ -747,8 +814,10 @@ async function up(argv, deps = {}) {
     // the per-revision run record that a later start overwrites.
     const recoveryDir = path.join(paths.dir, manifest.session);
     fs.mkdirSync(recoveryDir, { recursive: true, mode: 0o700 });
-    writeJsonAtomic(path.join(recoveryDir, 'run.json'), { session: manifest.session, device: { serial: device.serial }, worktree: REPO_ROOT,
-      stateDir: manifest.stateDir, supervisorPid: manifest.supervisorPid, supervisorStart: manifest.supervisorStart });
+    manifest.recoveryRecord = path.join(recoveryDir, 'run.json');
+    writeJsonAtomic(manifest.recoveryRecord, { session: manifest.session, device: { serial: device.serial }, worktree: REPO_ROOT,
+      stateDir: manifest.stateDir, supervisorPid: manifest.supervisorPid, supervisorStart: manifest.supervisorStart, ownedEmulator: manifest.ownsEmulator });
+    checkpoint();
     const booted = await waitFor(() => {
       const result = run(ADB, ['-s', device.serial, 'shell', 'getprop', 'sys.boot_completed']);
       return result.ok && result.stdout.trim() === '1';
@@ -758,6 +827,8 @@ async function up(argv, deps = {}) {
       throw new LiveUpError('BOOT_TIMEOUT', 'The selected emulator did not report boot completion within the bound.', 'Coordinate with the emulator owner; do not restart it.', EXIT.DEVICE_UNAVAILABLE);
     }
 
+    if (emulatorStartedAt) manifest.timingsMs.snapshotBoot = Number(process.hrtime.bigint() - emulatorStartedAt) / 1e6;
+    finishPhase('device');
     // 2. Verify the validation signer and cache before selecting an APK.
     const { fingerprint, decision } = planValidationClient({ run, serial: device.serial, paired, cacheRoot, checkInterrupted });
     manifest.fingerprint = fingerprint;
@@ -773,6 +844,7 @@ async function up(argv, deps = {}) {
       }
     }
 
+    finishPhase('apk');
     checkInterrupted();
     // 3. Own either the fixed stub or the disposable paired fixture for this session.
     const today = REFERENCE_TIME.slice(0, 10);
@@ -786,7 +858,7 @@ async function up(argv, deps = {}) {
       try {
         fixtureIntent = true;
         checkpoint();
-        fixture = spawn('bash', args, { cwd: REPO_ROOT, detached: true, env: driverEnv, stdio: ['ignore', out, out] });
+        fixture = spawn(process.execPath, [path.join(REPO_ROOT, 'scripts', 'validation-owned-command.js'), 'bash', ...args], { cwd: REPO_ROOT, detached: true, env: driverEnv, stdio: ['pipe', out, out] });
         const ownedFixture = fixture;
         ownedFixture.on('error', (error) => { ownedFixture.startError = error; });
         checkpoint();
@@ -821,7 +893,7 @@ async function up(argv, deps = {}) {
         const web = await httpGet(PAIRED_WEB + '/');
         return ready && api?.status === 200 && web?.status === 200;
       }
-      const res = await httpGet(stubUrl + '/__validation__/health');
+      const res = await httpGet('http://127.0.0.1:' + DEFAULT_STUB_API_PORT + '/__validation__/health');
       try {
         const body = JSON.parse(res?.body ?? '');
         return res.status === 200 && body.service === 'caneguard-validation-stub' && body.scenario === MOBILE_SCENARIO && body.referenceTime === REFERENCE_TIME;
@@ -848,11 +920,8 @@ async function up(argv, deps = {}) {
       throw new LiveUpError('METRO_UNHEALTHY', 'Metro did not report packager-status:running on ' + metroUrl + ' within ' + TIMEOUT_MS.metroHealth + 'ms.', 'tail -40 ' + paths.metroLog);
     }
 
-    // 4. Reverses so the phone reaches both servers on 127.0.0.1.
-    manifest.reverse = verifyReverses(run, device.serial, paired ? [METRO_PORT] : [METRO_PORT, DEFAULT_STUB_API_PORT], ownedReverses, (socket) => {
-      manifest.pendingCleanup = { serial: device.serial, mappings: [...ownedReverses, socket] };
-      checkpoint();
-    });
+    finishPhase('services');
+    // The emulator reaches the loopback-bound host services through its host alias.
     try {
       const bundleStarted = Date.now();
       manifest.bundle = await prewarmAndroidBundle(metroUrl, driverEnv.EXPO_PUBLIC_VALIDATION_WORKTREE_MARKER, controller.signal);
@@ -862,15 +931,16 @@ async function up(argv, deps = {}) {
       throw new LiveUpError('ANDROID_BUNDLE_FAILED', error.message, 'Inspect the owned Metro log and Android manifest.');
     }
 
+    finishPhase('bundle');
     // Check again immediately before opening; the emulator must remain under
     // the external device coordinator as well as the harness lane.
     requireUnclaimedEmulator((command, args) => run(command, args, { env: driverEnv }), serial);
     fs.mkdirSync(manifest.stateDir, { mode: 0o700 });
     sessionAttempted = true;
     checkpoint();
-    const binding = { serial, session: manifest.session, stateDir: manifest.stateDir, metro: metroUrl };
+    const binding = { serial, session: manifest.session, stateDir: manifest.stateDir, metro: 'http://' + EMULATOR_HOST + ':' + METRO_PORT };
     const launchRequest = scopedRequest(['metro', 'reload'], binding, {});
-    const opened = run(DRIVER, ['open', APP_PACKAGE, '--foreground', '--platform', 'android', '--serial', serial, '--session', manifest.session, '--state-dir', manifest.stateDir, '--metro-host', METRO_HOST, '--metro-port', String(METRO_PORT)], { timeoutMs: TIMEOUT_MS.driver, env: driverEnv });
+    const opened = run(DRIVER, ['open', APP_PACKAGE, '--foreground', '--platform', 'android', '--serial', serial, '--session', manifest.session, '--state-dir', manifest.stateDir, '--metro-host', EMULATOR_HOST, '--metro-port', String(METRO_PORT)], { timeoutMs: TIMEOUT_MS.driver, env: driverEnv });
     recordDriverError(paths.driverErrorLog, 'open', opened);
     if (!opened.ok) throw new LiveUpError('DRIVER_OPEN_FAILED', 'The validation app session did not open.', 'Inspect the owned driver session and emulator state.');
     checkInterrupted();
@@ -901,14 +971,16 @@ async function up(argv, deps = {}) {
     manifest.metro = metroUrl;
     manifest.fixtureScenario = paired ? 'paired-local' : MOBILE_SCENARIO;
     manifest.readyAt = new Date().toISOString();
+    finishPhase('driver');
+    manifest.timingsMs.totalToReady = Number(process.hrtime.bigint() - started) / 1e6;
     writeManifest(paths, manifest);
     transcript.note('READY at ' + manifest.readyAt + ' on ' + device.serial + '; all later commands are agent-device commands logged via npm run live:ad.');
     console.log('READY');
     console.log('  revision    ' + revision.sha + (revision.dirty ? ' (dirty)' : ''));
     console.log('  device      ' + device.serial + ' (' + device.detail + ')');
     console.log('  dev client  ' + decision.action + ' ' + (decision.apk?.sha ?? '') + ' fingerprint ' + fingerprint);
-    console.log('  API         ' + stubUrl + (paired ? '  (owned disposable paired fixture)' : '  (fake accounts only; reversed to the phone)'));
-    console.log('  Metro       ' + metroUrl + '  (reversed; API base URL shown above)');
+    console.log('  API         ' + stubUrl + (paired ? '  (owned disposable paired fixture)' : '  (fake accounts only)'));
+    console.log('  Metro       http://' + EMULATOR_HOST + ':' + METRO_PORT + '  (emulator host alias)');
     console.log('  driver      ' + DRIVER + ' via: npm run live:ad -- <agent-device args>');
     console.log('  evidence    ' + path.relative(REPO_ROOT, paths.dir) + '/ (screenshots/, db/, transcript.md, run.json)');
     if (exitAfterReady) {

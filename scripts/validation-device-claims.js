@@ -41,4 +41,4 @@ function requireUnclaimedEmulator(run, serial) {
   }
 }
 
-module.exports = { requireUnclaimedEmulator };
+module.exports = { readStatus, requireUnclaimedEmulator };

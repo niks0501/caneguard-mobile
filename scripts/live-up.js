@@ -28,6 +28,8 @@ const { privateStateRoot } = require('./validation-state-path');
 const { probeStub, setConnectivity, snapshotConnectivity } = require('./validation-connectivity');
 const { addPhoto, photoIdentity, photoState, removePhoto } = require('./validation-photo');
 const { DEFAULT_AVD, resolveValidationAvd } = require('./validation-avd');
+const { requireLockedDependencies } = require('./validation-dependencies');
+const { saveCloseDiagnostic } = require('./validation-close-diagnostic');
 
 const REPO_ROOT = fs.realpathSync(path.join(__dirname, '..'));
 const METRO_PORT = 8081;
@@ -413,11 +415,34 @@ function recordDriverError(file, operation, result) {
   } finally { fs.closeSync(fd); }
 }
 
+function stopOwnedDriver({ run, serial, session, stateDir, driverEnv, paths, laneHeld }) {
+  const [closeArgs, stopArgs] = ownedDriverCloseArgs({ serial, session, stateDir });
+  const close = run(DRIVER, closeArgs, { timeoutMs: TIMEOUT_MS.driver, env: driverEnv });
+  let cleanupError;
+  if (!close.ok) {
+    try {
+      saveCloseDiagnostic({ result: close, stateDir, session, evidenceDir: paths.dir, serial, laneHeld, run, adb: ADB, packageName: APP_PACKAGE });
+    } catch {
+      cleanupError = 'The driver close diagnostics could not be saved safely.';
+    }
+  }
+  const stop = run(DRIVER, stopArgs, { timeoutMs: TIMEOUT_MS.driver, env: driverEnv });
+  try {
+    recordDriverError(paths.driverErrorLog, 'close', close);
+    recordDriverError(paths.driverErrorLog, 'daemon stop', stop);
+  } catch {
+    cleanupError = 'The driver cleanup diagnostics could not be saved safely.';
+  }
+  if (!close.ok || !stop.ok) cleanupError ||= 'The owned driver session or daemon did not close cleanly.';
+  return { cleanupError, sessionAttempted: !close.ok || !stop.ok };
+}
+
 function validationEnvForMode(paired, baseEnv = process.env) {
   return buildValidationEnv({ apiBaseUrl: paired ? PAIRED_API : VALIDATION_API, today: REFERENCE_TIME.slice(0, 10), baseEnv, paired });
 }
 
 function generateFingerprint(run, env, cwd = REPO_ROOT) {
+  requireLockedDependencies(cwd);
   const bin = path.join(cwd, 'node_modules', '.bin', 'fingerprint');
   if (!fs.existsSync(bin)) {
     throw new LiveUpError('NO_DEPENDENCIES', 'node_modules is missing, so the expo fingerprint cannot be computed.', 'npm ci');
@@ -642,17 +667,9 @@ async function up(argv, deps = {}) {
       }
     }
     if (sessionAttempted) {
-      const [closeArgs, stopArgs] = ownedDriverCloseArgs({ serial, session: manifest.session, stateDir: manifest.stateDir });
-      const close = run(DRIVER, closeArgs, { timeoutMs: TIMEOUT_MS.driver, env: driverEnv });
-      const stop = run(DRIVER, stopArgs, { timeoutMs: TIMEOUT_MS.driver, env: driverEnv });
-      try {
-        recordDriverError(paths.driverErrorLog, 'close', close);
-        recordDriverError(paths.driverErrorLog, 'daemon stop', stop);
-      } catch {
-        manifest.cleanupError = 'The driver cleanup diagnostics could not be saved safely.';
-      }
-      if (!close.ok || !stop.ok) manifest.cleanupError ||= 'The owned driver session or daemon did not close cleanly.';
-      sessionAttempted = !close.ok || !stop.ok;
+      const result = stopOwnedDriver({ run, serial, session: manifest.session, stateDir: manifest.stateDir, driverEnv, paths, laneHeld: () => lane.held() });
+      manifest.cleanupError ||= result.cleanupError;
+      sessionAttempted = result.sessionAttempted;
     }
     try {
       if (!lane.held()) throw new Error('The validation lane was lost.');
@@ -720,6 +737,7 @@ async function up(argv, deps = {}) {
   };
 
   try {
+    requireLockedDependencies(REPO_ROOT);
     const avdName = resolveValidationAvd();
     manifest.avdName = avdName;
     lane = await acquireDeviceLane();
@@ -1140,6 +1158,7 @@ function build(paired = false, deps = {}) {
   const paths = evidencePaths(revision, deps.evidenceRoot);
   const run = deps.run ?? makeRunner(createTranscript(paths, revision));
   try {
+    requireLockedDependencies(REPO_ROOT);
     const env = validationEnvForMode(paired, deps.env);
     const result = (deps.buildApk ?? buildValidationApk)({
       root: REPO_ROOT,
@@ -1174,6 +1193,7 @@ async function main(argv = process.argv.slice(2)) {
     } finally { await lane.release(); }
   }
   if (command === 'build') {
+    requireLockedDependencies(REPO_ROOT);
     const paired = rest.includes('--paired');
     const cacheRoot = projectCacheRoot(REPO_ROOT);
     fs.mkdirSync(cacheRoot, { recursive: true, mode: 0o700 });
@@ -1226,6 +1246,7 @@ module.exports = {
   planValidationClient,
   requirePortsReleased,
   recordDriverError,
+  stopOwnedDriver,
   parseAdbDevices,
   pickDevice,
   readyDevices,

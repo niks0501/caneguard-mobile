@@ -17,6 +17,8 @@ describe('approved exact-run validation driver', () => {
     expect(() => scopedRequest(['alert', 'dismiss'], binding, {})).toThrow(/without app, device, session/);
     expect(() => scopedRequest(['alert', 'accept', '--serial', 'emulator-5556'], binding, {})).toThrow(/without app, device, session/);
     expect(scopedRequest(['route', 'storage-debug'], binding, {})).toEqual({ url: 'caneguard-validation://storage-debug' });
+    // The captain requires dev-client onboarding to stay out of the first screen.
+    expect(scopedRequest(['metro', 'reload'], binding, {}).url).toBe('exp+caneguard-mobile-validation://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8081&disableOnboarding=1');
     expect(ownedDriverCloseArgs(binding)).toEqual([['close', ...pinned], ['daemon', 'stop', '--state-dir', binding.stateDir]]);
     expect(() => scopedRequest(['snapshot', '--serial', 'emulator-5556'], binding, {})).toThrow(/without app, device, session/);
     expect(() => scopedRequest(['snapshot', '--device=emulator-5556'], binding, {})).toThrow(/without app, device, session/);

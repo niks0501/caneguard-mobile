@@ -12,7 +12,8 @@ const {
   evidencePaths,
   formatCommand,
   installedApkIdentity,
-  launchValidation,
+  launchValidationAsync,
+  waitForFirstScreen,
   parseAdbDevices,
   build,
   cleanupJournalEntry,
@@ -260,9 +261,17 @@ describe('live-up evidence and environment', () => {
     expect(() => installedApkIdentity(listed, 'emulator-5554')).toThrow(/inspect one base APK/);
   });
 
-  it('reloads only the validation package on the pinned Android serial', () => {
-    const run = jest.fn(() => ({ ok: true, stdout: 'Status: ok\n', stderr: '' }));
-    launchValidation(run, 'emulator-5554', { url: 'exp+caneguard-mobile-validation://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8081', restart: true });
+  // The captain requires READY to wait for a real app screen, including a previously signed-in session.
+  it('accepts the signed-in home screen after rejecting absent earlier screens', async () => {
+    const binding = { serial: 'emulator-5554', session: 'validation-session', stateDir: '/run/validation' };
+    const run = jest.fn(async (_command, args) => ({ ok: args.includes('id=home.screen') }));
+    await expect(waitForFirstScreen(run, binding, () => false)).resolves.toBe('home.screen');
+    expect(run.mock.calls.map(([, args]) => args[1])).toEqual(['id=welcome.screen', 'id=auth.login-screen', 'id=home.screen']);
+  });
+
+  it('reloads only the validation package on the pinned Android serial', async () => {
+    const run = jest.fn(async () => ({ ok: true, stdout: 'Status: ok\n', stderr: '' }));
+    await launchValidationAsync(run, 'emulator-5554', { url: 'exp+caneguard-mobile-validation://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8081', restart: true });
     expect(run.mock.calls.map(([, args]) => args)).toEqual([
       ['-s', 'emulator-5554', 'shell', 'am force-stop com.niks0501.caneguard.validation'],
       ['-s', 'emulator-5554', 'shell', "am start -W -a android.intent.action.VIEW -d 'exp+caneguard-mobile-validation://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8081' -p com.niks0501.caneguard.validation"],

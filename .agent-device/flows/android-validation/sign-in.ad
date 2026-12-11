@@ -3,4 +3,4 @@ wait "id=auth.login-screen" 30000
 fill "id=auth.email-input" "${VALIDATION_EMAIL}"
 fill "id=auth.password-input" "${VALIDATION_PASSWORD}"
 click "id=auth.login-submit"
-wait "id=home.screen" 120000
+wait "id=home.screen" 30000

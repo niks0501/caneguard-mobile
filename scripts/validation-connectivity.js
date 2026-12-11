@@ -1,6 +1,12 @@
 const { spawn } = require('node:child_process');
 const ADB = process.env.LIVE_UP_ADB || 'adb';
-const HEALTH = 'http://10.0.2.2:8210/__validation__/health';
+const PROBE_COMMAND = "printf 'GET /__validation__/health HTTP/1.0\\r\\n\\r\\n' | toybox nc -w 5 10.0.2.2 8210";
+
+function validProbeResponse(output) {
+  const parts = output.split(/\r?\n\r?\n/);
+  if (parts.length !== 2 || !/^HTTP\/1\.[01] 200(?:\s|$)/.test(parts[0])) return false;
+  try { return JSON.parse(parts[1]).service === 'caneguard-validation-stub'; } catch { return false; }
+}
 
 function snapshotConnectivity(run, serial) {
   const state = {};
@@ -29,11 +35,17 @@ function setConnectivity(run, serial, state) {
 
 function probeStub(serial) {
   return new Promise((resolve) => {
-    const child = spawn(ADB, ['-s', serial, 'shell', 'toybox', 'wget', '-q', '-O', '/dev/null', HEALTH], { stdio: 'ignore' });
+    const child = spawn(ADB, ['-s', serial, 'shell', PROBE_COMMAND], { stdio: ['ignore', 'pipe', 'ignore'] });
+    let output = '';
+    let tooLarge = false;
+    child.stdout.on('data', (chunk) => {
+      if (output.length + chunk.length > 32768) { tooLarge = true; child.kill(); return; }
+      output += chunk.toString('utf8');
+    });
     const timer = setTimeout(() => child.kill(), 10000);
     child.once('error', () => { clearTimeout(timer); resolve(false); });
-    child.once('close', (code) => { clearTimeout(timer); resolve(code === 0); });
+    child.once('close', (code) => { clearTimeout(timer); resolve(code === 0 && !tooLarge && validProbeResponse(output)); });
   });
 }
 
-module.exports = { probeStub, setConnectivity, snapshotConnectivity };
+module.exports = { probeStub, setConnectivity, snapshotConnectivity, validProbeResponse };

@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
 const path = require('node:path');
-const { spawn, spawnSync } = require('node:child_process');
+const { execFile, spawn, spawnSync } = require('node:child_process');
 
 const {
   DEFAULT_STUB_API_HOST,
@@ -378,6 +378,20 @@ function makeRunner(transcript) {
   };
 }
 
+function makeAsyncRunner(transcript) {
+  return function runAsync(command, args, { timeoutMs = TIMEOUT_MS.adb, cwd = REPO_ROOT, env, input } = {}) {
+    return new Promise((resolve) => {
+      const child = execFile(command, args, { cwd, env: env ?? process.env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs }, (error, stdout, stderr) => {
+        const timedOut = Boolean(error?.killed && error?.signal === 'SIGTERM');
+        const status = error ? (typeof error.code === 'number' ? error.code : null) : 0;
+        transcript.log(formatCommand(command, args), timedOut ? 'timeout ' + timeoutMs + 'ms' : status === null ? 'error' : status);
+        resolve({ ok: !error, status, missing: error?.code === 'ENOENT', timedOut, stdout: stdout ?? '', stderr: stderr ?? '' });
+      });
+      child.stdin?.end(input);
+    });
+  };
+}
+
 function driverStateRoot(worktree = REPO_ROOT) {
   const parent = `/run/user/${process.getuid()}`;
   const stat = fs.lstatSync(parent);
@@ -443,10 +457,22 @@ function installedApkIdentity(run, serial) {
   return { sha256: parsed[1] };
 }
 
-function launchValidation(run, serial, { url, restart }) {
+async function waitForFirstScreen(run, binding, interrupted) {
+  const pinned = ['--platform', 'android', '--serial', binding.serial, '--session', binding.session, '--state-dir', binding.stateDir];
+  return waitFor(async () => {
+    for (const screen of ['welcome.screen', 'auth.login-screen', 'home.screen']) {
+      const result = await run(DRIVER, ['wait', 'id=' + screen, '1000', ...pinned], { timeoutMs: 6000, env: binding.env });
+      if (result.ok) return screen;
+      if (interrupted()) return null;
+    }
+    return null;
+  }, { timeoutMs: TIMEOUT_MS.driver, intervalMs: 250, interrupted });
+}
+
+async function launchValidationAsync(run, serial, { url, restart }) {
   const shell = (...args) => run(ADB, ['-s', serial, 'shell', formatCommand(args[0], args.slice(1))]);
-  if (restart && !shell('am', 'force-stop', APP_PACKAGE).ok) throw new Error('Could not stop the validation package for reload.');
-  const opened = shell('am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', url, '-p', APP_PACKAGE);
+  if (restart && !(await shell('am', 'force-stop', APP_PACKAGE)).ok) throw new Error('Could not stop the validation package for reload.');
+  const opened = await shell('am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', url, '-p', APP_PACKAGE);
   if (!opened.ok || /(^|\n)Error:/i.test(opened.stdout + '\n' + opened.stderr) || !/^Status: ok$/m.test(opened.stdout)) {
     throw new Error('Android did not confirm the package-scoped validation launch.');
   }
@@ -521,6 +547,7 @@ async function up(argv, deps = {}) {
   const paths = evidencePaths(revision, deps.evidenceRoot);
   const transcript = createTranscript(paths, revision);
   const run = makeRunner(transcript);
+  const runAsync = makeAsyncRunner(transcript);
   const manifest = {
     driver: DRIVER,
     revision: revision.sha,
@@ -918,11 +945,13 @@ async function up(argv, deps = {}) {
     checkpoint();
     const binding = { serial, session: manifest.session, stateDir: manifest.stateDir, metro: 'http://' + EMULATOR_HOST + ':' + METRO_PORT };
     const launchRequest = scopedRequest(['metro', 'reload'], binding, {});
-    const opened = run(DRIVER, ['open', APP_PACKAGE, '--foreground', '--platform', 'android', '--serial', serial, '--session', manifest.session, '--state-dir', manifest.stateDir, '--metro-host', EMULATOR_HOST, '--metro-port', String(METRO_PORT)], { timeoutMs: TIMEOUT_MS.driver, env: driverEnv });
+    const opened = await runAsync(DRIVER, ['open', APP_PACKAGE, '--launch-url', launchRequest.url, '--platform', 'android', '--serial', serial, '--session', manifest.session, '--state-dir', manifest.stateDir, '--metro-host', EMULATOR_HOST, '--metro-port', String(METRO_PORT)], { timeoutMs: TIMEOUT_MS.driver, env: driverEnv });
     recordDriverError(paths.driverErrorLog, 'open', opened);
     if (!opened.ok) throw new LiveUpError('DRIVER_OPEN_FAILED', 'The validation app session did not open.', 'Inspect the owned driver session and emulator state.');
     checkInterrupted();
-    launchValidation(run, serial, launchRequest);
+    const firstScreen = await waitForFirstScreen(runAsync, { ...binding, env: driverEnv }, () => interrupted);
+    if (!firstScreen) throw new LiveUpError('FIRST_SCREEN_UNAVAILABLE', 'The validation app did not reach a usable first screen.', 'Inspect the owned app session.');
+    manifest.firstScreen = firstScreen;
     driverControl = await startRunDriver({ session: manifest.session, onStop: () => controller.abort(), run: async (payload) => {
       const args = Array.isArray(payload) ? payload : payload?.args;
       const input = Array.isArray(payload) ? undefined : payload?.input;
@@ -973,10 +1002,10 @@ async function up(argv, deps = {}) {
       }
       if (request.url) {
         const start = Date.now();
-        launchValidation(run, serial, request);
+        await launchValidationAsync(runAsync, serial, request);
         return { code: 0, stdout: 'Validation package launched in ' + (Date.now() - start) + 'ms.\n' };
       }
-      const result = run(DRIVER, request.args, { timeoutMs: TIMEOUT_MS.driver, env: { ...driverEnv, ...request.env }, input });
+      const result = await runAsync(DRIVER, request.args, { timeoutMs: TIMEOUT_MS.driver, env: { ...driverEnv, ...request.env }, input });
       if (result.timedOut) setImmediate(onSignal);
       if (input !== undefined) return { code: result.ok ? 0 : (result.status || 1), stdout: result.ok ? 'Private input sent.\n' : '', stderr: result.ok ? '' : 'Private input failed.\n' };
       return { code: result.ok ? 0 : (result.status || 1), stdout: result.stdout, stderr: result.stderr };
@@ -1175,7 +1204,9 @@ module.exports = {
   formatCommand,
   generateFingerprint,
   installedApkIdentity,
-  launchValidation,
+  launchValidationAsync,
+  makeAsyncRunner,
+  waitForFirstScreen,
   main,
   build,
   cleanupJournalEntry,

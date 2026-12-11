@@ -146,6 +146,19 @@ describe('live-up paired build and start boundary', () => {
 
   }));
 
+  // The captain requires installed bytes to match the locally signer-verified APK before reuse.
+  it('refuses an installed APK whose on-device hash is not in the verified cache', () => withCache(async (_root, cache) => {
+    const apk = '/data/app/~~AhHe51PcN-Re4wRBA-oK_Q==/com.niks0501.caneguard.validation-ub8jSecoOYq1GTxZrIh8QA==/base.apk';
+    const sha = '0934b007808373ceea9d45c59489b0ccae0eae62b0340ba3b44284f1154e19d9';
+    const run = (command, args) => {
+      if (command.endsWith('fingerprint')) return { ok: true, stdout: JSON.stringify({ hash: 'a'.repeat(40) }), stderr: '' };
+      if (args.includes('path')) return { ok: true, stdout: `package:${apk}\n`, stderr: '' };
+      return { ok: true, stdout: `${sha}  ${apk}\n`, stderr: '' };
+    };
+    const deps = { templateSignerDigest: () => 'cert', listVerifiedApks: () => [{ file: '/cache/app.apk', sha: 'different', mtimeMs: 1 }] };
+    await expect(planValidationClient({ run, serial, paired: false, cacheRoot: cache, deps })).rejects.toMatchObject({ code: 'INSTALLED_IDENTITY_MISMATCH' });
+  }));
+
   it('offers the offline build when no matching release can be downloaded', () => withCache(async (_root, cache) => {
     await expect(planValidationClient({ run: fakeRun([]), serial, paired: true, cacheRoot: cache, baseEnv: {}, deps: {
       templateSignerDigest: () => 'cert', listVerifiedApks: () => [], downloadValidationApk: async () => { throw new Error('release missing'); },
@@ -184,8 +197,9 @@ describe('live-up dev client decision', () => {
     expect(decideClientAction({ cached, installedSha: 'old' })).toMatchObject({ action: 'reuse', apk: { sha: 'old' } });
   });
 
-  it('installs the newest cached build when the installed client differs or is absent', () => {
-    expect(decideClientAction({ cached, installedSha: 'other' })).toMatchObject({ action: 'install-cached', apk: { sha: 'new' } });
+  // The captain requires a mismatch to stop instead of replacing another installed APK.
+  it('refuses a mismatched installed client and installs only when absent', () => {
+    expect(decideClientAction({ cached, installedSha: 'other' })).toMatchObject({ action: 'refuse' });
     expect(decideClientAction({ cached, installedSha: null })).toMatchObject({ action: 'install-cached', apk: { sha: 'new' } });
   });
 
@@ -220,6 +234,21 @@ describe('live-up evidence and environment', () => {
       ['-s', 'emulator-5554', 'shell', 'pm', 'path', '--user', 'current', 'com.niks0501.caneguard.validation'],
       ['-s', 'emulator-5554', 'shell', 'pm', 'list', 'packages', '--user', 'current', 'com.niks0501.caneguard.validation'],
     ]);
+  });
+
+  // The captain requested on-device hashing, with unreadable and mismatched results refused.
+  it('reads the installed APK hash on the device and rejects invalid hash output', () => {
+    const apk = '/data/app/~~AhHe51PcN-Re4wRBA-oK_Q==/com.niks0501.caneguard.validation-ub8jSecoOYq1GTxZrIh8QA==/base.apk';
+    const sha = '0934b007808373ceea9d45c59489b0ccae0eae62b0340ba3b44284f1154e19d9';
+    const response = (output, ok = true) => jest.fn()
+      .mockReturnValueOnce({ ok: true, stdout: `package:${apk}\n`, stderr: '' })
+      .mockReturnValueOnce({ ok, stdout: output, stderr: '' });
+    const run = response(`${sha}  ${apk}\n`);
+    expect(installedApkIdentity(run, 'emulator-5554')).toEqual({ sha256: sha });
+    expect(run.mock.calls[1][1]).toEqual(['-s', 'emulator-5554', 'shell', 'sha256sum', apk]);
+    expect(() => installedApkIdentity(response('permission denied', false), 'emulator-5554')).toThrow(/verify/);
+    expect(() => installedApkIdentity(response(`${sha}  /data/app/other/base.apk\n`), 'emulator-5554')).toThrow(/verify/);
+    expect(() => installedApkIdentity(response(`not-a-hash  ${apk}\n`), 'emulator-5554')).toThrow(/verify/);
   });
 
   it('refuses to treat an unavailable device or a contradicted path response as an absent APK', () => {

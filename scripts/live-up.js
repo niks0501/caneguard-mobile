@@ -7,7 +7,6 @@ const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
 const path = require('node:path');
-const os = require('node:os');
 const { spawn, spawnSync } = require('node:child_process');
 
 const {
@@ -18,9 +17,9 @@ const {
 const { MOBILE_SCENARIO, REFERENCE_TIME, REPORT_IDS } = require('../validation/stub-api/mobile-scenario');
 const { acquireDeviceLane } = require('./validation-device-lane');
 const { requireUnclaimedEmulator } = require('./validation-device-claims');
-const { buildValidationApk, signerDigest, templateSignerDigest } = require('./validation-build');
+const { buildValidationApk, templateSignerDigest } = require('./validation-build');
 const { downloadValidationApk } = require('./validation-apk-download');
-const { inspectApk, listVerifiedApks, projectCacheRoot } = require('./validation-apk-cache');
+const { listVerifiedApks, projectCacheRoot } = require('./validation-apk-cache');
 const { VALIDATION_API, PAIRED_API, VALIDATION_PACKAGE: APP_PACKAGE } = require('./android-validation-identity');
 const { ownedDriverCloseArgs, scopedRequest, startRunDriver, requestRunDriver } = require('./validation-run-driver');
 const { recoverJournal } = require('./validation-recovery');
@@ -99,14 +98,13 @@ function decideClientAction({ installedSha, cached }) {
   if (match) {
     return { action: 'reuse', apk: match, reason: 'installed dev client matches the cached build for this fingerprint' };
   }
+  if (installedSha && cached.length > 0) return { action: 'refuse', reason: 'installed dev client differs from the verified cached build' };
   if (cached.length > 0) {
     const newest = [...cached].sort((a, b) => b.mtimeMs - a.mtimeMs)[0];
     return {
       action: 'install-cached',
       apk: newest,
-      reason: installedSha
-        ? 'installed dev client differs from the cached build for this fingerprint'
-        : 'dev client is not installed; cached build exists for this fingerprint',
+      reason: 'dev client is not installed; cached build exists for this fingerprint',
     };
   }
   return {
@@ -437,17 +435,12 @@ function installedApkIdentity(run, serial) {
     if (packages.ok && !packages.stderr.trim() && lines.every((line) => /^package:[a-zA-Z0-9_.]+$/.test(line)) &&
         !lines.includes('package:' + APP_PACKAGE)) return null;
   }
-  const match = /^package:(\/[^\s]+\/base\.apk)\s*$/.exec(pm.stdout);
+  const match = /^package:(\/data\/app\/[a-zA-Z0-9_~.+=\/-]+\/base\.apk)\s*$/.exec(pm.stdout);
   if (!pm.ok || !match || pm.stderr.trim()) throw new Error('Could not inspect one base APK for the installed validation package.');
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'caneguard-installed-'));
-  try {
-    const local = path.join(scratch, 'base.apk');
-    const pull = run(ADB, ['-s', serial, 'pull', match[1], local], { timeoutMs: TIMEOUT_MS.install });
-    if (!pull.ok || !fs.existsSync(local)) throw new Error('Could not read the installed validation APK.');
-    return inspectApk(local);
-  } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
-  }
+  const hash = run(ADB, ['-s', serial, 'shell', 'sha256sum', match[1]], { timeoutMs: TIMEOUT_MS.install });
+  const parsed = /^([a-f0-9]{64})\s+([^\s]+)\s*$/.exec(hash.stdout);
+  if (!hash.ok || hash.stderr.trim() || !parsed || parsed[2] !== match[1]) throw new Error('Could not verify the installed validation APK hash.');
+  return { sha256: parsed[1] };
 }
 
 function launchValidation(run, serial, { url, restart }) {
@@ -651,7 +644,7 @@ async function up(argv, deps = {}) {
           emulatorOwner.stdin.end();
           let timer;
           try {
-            await Promise.race([exited, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Emulator did not stop.')), 15000); })]);
+            await Promise.race([exited, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Emulator did not stop.')), 60000); })]);
           } finally { clearTimeout(timer); }
         }
       } catch {
@@ -818,17 +811,13 @@ async function up(argv, deps = {}) {
     const { fingerprint, decision } = await planValidationClient({ run, serial: device.serial, paired, cacheRoot, checkInterrupted, signal: controller.signal });
     manifest.fingerprint = fingerprint;
     manifest.devClient = { action: decision.action, reason: decision.reason, apkSha: decision.apk?.sha ?? null };
-    if (decision.action === 'replace-legacy') {
-      const remove = run(ADB, ['-s', device.serial, 'uninstall', '--user', 'current', APP_PACKAGE], { timeoutMs: TIMEOUT_MS.install });
-      if (!remove.ok || !/^Success\s*$/m.test(remove.stdout)) throw new Error('Could not replace the verified legacy validation package.');
-    }
-    if (decision.action === 'install-cached' || decision.action === 'replace-legacy') {
+    if (decision.action === 'install-cached') {
       const install = run(ADB, ['-s', device.serial, 'install', '-r', decision.apk.file], { timeoutMs: TIMEOUT_MS.install });
       if (!install.ok) {
         throw new LiveUpError('INSTALL_FAILED', 'Installing the verified validation APK failed: ' + install.stderr.trim().slice(0, 200), 'Inspect the validation package and signer; do not uninstall the ordinary app.');
       }
       const installedAfter = installedApkIdentity(run, device.serial);
-      if (!installedAfter || installedAfter.sha256 !== decision.apk.sha || installedAfter.packageName !== APP_PACKAGE) {
+      if (!installedAfter || installedAfter.sha256 !== decision.apk.sha) {
         throw new LiveUpError('INSTALL_IDENTITY_MISMATCH', 'The installed validation APK does not match the verified cached bytes.', 'Stop and coordinate package inspection.');
       }
     }
@@ -1085,26 +1074,6 @@ async function planValidationClient({ run, serial, paired, cacheRoot, baseEnv = 
   const fingerprint = generateFingerprint(run, env);
   const certSha256 = (deps.templateSignerDigest ?? templateSignerDigest)(REPO_ROOT, run, env);
   const installed = installedApkIdentity(run, serial);
-  let legacy = false;
-  if (installed) {
-    if (installed.packageName !== APP_PACKAGE || installed.abis.length !== 1 || installed.abis[0] !== 'x86_64' || !installed.debuggable || !installed.updatesDisabled) {
-      throw new LiveUpError('INSTALLED_IDENTITY_MISMATCH', 'The installed validation APK has an unexpected identity.', 'Coordinate the existing validation app with its owner.');
-    }
-    if (installed.certSha256 !== certSha256) {
-      const home = path.join(cacheRoot, 'validation-debug-home');
-      const keystore = path.join(home, '.android', 'debug.keystore');
-      try {
-        for (const dir of [cacheRoot, home, path.dirname(keystore)]) {
-          const stat = fs.lstatSync(dir);
-          if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o077)) throw new Error('Invalid legacy signer path.');
-        }
-        const stat = fs.lstatSync(keystore);
-        if (!stat.isFile() || stat.uid !== process.getuid() || (stat.mode & 0o077)) throw new Error('Invalid legacy signer.');
-        legacy = (deps.signerDigest ?? signerDigest)(run, keystore, { ...env, HOME: home, LC_ALL: 'C' }) === installed.certSha256;
-      } catch { legacy = false; }
-      if (!legacy) throw new LiveUpError('INSTALLED_IDENTITY_MISMATCH', 'The installed validation APK does not match a verified legacy signer.', 'Coordinate the existing validation app with its owner.');
-    }
-  }
   const expected = { packageName: APP_PACKAGE, abi: 'x86_64', fingerprint, certSha256 };
   let cached = (deps.listVerifiedApks ?? listVerifiedApks)(cacheRoot, expected);
   if (!cached.length) {
@@ -1119,7 +1088,9 @@ async function planValidationClient({ run, serial, paired, cacheRoot, baseEnv = 
   }
   checkInterrupted();
   const decision = decideClientAction({ cached, installedSha: installed?.sha256 ?? null });
-  if (legacy) decision.action = 'replace-legacy';
+  if (installed && decision.action !== 'reuse') {
+    throw new LiveUpError('INSTALLED_IDENTITY_MISMATCH', 'The installed validation APK differs from the verified cached bytes.', 'Coordinate the existing validation app with its owner.');
+  }
   return { fingerprint, installed, decision };
 }
 

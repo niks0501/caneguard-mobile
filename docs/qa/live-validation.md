@@ -40,7 +40,8 @@ It does not start a second ADB server or create reverse mappings.
 The app reaches Metro and the selected API through Android's host alias `10.0.2.2`; host health checks remain on loopback.
 Old reverse mappings are left alone unless their ownership can be demonstrated.
 An occupied port, uncertain owner, ambiguous emulator, or failed identity check stops the run.
-An existing validation package with an unverified signer is never replaced or removed automatically.
+An installed validation package is reused only when its on-device SHA-256 matches the verified cached APK, including its signer.
+A mismatch or unreadable hash stops the run without replacing or removing the package.
 For a dedicated disposable AVD, create it under an owned `ANDROID_AVD_HOME`, name it `caneguard-validation-<name>`, and set `CANEGUARD_VALIDATION_AVD` to that name before `live:up`.
 Keep both variables set for that run, and remove only the disposable AVD after all of its processes have stopped.
 A dedicated AVD may save its own state and snapshot so later runs can reuse its installed APK.

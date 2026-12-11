@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import * as Notifications from 'expo-notifications';
-import { Text, Pressable } from 'react-native';
+import { Platform, Text, Pressable } from 'react-native';
 
 import { PushPrimerCard } from '@/features/push/components/PushPrimerCard';
 import { PushProvider, usePush } from '@/features/push/providers/PushProvider';
@@ -66,6 +66,20 @@ beforeEach(() => {
 });
 
 describe('PushProvider taps', () => {
+  it('does not read or subscribe to notification taps on signed-out web login', async () => {
+    mockAuth = SIGNED_OUT;
+    const originalOS = Platform.OS;
+    try {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: 'web' });
+      await mount();
+      expect(screen.getByText('child')).toBeTruthy();
+      expect(Notifications.getLastNotificationResponse).not.toHaveBeenCalled();
+      expect(Notifications.addNotificationResponseReceivedListener).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
+    }
+  });
+
   it('routes the tap that launched the app once auth and the database are ready', async () => {
     (Notifications.getLastNotificationResponse as jest.Mock).mockReturnValue(
       response('n1', { kind: 'single', notification_id: ID }),

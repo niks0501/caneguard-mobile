@@ -10,7 +10,7 @@ import {
   useState,
   type PropsWithChildren,
 } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import { useToast } from '@/components/ui/Toast';
 import { PUSH_COPY } from '@/constants/copy';
@@ -219,6 +219,7 @@ export function PushProvider({ children }: PropsWithChildren) {
   }, []);
 
   useEffect(() => {
+    if (Platform.OS === 'web') return;
     // Cold start: the tap that launched the app is waiting in the OS.
     void Promise.resolve().then(() => enqueue(Notifications.getLastNotificationResponse()));
     const subscription = Notifications.addNotificationResponseReceivedListener(enqueue);

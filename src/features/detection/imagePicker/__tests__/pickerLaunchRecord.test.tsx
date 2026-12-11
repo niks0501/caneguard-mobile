@@ -347,6 +347,17 @@ describe('after Android recreates the activity in the same runtime', () => {
     jest.restoreAllMocks();
   });
 
+  // CAW-143 review: a first launch that native rejects (camera permission refused) never reached expo's open flag.
+  it('still absorbs the refusal on the next launch when the first launch after a loss was rejected', async () => {
+    const runtime = freshRuntime();
+    await openLaunch(runtime, respond).opened;
+    await runtime.abandonLaunchOnRootMount();
+    await expect(runtime.launchPicker(respond, jest.fn().mockRejectedValue(new Error('camera permission refused')))).rejects.toThrow('camera permission refused');
+    const native = jest.fn().mockResolvedValueOnce(cancelled).mockResolvedValueOnce(photo);
+    await expect(runtime.launchPicker(respond, native)).resolves.toEqual(photo);
+    expect(native).toHaveBeenCalledTimes(2);
+  });
+
   it('does not repeat a cancel when the lost launch had already returned from native, so native refused nothing', async () => {
     const runtime = freshRuntime();
     const lost = openLaunch(runtime, respond);

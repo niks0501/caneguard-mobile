@@ -442,7 +442,15 @@ async function openOnce<T extends { canceled: boolean }>(open: () => Promise<T>,
   const stale = staleOpen;
   staleOpen = null;
   if (!stale || stale.settled) return open();
-  const first = await open();
+  let first: T;
+  try {
+    first = await open();
+  } catch (error) {
+    // Native rejected before it reached its open flag (permission refused, no camera app), so the old call still
+    // holds the flag and the refusal is still owed to the next launch.
+    if (!stale.settled && !staleOpen) staleOpen = stale;
+    throw error;
+  }
   // An abandoned call that settles late must not open a picker over a newer launch.
   return first.canceled && flight === mine ? await open() : first;
 }

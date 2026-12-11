@@ -1,6 +1,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { readStatus } = require('./validation-device-claims');
+const { readStatus, requireUnclaimedEmulator } = require('./validation-device-claims');
+const { setConnectivity } = require('./validation-connectivity');
+const { removePhoto } = require('./validation-photo');
 const { assertOwnedStateDirectory, recoveryIdentity, recoveryPorts, recoverJournal } = require('./validation-recovery');
 const { privateStateRoot } = require('./validation-state-path');
 
@@ -28,12 +30,15 @@ function inspectOwnedClaims(run, serial, record) {
 }
 
 async function reconcileDeadOwner({ journalPath, evidenceRoot, worktree, run, requireFreePort, waitFor }) {
+  const journalStat = fs.lstatSync(journalPath);
+  if (!journalStat.isFile() || journalStat.uid !== process.getuid() || (journalStat.mode & 0o077)) throw new Error('The prior journal is not a private owned file.');
   const journal = JSON.parse(fs.readFileSync(journalPath, 'utf8'));
   const recordPath = journal.recoveryRecord;
   if (typeof recordPath !== 'string' || path.basename(recordPath) !== 'run.json') throw new Error('The prior journal has no owned run record.');
   const root = fs.realpathSync(evidenceRoot);
   const runDir = fs.realpathSync(path.dirname(recordPath));
-  if (!runDir.startsWith(root + path.sep) || !fs.lstatSync(recordPath).isFile()) throw new Error('The prior run record is outside the evidence root.');
+  const recordStat = fs.lstatSync(recordPath);
+  if (!runDir.startsWith(root + path.sep) || !recordStat.isFile() || recordStat.uid !== process.getuid() || (recordStat.mode & 0o077)) throw new Error('The prior run record is not a private owned file inside the evidence root.');
   const record = JSON.parse(fs.readFileSync(recordPath, 'utf8'));
   recoveryIdentity(journal, record, worktree, runDir);
   if (recordedProcessAlive(record.supervisorPid, record.supervisorStart)) throw new Error('The prior supervisor is still running.');
@@ -53,6 +58,13 @@ async function reconcileDeadOwner({ journalPath, evidenceRoot, worktree, run, re
     if (!released.ok) throw new Error('The prior owned stale claim could not be reconciled.');
     claims = inspectOwnedClaims(run, journal.serial, record);
     if (claims.active.length || claims.stale.length) throw new Error('An emulator claim remains after reconciliation.');
+  }
+  if ((journal.connectivity || journal.photo) && journal.ownedEmulator === false) {
+    requireUnclaimedEmulator(run, journal.serial);
+    const avd = run('adb', ['-s', journal.serial, 'emu', 'avd', 'name']);
+    if (!avd.ok || avd.stdout.trim().split(/\r?\n/)[0] !== 'caneguard-api35') throw new Error('The borrowed validation emulator is unavailable for restoration.');
+    if (journal.connectivity) setConnectivity(run, journal.serial, journal.connectivity);
+    if (journal.photo) removePhoto(run, journal.serial, journal.photo, journal.session);
   }
   const released = await waitFor(async () => {
     const devices = run('adb', ['devices']);

@@ -26,6 +26,8 @@ const { ownedDriverCloseArgs, scopedRequest, startRunDriver, requestRunDriver } 
 const { recoverJournal } = require('./validation-recovery');
 const { reconcileDeadOwner } = require('./validation-reconcile');
 const { privateStateRoot } = require('./validation-state-path');
+const { probeStub, setConnectivity, snapshotConnectivity } = require('./validation-connectivity');
+const { addPhoto, photoIdentity, photoState, removePhoto } = require('./validation-photo');
 
 const REPO_ROOT = fs.realpathSync(path.join(__dirname, '..'));
 const METRO_PORT = 8081;
@@ -515,7 +517,7 @@ function startMetro(env, logFile) {
 /** A resource counts as attempted once its start is intended, not only once its process exists. */
 function cleanupJournalEntry({ serial, manifest, paired, sessionAttempted, metro, metroIntent, fixture, fixtureIntent }) {
   return { serial, session: manifest.session, recoveryRecord: manifest.recoveryRecord, ownedEmulator: manifest.ownsEmulator, driverAttempted: sessionAttempted, metroAttempted: Boolean(metro) || metroIntent, paired,
-    fixtureAttempted: Boolean(fixture) || fixtureIntent, pendingCleanup: manifest.pendingCleanup, cleanupError: manifest.cleanupError };
+    fixtureAttempted: Boolean(fixture) || fixtureIntent, pendingCleanup: manifest.pendingCleanup, connectivity: manifest.connectivity, photo: manifest.photo, cleanupError: manifest.cleanupError };
 }
 
 async function up(argv, deps = {}) {
@@ -586,6 +588,27 @@ async function up(argv, deps = {}) {
         await driverControl.close();
       } catch {
         manifest.cleanupError = 'The owned driver listener did not close cleanly.';
+      }
+    }
+    if (manifest.photo) {
+      try {
+        if (!lane.held()) throw new Error('The validation lane was lost.');
+        removePhoto(run, serial, manifest.photo, manifest.session);
+        delete manifest.photo;
+        checkpoint();
+      } catch {
+        manifest.cleanupError = 'The owned validation photo could not be removed.';
+      }
+    }
+    if (manifest.connectivity) {
+      try {
+        if (!lane.held()) throw new Error('The validation lane was lost.');
+        stub?.setOffline(false);
+        setConnectivity(run, serial, manifest.connectivity);
+        delete manifest.connectivity;
+        checkpoint();
+      } catch {
+        manifest.cleanupError = 'The emulator connectivity state could not be restored.';
       }
     }
     if (sessionAttempted) {
@@ -907,7 +930,7 @@ async function up(argv, deps = {}) {
     if (!opened.ok) throw new LiveUpError('DRIVER_OPEN_FAILED', 'The validation app session did not open.', 'Inspect the owned driver session and emulator state.');
     checkInterrupted();
     launchValidation(run, serial, launchRequest);
-    driverControl = await startRunDriver({ session: manifest.session, run: (payload) => {
+    driverControl = await startRunDriver({ session: manifest.session, run: async (payload) => {
       const args = Array.isArray(payload) ? payload : payload?.args;
       const input = Array.isArray(payload) ? undefined : payload?.input;
       if (input !== undefined && (typeof input !== 'string' || !args?.includes('--text-stdin') || Buffer.byteLength(input) > 8192)) throw new Error('Invalid private input.');
@@ -915,13 +938,51 @@ async function up(argv, deps = {}) {
       if (manifest.result !== 'READY' || interrupted || !lane?.held() || metro?.exitCode !== null || metro?.signalCode !== null || (paired && (fixture?.exitCode !== null || fixture?.signalCode !== null))) {
         throw new Error('The validation supervisor is not accepting commands.');
       }
-      const request = scopedRequest(args, binding, { root: REPO_ROOT, scenario: MOBILE_SCENARIO, reportIds: REPORT_IDS });
+      const request = scopedRequest(args, binding, { root: REPO_ROOT, scenario: MOBILE_SCENARIO, reportIds: REPORT_IDS, paired });
+      if (request.photo) {
+        if (manifest.photo) throw new Error('This run already added a validation photo.');
+        const photo = photoIdentity(REPO_ROOT, manifest.session);
+        if (photoState(run, serial, photo, manifest.session) !== 'absent') throw new Error('The validation photo destination already exists.');
+        manifest.photo = photo;
+        checkpoint();
+        try { addPhoto(run, serial, photo, manifest.session); }
+        catch (error) {
+          if (error.code === 'PHOTO_NOT_CREATED') { delete manifest.photo; checkpoint(); }
+          throw error;
+        }
+        return { code: 0, stdout: 'The validation photo was copied and indexed.\n' };
+      }
+      if (request.offline) {
+        if (request.offline === 'on') {
+          if (manifest.connectivity) throw new Error('The offline check is already active.');
+          if (!await probeStub(serial)) throw new Error('The emulator cannot reach the stub before the offline check.');
+          manifest.connectivity = snapshotConnectivity(run, serial);
+          checkpoint();
+          try {
+            setConnectivity(run, serial, { airplane: true, wifi: false, data: false });
+            stub.setOffline(true);
+            if (await probeStub(serial)) throw new Error('The emulator can still reach the offline stub.');
+          } catch (error) {
+            stub.setOffline(false);
+            try { setConnectivity(run, serial, manifest.connectivity); delete manifest.connectivity; checkpoint(); } catch { checkpoint(); }
+            throw error;
+          }
+          return { code: 0, stdout: 'The emulator cannot reach the isolated stub.\n' };
+        }
+        if (!manifest.connectivity) throw new Error('No offline check is active.');
+        stub.setOffline(false);
+        setConnectivity(run, serial, manifest.connectivity);
+        if (!await probeStub(serial)) throw new Error('The emulator cannot reach the restored stub.');
+        delete manifest.connectivity;
+        checkpoint();
+        return { code: 0, stdout: 'The emulator can reach the restored stub.\n' };
+      }
       if (request.url) {
         const start = Date.now();
         launchValidation(run, serial, request);
         return { code: 0, stdout: 'Validation package launched in ' + (Date.now() - start) + 'ms.\n' };
       }
-      const result = run(DRIVER, request.args, { timeoutMs: TIMEOUT_MS.driver, env: driverEnv, input });
+      const result = run(DRIVER, request.args, { timeoutMs: TIMEOUT_MS.driver, env: { ...driverEnv, ...request.env }, input });
       if (result.timedOut) setImmediate(onSignal);
       if (input !== undefined) return { code: result.ok ? 0 : (result.status || 1), stdout: result.ok ? 'Private input sent.\n' : '', stderr: result.ok ? '' : 'Private input failed.\n' };
       return { code: result.ok ? 0 : (result.status || 1), stdout: result.stdout, stderr: result.stderr };

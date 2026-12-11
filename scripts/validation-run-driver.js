@@ -3,21 +3,39 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { VALIDATION_PACKAGE, VALIDATION_SCHEME, VALIDATION_SLUG } = require('./android-validation-identity');
+const { FAKE_ACCOUNT, FAKE_FARMER_ACCOUNT, FAKE_PASSWORD } = require('../validation/stub-api/fixtures');
 
 const MAX_REQUEST_BYTES = 16 * 1024;
 const NAVIGATION = new Set(['snapshot', 'click', 'press', 'fill', 'type', 'scroll', 'back', 'wait', 'is', 'get', 'find', 'screenshot']);
 const NAVIGATION_FLAGS = new Set(['-i', '--settle', '--json', '--first', '--last', '--full', '--overlay', '--text-stdin']);
 
-function scopedRequest(args, binding, { root, scenario, reportIds }) {
+function scopedRequest(args, binding, { root, scenario, reportIds, paired = false }) {
   if (!Array.isArray(args) || !args.length || args.some((arg) => typeof arg !== 'string' || arg.includes('\0'))) {
     throw new Error('Expected a validation navigation, launch or replay command.');
   }
   const pinned = ['--platform', 'android', '--serial', binding.serial, '--session', binding.session, '--state-dir', binding.stateDir];
+  if (args.length === 2 && args[0] === 'photo' && args[1] === 'add') return { photo: 'add' };
+  if (args.length === 2 && args[0] === 'offline' && ['on', 'off'].includes(args[1])) {
+    if (paired) throw new Error('Offline control is restricted to the isolated mobile stub.');
+    return { offline: args[1] };
+  }
   if (args.length === 2 && args[0] === 'metro' && args[1] === 'reload') {
     return { restart: true, url: `exp+${VALIDATION_SLUG}://expo-development-client/?url=${encodeURIComponent(binding.metro)}` };
   }
   if (args.length === 2 && args[0] === 'route' && args[1] === 'storage-debug') {
     return { url: `${VALIDATION_SCHEME}://storage-debug` };
+  }
+  if (args[0] === 'replay' && args[1] === 'sign-in') {
+    if (args.length !== 3 || !['farmer', 'staff'].includes(args[2]) || paired) throw new Error('Sign-in replay requires farmer or staff with the isolated stub.');
+    const flow = path.join(root, '.agent-device', 'flows', 'android-validation', 'sign-in.ad');
+    if (!fs.existsSync(flow) || fs.realpathSync(flow) !== flow || !fs.lstatSync(flow).isFile()) throw new Error('The validation sign-in replay is unavailable.');
+    const steps = fs.readFileSync(flow, 'utf8').split(/\r?\n/).map((line) => line.trim());
+    if (steps.some((line) => line && !line.startsWith('#') &&
+        (!NAVIGATION.has(line.split(/\s+/, 1)[0]) || /(^|\s)--(?:session|state-dir|platform|serial|device|app|target-app)\b/.test(line)))) {
+      throw new Error('The sign-in replay may only navigate in the already-open validation session.');
+    }
+    const account = args[2] === 'farmer' ? FAKE_FARMER_ACCOUNT : FAKE_ACCOUNT;
+    return { args: ['replay', flow, ...pinned], env: { AD_VAR_VALIDATION_EMAIL: account.email, AD_VAR_VALIDATION_PASSWORD: FAKE_PASSWORD } };
   }
   if (args[0] === 'replay' && args[1] === 'reconnect') {
     const resume = args.slice(2);
@@ -65,6 +83,8 @@ function ownedDriverCloseArgs(binding) {
 async function startRunDriver({ session, run }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cgv-'));
   const socketPath = path.join(dir, 'driver.sock');
+  let busy = false;
+  let active;
   const server = http.createServer(async (req, res) => {
     try {
       if (req.method !== 'POST' || req.url !== '/' || req.headers['x-validation-session'] !== session) {
@@ -78,7 +98,13 @@ async function startRunDriver({ session, run }) {
         if (bytes > MAX_REQUEST_BYTES) throw new Error('Driver request is too large.');
         chunks.push(chunk);
       }
-      const result = run(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      if (busy) throw new Error('The validation driver is already handling a command.');
+      busy = true;
+      let result;
+      try {
+        active = Promise.resolve().then(() => run(JSON.parse(Buffer.concat(chunks).toString('utf8'))));
+        result = await active;
+      } finally { busy = false; active = undefined; }
       res.end(JSON.stringify(result));
     } catch (error) {
       res.end(JSON.stringify({ code: 1, stderr: error.message + '\n' }));
@@ -101,6 +127,7 @@ async function startRunDriver({ session, run }) {
         server.close((error) => error ? reject(error) : resolve());
         server.closeAllConnections();
       });
+      if (active) await active.catch(() => {});
       fs.rmdirSync(dir);
     },
   };

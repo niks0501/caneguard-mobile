@@ -289,7 +289,7 @@ function createRequestHandler({
         ? body.password
         : '';
       const entry = ACCOUNT_BY_EMAIL.get(email);
-      if (!entry || password !== FAKE_PASSWORD || (mobileScenario && entry.account !== FAKE_ACCOUNT)) {
+      if (!entry || password !== FAKE_PASSWORD) {
         sendJson(res, 401, {
           code: 'INVALID_CREDENTIALS',
           message: 'The email or password is incorrect.',
@@ -319,7 +319,10 @@ function createRequestHandler({
     }
 
     if (pathname === LOGOUT_PATH && req.method === 'DELETE') {
-      if (mobileScenario && !allowMobileReporter(req, res)) return;
+      if (mobileScenario && !authorizedAccount(req)) {
+        sendJson(res, 401, { code: 'UNAUTHENTICATED', message: 'The validation session is not signed in.' });
+        return;
+      }
       sendJson(res, 200, { message: 'The validation session ended.' });
       return;
     }
@@ -415,16 +418,12 @@ function startStubServer(options = {}) {
     ]),
   );
   const validationFiles = new Map();
-  const server = http.createServer(
-    createRequestHandler({
-      log,
-      mobileScenario,
-      seedImageAssets,
-      syncBefore,
-      validationFiles,
-      visits,
-    }),
-  );
+  let offline = false;
+  const handler = createRequestHandler({ log, mobileScenario, seedImageAssets, syncBefore, validationFiles, visits });
+  const server = http.createServer((req, res) => {
+    if (offline) { req.socket.destroy(); return; }
+    void handler(req, res);
+  });
 
   return new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -438,6 +437,11 @@ function startStubServer(options = {}) {
             server.close((error) => (error ? failed(error) : closed()));
           }),
         server,
+        setOffline(value) {
+          if (!mobileScenario || typeof value !== 'boolean') throw new Error('Offline control is restricted to the mobile validation stub.');
+          offline = value;
+          if (offline) server.closeAllConnections();
+        },
         syncBefore,
         today,
         validationFiles,

@@ -24,6 +24,32 @@ describe('approved exact-run validation driver', () => {
     expect(() => scopedRequest(['replay', '.agent-device/flows/t10/04-mobile-connectivity-recovery-sync.ad'], binding, {})).toThrow(/without app, device, session/);
   });
 
+  it('accepts only the owned photo fixture command', () => {
+    expect(scopedRequest(['photo', 'add'], binding, {})).toEqual({ photo: 'add' });
+    expect(() => scopedRequest(['photo', 'add', '/sdcard/other.jpg'], binding, {})).toThrow();
+  });
+
+  it('limits the offline command to the owned stub session', () => {
+    expect(scopedRequest(['offline', 'on'], binding, { paired: false })).toEqual({ offline: 'on' });
+    expect(scopedRequest(['offline', 'off'], binding, { paired: false })).toEqual({ offline: 'off' });
+    expect(() => scopedRequest(['offline', 'on'], binding, { paired: true })).toThrow(/isolated mobile stub/);
+    expect(() => scopedRequest(['offline', 'on', '--serial', 'emulator-5556'], binding, {})).toThrow();
+  });
+
+  it('binds approved fake sign-in replay to the active session and refuses paired credentials', () => {
+    const path = require('node:path');
+    const { FAKE_ACCOUNT, FAKE_FARMER_ACCOUNT, FAKE_PASSWORD } = require('../../validation/stub-api/fixtures');
+    const root = path.resolve(__dirname, '../..');
+    const options = { root, paired: false };
+    const farmer = scopedRequest(['replay', 'sign-in', 'farmer'], binding, options);
+    const staff = scopedRequest(['replay', 'sign-in', 'staff'], binding, options);
+    expect(farmer.env).toEqual({ AD_VAR_VALIDATION_EMAIL: FAKE_FARMER_ACCOUNT.email, AD_VAR_VALIDATION_PASSWORD: FAKE_PASSWORD });
+    expect(staff.env.AD_VAR_VALIDATION_EMAIL).toBe(FAKE_ACCOUNT.email);
+    expect(farmer.args).toContain(binding.session);
+    expect(() => scopedRequest(['replay', 'sign-in', 'farmer'], binding, { ...options, paired: true })).toThrow(/isolated stub/);
+    expect(() => scopedRequest(['replay', 'sign-in', 'other'], binding, options)).toThrow(/farmer or staff/);
+  });
+
   it('accepts private stdin only for a fill on a snapshot reference', () => {
     expect(scopedRequest(['fill', '@e3', '--text-stdin'], binding, {}).args).toContain('--text-stdin');
     expect(() => scopedRequest(['snapshot', '--text-stdin'], binding, {})).toThrow(/only supported for fill/);

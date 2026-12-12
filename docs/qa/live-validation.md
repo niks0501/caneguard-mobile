@@ -67,6 +67,17 @@ Each run records its fingerprint, package, outcomes and startup phase timings in
 A new start reconciles a dead supervisor's recorded resources, but refuses foreign or ambiguous claims.
 It archives the prior journal and driver state only after ownership and cleanup checks; it does not remove an uncertain reverse mapping.
 If automatic recovery refuses, preserve the evidence and coordinate the reported owner or resource instead of deleting a claim or journal.
+For an owned run whose private driver state was lost after a host reboot, the recovery-only command can inspect the exact recorded run from another checkout of the same repository:
+
+```bash
+CANEGUARD_LIVE_EVIDENCE_DIR=<original-evidence-root> npm run live:up -- recover --after-reboot <absolute-run-record> <dead-driver-pid>
+```
+
+The command takes the shared lane lock and requires a private run record and journal from before the current boot, an absent private runtime root on tmpfs, an absent supervisor and owned emulator, free recorded ports, and one matching dead Agent Device claim.
+The caller supplies the dead driver PID from the observed claim; the session, workspace, state directory and PID must all match.
+It refuses foreign claims and preserves the journal when its checks fail.
+It archives proof and the original journal before clearing the journal; it does not recreate missing driver state or start an emulator.
+A missing directory alone is not evidence of a reboot, and ambiguous or inaccessible resources still require coordination.
 
 ## Isolated paired runtime
 

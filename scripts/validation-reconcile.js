@@ -4,7 +4,7 @@ const { readStatus, requireUnclaimedEmulator } = require('./validation-device-cl
 const { setConnectivity } = require('./validation-connectivity');
 const { removePhoto } = require('./validation-photo');
 const { DEFAULT_AVD, validAvdName } = require('./validation-avd');
-const { assertOwnedStateDirectory, recoveryIdentity, recoveryPorts, recoverJournal } = require('./validation-recovery');
+const { assertOwnedStateDirectory, recoveryIdentity, recoveryPorts, recoverJournal, requireRecoverableState } = require('./validation-recovery');
 const { privateStateRoot } = require('./validation-state-path');
 
 function recordedProcessAlive(pid, start) {
@@ -47,7 +47,13 @@ async function reconcileDeadOwner({ journalPath, evidenceRoot, worktree, run, re
     if (record.stateDir !== path.join(privateStateRoot(worktree), record.session)) throw new Error('Legacy driver state requires manual recovery.');
     assertOwnedStateDirectory(record.stateDir, privateStateRoot(worktree));
   }
+  const archive = path.join(runDir, `cleanup-archive-${journal.session}`, 'driver-state');
+  requireRecoverableState({ stateExists: fs.existsSync(record.stateDir), staged: fs.existsSync(archive), driverAttempted: journal.driverAttempted });
   let claims = inspectOwnedClaims(run, journal.serial, record);
+  if (claims.active.length || claims.stale.length) {
+    await recoverJournal({ journalPath, recordPath, evidenceRoot: root, worktree, requireFreePort, preflight: true,
+      checkClaims: (claimRun, serial, owner) => inspectOwnedClaims(claimRun, serial, owner) });
+  }
   if (claims.active.length) {
     const stopped = run('agent-device', ['daemon', 'stop', '--state-dir', record.stateDir]);
     if (!stopped.ok) throw new Error('The prior owned Agent Device daemon could not be stopped.');
@@ -82,4 +88,34 @@ async function reconcileDeadOwner({ journalPath, evidenceRoot, worktree, run, re
   return recoverJournal({ journalPath, recordPath, evidenceRoot: root, worktree, requireFreePort });
 }
 
-module.exports = { inspectOwnedClaims, reconcileDeadOwner, recordedProcessAlive };
+async function reconcileRebootOwner({ journalPath, recordPath, evidenceRoot, worktree, requireFreePort, expectedDriverPid, run, recover = recoverJournal }) {
+  const journal = JSON.parse(fs.readFileSync(journalPath, 'utf8'));
+  const record = JSON.parse(fs.readFileSync(recordPath, 'utf8'));
+  if (journal.recoveryRecord !== recordPath || journal.ownedEmulator !== true || journal.driverAttempted !== true) {
+    throw new Error('The reboot recovery record does not match an owned run.');
+  }
+  const options = { journalPath, recordPath, evidenceRoot, worktree, requireFreePort, rebootRecovery: true, expectedDriverPid };
+  const checkClaims = (claimRun, serial, owner, staged) => {
+    const claims = inspectOwnedClaims(claimRun, serial, owner);
+    if (!Number.isSafeInteger(expectedDriverPid) || expectedDriverPid <= 0 || claims.active.length ||
+        (claims.stale.length === 0 ? !staged : claims.stale.length !== 1 ||
+          claims.stale[0].classification !== 'owner-process-dead' || claims.stale[0].owner?.pid !== expectedDriverPid)) {
+      throw new Error('The exact dead owner claim is not available for reboot recovery.');
+    }
+    return claims;
+  };
+  const prepared = await recover({ ...options, preflight: true, checkClaims });
+  if (typeof prepared.stage !== 'function' || typeof prepared.finish !== 'function') throw new Error('Recovery did not prepare the journal archive.');
+  const claims = checkClaims(run, journal.serial, record, prepared.rebootArchiveStaged);
+  prepared.stage();
+  if (claims.stale.length) {
+    checkClaims(run, journal.serial, record, false);
+    const released = run('agent-device', ['device', 'release', '--platform', 'android', '--serial', journal.serial, '--stale', '--json']);
+    if (!released.ok) throw new Error('The prior owned stale claim could not be reconciled.');
+  }
+  const remaining = inspectOwnedClaims(run, journal.serial, record);
+  if (remaining.active.length || remaining.stale.length) throw new Error('An emulator claim remains after reconciliation.');
+  return prepared.finish();
+}
+
+module.exports = { inspectOwnedClaims, reconcileDeadOwner, recordedProcessAlive, reconcileRebootOwner };

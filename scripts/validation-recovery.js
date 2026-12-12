@@ -6,8 +6,8 @@ const crypto = require('node:crypto');
 const { privateStateRoot } = require('./validation-state-path');
 const { DEFAULT_STUB_API_PORT } = require('../validation/stub-api/server');
 
-function checked(command, args, allowed = [0]) {
-  const result = spawnSync(command, args, { encoding: 'utf8', timeout: 30000, maxBuffer: 32 * 1024 * 1024 });
+function checked(command, args, allowed = [0], execute = spawnSync) {
+  const result = execute(command, args, { encoding: 'utf8', timeout: 30000, maxBuffer: 32 * 1024 * 1024 });
   if (!allowed.includes(result.status) || result.stderr || result.error) throw new Error(`Could not verify ${command} safely.`);
   return result.stdout;
 }
@@ -55,7 +55,56 @@ function assertNoSessionReferences(output, session, stateDir, description) {
   if (output.includes(session) || output.includes(stateDir)) throw new Error(`${description} still names the recorded session or state directory.`);
 }
 
-async function recoverJournal({ journalPath, recordPath, evidenceRoot, worktree, requireFreePort }) {
+function isAbsent(target) {
+  try {
+    fs.lstatSync(target);
+    return false;
+  } catch (error) {
+    if (error.code === 'ENOENT') return true;
+    throw error;
+  }
+}
+
+function verifyRebootStateLoss({ journalPath, recordPath, record, journal, worktree }) {
+  const privateRoot = privateStateRoot(worktree);
+  if (record.stateDir !== path.join(privateRoot, journal.session) || !isAbsent(privateRoot)) {
+    throw new Error('The missing driver state is not proven to be lost on reboot.');
+  }
+  const runtime = path.dirname(privateRoot);
+  const stat = fs.lstatSync(runtime);
+  if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o777) !== 0o700 ||
+      fs.realpathSync(runtime) !== runtime || fs.statfsSync(runtime).type !== 0x01021994) {
+    throw new Error('The driver runtime is not a private owned tmpfs.');
+  }
+  const match = fs.readFileSync('/proc/stat', 'utf8').match(/^btime (\d+)$/m);
+  const bootMs = match && Number(match[1]) * 1000;
+  if (!Number.isSafeInteger(bootMs) || bootMs <= 0 || [journalPath, recordPath].some((file) => {
+    const fileStat = fs.lstatSync(file);
+    return !fileStat.isFile() || fileStat.uid !== process.getuid() || (fileStat.mode & 0o077) ||
+      fileStat.mtimeMs >= bootMs || fileStat.ctimeMs >= bootMs;
+  })) throw new Error('The journal and run record do not prove a prior boot.');
+}
+
+function verifyRebootArchive({ archive, journalPath, session, expectedDriverPid }) {
+  if (!fs.existsSync(archive)) return false;
+  assertPrivateOwned(archive, 'archive');
+  const readPrivate = (name) => {
+    const file = path.join(archive, name);
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.uid !== process.getuid() || (stat.mode & 0o077)) throw new Error('The staged recovery archive is not private and owned.');
+    return fs.readFileSync(file);
+  };
+  const stagedJournal = readPrivate('journal.json');
+  const proof = JSON.parse(readPrivate('proof.json'));
+  const stage = JSON.parse(readPrivate('stage.json'));
+  if (!stagedJournal.equals(fs.readFileSync(journalPath)) || !['prepared', 'complete'].includes(proof.status) || proof.session !== session || proof.expectedDriverPid !== expectedDriverPid ||
+      stage.session !== session || stage.stateDigest !== null || fs.existsSync(path.join(archive, 'driver-state'))) {
+    throw new Error('The staged reboot archive does not match this recovery.');
+  }
+  return true;
+}
+
+async function recoverJournal({ journalPath, recordPath, evidenceRoot, worktree, requireFreePort, rebootRecovery = false, expectedDriverPid, preflight = false, checkClaims, execute = spawnSync }) {
   const runDir = fs.realpathSync(path.dirname(recordPath));
   const root = fs.realpathSync(evidenceRoot);
   if (!runDir.startsWith(root + path.sep) || path.basename(recordPath) !== 'run.json' || !fs.lstatSync(recordPath).isFile()) throw new Error('Run evidence is not inside this task evidence root.');
@@ -66,16 +115,19 @@ async function recoverJournal({ journalPath, recordPath, evidenceRoot, worktree,
   const archive = path.join(runDir, `cleanup-archive-${journal.session}`);
   const archivedState = path.join(archive, 'driver-state');
   const stateExists = fs.existsSync(record.stateDir);
-  // A retry may find the state already moved into the staged archive.
-  requireRecoverableState({ stateExists, staged: fs.existsSync(archivedState), driverAttempted: journal.driverAttempted });
+  const lostOnReboot = rebootRecovery && !stateExists && !fs.existsSync(archivedState) && journal.driverAttempted === true;
+  if (rebootRecovery && !lostOnReboot) throw new Error('Reboot recovery requires missing driver state from an attempted run.');
+  let rebootArchiveStaged = false;
+  if (lostOnReboot) {
+    verifyRebootStateLoss({ journalPath, recordPath, record, journal, worktree });
+    rebootArchiveStaged = verifyRebootArchive({ archive, journalPath, session: journal.session, expectedDriverPid });
+  } else requireRecoverableState({ stateExists, staged: fs.existsSync(archivedState), driverAttempted: journal.driverAttempted });
   const privateRoot = privateStateRoot(worktree);
-  if (!stateExists) {
-    // Nothing left to check: the owned directory was already staged.
-  } else if (record.stateDir === path.join(privateRoot, journal.session)) {
+  if (stateExists && record.stateDir === path.join(privateRoot, journal.session)) {
     assertOwnedStateDirectory(record.stateDir, privateRoot);
     const runtime = fs.lstatSync(path.dirname(privateRoot));
     if (!runtime.isDirectory() || runtime.uid !== process.getuid() || (runtime.mode & 0o777) !== 0o700 || fs.realpathSync(path.dirname(privateRoot)) !== path.dirname(privateRoot)) throw new Error('The user runtime directory must be private and owned.');
-  } else {
+  } else if (stateExists) {
     const state = fs.lstatSync(record.stateDir);
     if (!state.isDirectory() || state.uid !== process.getuid() || (state.mode & 0o777) !== 0o700 || fs.realpathSync(record.stateDir) !== record.stateDir) throw new Error('The legacy driver state directory must be private and owned.');
   }
@@ -84,10 +136,10 @@ async function recoverJournal({ journalPath, recordPath, evidenceRoot, worktree,
     if (stat.slice(stat.lastIndexOf(')') + 1).trim().split(/\s+/)[19] === record.supervisorStart) throw new Error('The recorded supervisor is still running.');
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
   const uid = String(process.getuid());
-  const processes = checked('ps', ['-u', uid, '-o', 'pid=,args=']);
+  const processes = checked('ps', ['-u', uid, '-o', 'pid=,args='], [0], execute);
   const own = ownProcessChain();
   assertNoSessionReferences(withoutOwnArgument(processes, own, recordPath), journal.session, record.stateDir, 'A process');
-  const openFiles = checked('lsof', ['-nP', '-u', uid]);
+  const openFiles = checked('lsof', ['-nP', '-u', uid], [0], execute);
   const unreadable = [...new Set(openFiles.split('\n').filter((line) => /\bunknown\b|permission denied/i.test(line)).map((line) => line.trim().split(/\s+/)[1]))];
   for (const pid of unreadable) {
     if (!/^\d+$/.test(pid)) throw new Error('Could not identify an inaccessible same-user process.');
@@ -97,28 +149,35 @@ async function recoverJournal({ journalPath, recordPath, evidenceRoot, worktree,
     if (/node|agent.device/i.test(identity)) throw new Error('A possible same-user driver process has inaccessible open files.');
   }
   assertNoSessionReferences(openFiles, journal.session, record.stateDir, 'An open file');
-  const run = (command, args) => { const result = spawnSync(command, args, { encoding: 'utf8', timeout: 30000 }); return { ok: result.status === 0, stdout: result.stdout }; };
-  requireUnclaimedEmulator(run, journal.serial);
-  const devices = checked('adb', ['devices']);
+  const run = (command, args) => { const result = execute(command, args, { encoding: 'utf8', timeout: 30000 }); return { ok: result.status === 0, stdout: result.stdout }; };
+  if (checkClaims) checkClaims(run, journal.serial, record, rebootArchiveStaged);
+  else requireUnclaimedEmulator(run, journal.serial);
+  const devices = checked('adb', ['devices'], [0], execute);
   const borrowed = journal.ownedEmulator === false;
   const emulatorListed = devices.split('\n').some((line) => line.trim().startsWith(journal.serial + '\t'));
   if (!borrowed && emulatorListed) throw new Error('The recorded emulator is still listed.');
   if (borrowed && emulatorListed && journal.pendingCleanup) {
     if (journal.pendingCleanup.serial !== journal.serial || !Array.isArray(journal.pendingCleanup.mappings)) throw new Error('The previous mapping record is ambiguous.');
-    const mappings = checked('adb', ['-s', journal.serial, 'reverse', '--list']);
+    const mappings = checked('adb', ['-s', journal.serial, 'reverse', '--list'], [0], execute);
     if (mappings.split('\n').some((line) => journal.pendingCleanup.mappings.includes(line.trim().split(/\s+/)[1]))) {
       throw new Error('A previous reverse mapping remains and its current ownership is not proven.');
     }
   }
   const port = Number(journal.serial.slice('emulator-'.length));
   const ports = [...(borrowed ? [] : [port, port + 1]), ...recoveryPorts(journal)];
-  const listeners = checked('ss', ['-H', '-ltn']);
+  const listeners = checked('ss', ['-H', '-ltn'], [0], execute);
   if (listeners.split('\n').some((line) => ports.some((p) => new RegExp(`(?:^|\\s)\\S+:${p}\\s`).test(line)))) throw new Error('An emulator or paired runtime port is still listening.');
   for (const p of ports) await requireFreePort(p);
   const proof = path.join(archive, 'proof.json');
-  const proofBody = JSON.stringify({ session: journal.session, serial: journal.serial, processScope: `uid ${uid}`, unreadableSameUserPids: unreadable, checks: ['matching worktree and run record', 'owned private driver state directory without symlinks', 'recorded supervisor absent', 'no same-user process command line or open file names the session or state directory', 'no active or stale claims', borrowed ? 'borrowed emulator left untouched' : 'owned emulator absent', borrowed ? 'Metro and fixture ports free' : 'emulator, Metro and fixture ports free'] }, null, 2) + '\n';
-  archiveJournal({ journalPath, archive, stateDir: record.stateDir, session: journal.session, proofBody });
-  return { archive, proof };
+  const proofBody = JSON.stringify({ session: journal.session, serial: journal.serial, ...(lostOnReboot ? { expectedDriverPid } : {}), processScope: `uid ${uid}`, unreadableSameUserPids: unreadable, checks: ['matching worktree and run record', lostOnReboot ? 'private tmpfs state absent after recorded prior boot' : 'owned private driver state directory without symlinks', 'recorded supervisor absent', 'no same-user process command line or open file names the session or state directory', 'no active or stale claims', borrowed ? 'borrowed emulator left untouched' : 'owned emulator absent', borrowed ? 'Metro and fixture ports free' : 'emulator, Metro and fixture ports free'] }, null, 2) + '\n';
+  const archiveOptions = { journalPath, archive, stateDir: record.stateDir, session: journal.session, proofBody, missingStateOnly: lostOnReboot };
+  const stage = () => archiveJournal({ ...archiveOptions, stageOnly: true });
+  const finish = () => {
+    archiveJournal(archiveOptions);
+    return { archive, proof };
+  };
+  if (preflight) return { archive, proof, stage, finish, rebootArchiveStaged };
+  return finish();
 }
 
 /** Ports the journaled mode could still hold: Metro, plus paired fixture or default stub. An old journal names no mode, so every candidate is checked. */
@@ -171,13 +230,18 @@ function assertPrivateOwned(target, what) {
  * the single completion record: it binds the staged state to the session and its digest,
  * and every retry checks it before the source or journal is removed.
  */
-function archiveJournal({ journalPath, archive, stateDir, session, proofBody, ops = {} }) {
+function archiveJournal({ journalPath, archive, stateDir, session, proofBody, missingStateOnly = false, stageOnly = false, ops = {} }) {
+  if (stageOnly && !missingStateOnly) throw new Error('Only absent reboot state can be staged before claim release.');
+  if (missingStateOnly && !isAbsent(path.dirname(stateDir))) throw new Error('The supposedly missing private runtime has appeared.');
   const rename = ops.rename ?? fs.renameSync;
   const copyTree = ops.copyTree ?? ((from, to) => checked('cp', ['-a', '--', from, to]));
   fs.mkdirSync(archive, { recursive: true, mode: 0o700 });
   assertPrivateOwned(archive, 'archive');
   const proof = path.join(archive, 'proof.json');
-  if (!fs.existsSync(proof)) writeFileAtomic(proof, proofBody);
+  if (missingStateOnly) {
+    const proofRecord = JSON.parse(proofBody);
+    writeFileAtomic(proof, JSON.stringify({ ...proofRecord, status: stageOnly ? 'prepared' : 'complete' }, null, 2) + '\n');
+  } else if (!fs.existsSync(proof)) writeFileAtomic(proof, proofBody);
   const staged = path.join(archive, 'journal.json');
   writeFileAtomic(staged, fs.readFileSync(journalPath));
   if (!fs.readFileSync(journalPath).equals(fs.readFileSync(staged))) throw new Error('The staged journal copy does not match the original.');
@@ -186,6 +250,7 @@ function archiveJournal({ journalPath, archive, stateDir, session, proofBody, op
   const recorded = fs.existsSync(stage) ? JSON.parse(fs.readFileSync(stage, 'utf8')) : null;
   if (recorded && recorded.session !== session) throw new Error('The staged archive belongs to a different session.');
   const stateNow = fs.existsSync(stateDir);
+  if (missingStateOnly && (stateNow || !isAbsent(path.dirname(stateDir)))) throw new Error('The supposedly missing private runtime has appeared.');
   const writeStage = (stateDigest) => writeFileAtomic(stage, JSON.stringify({ session, stateDigest }) + '\n');
   if (fs.existsSync(archivedState)) {
     assertPrivateOwned(archivedState, 'driver state');
@@ -216,8 +281,13 @@ function archiveJournal({ journalPath, archive, stateDir, session, proofBody, op
     if (recorded && recorded.stateDigest !== null) throw new Error('The staged driver state recorded for this session is missing.');
     writeStage(null);
   }
-  fs.rmSync(stateDir, { recursive: true, force: true });
+  if (stageOnly) return;
+  if (missingStateOnly) {
+    if (!isAbsent(path.dirname(stateDir))) throw new Error('The supposedly missing private runtime has appeared.');
+  } else {
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
   fs.rmSync(journalPath);
 }
 
-module.exports = { writeFileAtomic, ownProcessChain, withoutOwnArgument, archiveJournal, requireRecoverableState, recoveryPorts, assertNoSessionReferences, assertOwnedStateDirectory, recoverJournal, recoveryIdentity };
+module.exports = { writeFileAtomic, ownProcessChain, withoutOwnArgument, archiveJournal, requireRecoverableState, recoveryPorts, assertNoSessionReferences, assertOwnedStateDirectory, recoverJournal, recoveryIdentity, verifyRebootStateLoss, verifyRebootArchive };

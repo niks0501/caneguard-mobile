@@ -23,7 +23,7 @@ const { listVerifiedApks, projectCacheRoot } = require('./validation-apk-cache')
 const { VALIDATION_API, PAIRED_API, VALIDATION_PACKAGE: APP_PACKAGE } = require('./android-validation-identity');
 const { ownedDriverCloseArgs, scopedRequest, startRunDriver, requestRunDriver } = require('./validation-run-driver');
 const { recoverJournal } = require('./validation-recovery');
-const { reconcileDeadOwner } = require('./validation-reconcile');
+const { reconcileDeadOwner, reconcileRebootOwner } = require('./validation-reconcile');
 const { privateStateRoot } = require('./validation-state-path');
 const { probeStub, setConnectivity, snapshotConnectivity } = require('./validation-connectivity');
 const { addPhoto, photoIdentity, photoState, removePhoto } = require('./validation-photo');
@@ -1183,12 +1183,32 @@ async function main(argv = process.argv.slice(2)) {
     return ad(rest);
   }
   if (command === 'recover') {
-    if (rest.length !== 1 || !path.isAbsolute(rest[0]) || !process.env.CANEGUARD_LIVE_EVIDENCE_DIR) throw new Error('Recovery requires an absolute run record and an explicit evidence root.');
+    const rebootRecovery = rest[0] === '--after-reboot';
+    const recordPath = rebootRecovery ? rest[1] : rest[0];
+    if (rest.length !== (rebootRecovery ? 3 : 1) || !path.isAbsolute(recordPath || '') || !process.env.CANEGUARD_LIVE_EVIDENCE_DIR ||
+        (rebootRecovery && !/^[1-9]\d*$/.test(rest[2]))) throw new Error('Recovery requires an absolute run record, an explicit evidence root, and the dead driver PID after reboot.');
     const sharedRoot = projectCacheRoot(REPO_ROOT);
+    const journalPath = path.join(sharedRoot, 'device-cleanup.json');
     const lane = await acquireDeviceLane();
     try {
-      const result = await recoverJournal({ journalPath: path.join(sharedRoot, 'device-cleanup.json'), recordPath: rest[0], evidenceRoot: process.env.CANEGUARD_LIVE_EVIDENCE_DIR, worktree: REPO_ROOT, requireFreePort: requireFreeLoopbackPort });
-      console.log('Archived the verified cleanup journal and its proof:', result.archive, result.proof);
+      let worktree = REPO_ROOT;
+      if (rebootRecovery) {
+        const journal = JSON.parse(fs.readFileSync(journalPath, 'utf8'));
+        const record = JSON.parse(fs.readFileSync(recordPath, 'utf8'));
+        if (journal.recoveryRecord !== recordPath || journal.ownedEmulator !== true || journal.driverAttempted !== true ||
+            typeof record.worktree !== 'string' || fs.realpathSync(record.worktree) !== record.worktree ||
+            projectCacheRoot(record.worktree) !== sharedRoot) throw new Error('The reboot recovery record is not owned by this repository.');
+        worktree = record.worktree;
+        const run = (command, args) => {
+          const result = spawnSync(command, args, { encoding: 'utf8', timeout: 30000 });
+          return { ok: result.status === 0, stdout: result.stdout };
+        };
+        const result = await reconcileRebootOwner({ journalPath, recordPath, evidenceRoot: process.env.CANEGUARD_LIVE_EVIDENCE_DIR, worktree, requireFreePort: requireFreeLoopbackPort, expectedDriverPid: Number(rest[2]), run });
+        console.log('Archived the verified cleanup journal and its proof:', result.archive, result.proof);
+      } else {
+        const result = await recoverJournal({ journalPath, recordPath, evidenceRoot: process.env.CANEGUARD_LIVE_EVIDENCE_DIR, worktree, requireFreePort: requireFreeLoopbackPort });
+        console.log('Archived the verified cleanup journal and its proof:', result.archive, result.proof);
+      }
       return EXIT.OK;
     } finally { await lane.release(); }
   }

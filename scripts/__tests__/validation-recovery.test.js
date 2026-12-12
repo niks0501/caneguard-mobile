@@ -2,8 +2,53 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { writeFileAtomic, ownProcessChain, withoutOwnArgument, archiveJournal, requireRecoverableState, recoveryPorts, assertNoSessionReferences, assertOwnedStateDirectory, recoveryIdentity } = require('../validation-recovery');
+const { writeFileAtomic, ownProcessChain, withoutOwnArgument, archiveJournal, requireRecoverableState, recoveryPorts, assertNoSessionReferences, assertOwnedStateDirectory, recoveryIdentity, verifyRebootStateLoss, verifyRebootArchive } = require('../validation-recovery');
 const { privateStateRoot } = require('../validation-state-path');
+
+describe('reboot recovery proof', () => {
+  it('requires prior-boot private records and the exact absent private tmpfs root', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'validation-boot-'));
+    const journalPath = path.join(root, 'journal.json');
+    const recordPath = path.join(root, 'run.json');
+    const worktree = path.join(root, 'worktree');
+    const session = 'validation-1adffd5a-598b-4847-a786-b706c10a1ec0';
+    const journal = { session };
+    const record = { stateDir: path.join(privateStateRoot(worktree), session) };
+    const archive = path.join(root, 'archive');
+    fs.writeFileSync(journalPath, '{}', { mode: 0o600 });
+    fs.writeFileSync(recordPath, '{}', { mode: 0o600 });
+    const runtime = path.dirname(privateStateRoot(worktree));
+    const realRead = fs.readFileSync.bind(fs);
+    const realLstat = fs.lstatSync.bind(fs);
+    const realRealpath = fs.realpathSync.bind(fs);
+    const read = jest.spyOn(fs, 'readFileSync').mockImplementation((file, ...args) => file === '/proc/stat' ? `btime ${Math.ceil(Date.now() / 1000) + 10}\n` : realRead(file, ...args));
+    const lstat = jest.spyOn(fs, 'lstatSync').mockImplementation((file, ...args) => file === runtime ? { isDirectory: () => true, uid: process.getuid(), mode: 0o700 } : realLstat(file, ...args));
+    const realpath = jest.spyOn(fs, 'realpathSync').mockImplementation((file, ...args) => file === runtime ? runtime : realRealpath(file, ...args));
+    const statfs = jest.spyOn(fs, 'statfsSync').mockReturnValue({ type: 0x01021994 });
+    try {
+      const args = { journalPath, recordPath, record, journal, worktree, archive };
+      expect(() => verifyRebootStateLoss(args)).not.toThrow();
+      expect(() => verifyRebootStateLoss({ ...args, record: { stateDir: path.join(root, session) } })).toThrow();
+      lstat.mockImplementation((file, ...rest) => file === privateStateRoot(worktree) ? { isDirectory: () => false } : file === runtime ? { isDirectory: () => true, uid: process.getuid(), mode: 0o700 } : realLstat(file, ...rest));
+      expect(() => verifyRebootStateLoss(args)).toThrow();
+      lstat.mockImplementation((file, ...rest) => file === runtime ? { isDirectory: () => true, uid: process.getuid(), mode: 0o700 } : realLstat(file, ...rest));
+      statfs.mockReturnValue({ type: 0x1234 });
+      expect(() => verifyRebootStateLoss(args)).toThrow();
+      statfs.mockReturnValue({ type: 0x01021994 });
+      read.mockImplementation((file, ...rest) => file === '/proc/stat' ? 'btime 1\n' : realRead(file, ...rest));
+      expect(() => verifyRebootStateLoss(args)).toThrow();
+      fs.chmodSync(recordPath, 0o644);
+      read.mockImplementation((file, ...rest) => file === '/proc/stat' ? `btime ${Math.ceil(Date.now() / 1000) + 10}\n` : realRead(file, ...rest));
+      expect(() => verifyRebootStateLoss(args)).toThrow();
+    } finally {
+      read.mockRestore();
+      lstat.mockRestore();
+      realpath.mockRestore();
+      statfs.mockRestore();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('paired validation cleanup recovery ownership', () => {
   // The requested recovery must never archive a journal for another run or device.
@@ -72,6 +117,25 @@ describe('journal archive staging', () => {
     return { root, stateDir, journalPath, archive: path.join(root, 'run', `cleanup-archive-${session}`) };
   };
   const crossDevice = () => { throw Object.assign(new Error('cross-device link'), { code: 'EXDEV' }); };
+
+  it('stages a reboot archive before release and resumes it without recreating driver state', () => {
+    const { root, stateDir, journalPath, archive } = setup();
+    try {
+      fs.rmSync(stateDir, { recursive: true });
+      fs.rmdirSync(path.dirname(stateDir));
+      const proofBody = JSON.stringify({ session, expectedDriverPid: 12345 });
+      const options = { journalPath, archive, stateDir, session, proofBody, missingStateOnly: true };
+      archiveJournal({ ...options, stageOnly: true });
+      expect(fs.existsSync(journalPath)).toBe(true);
+      expect(verifyRebootArchive({ archive, journalPath, session, expectedDriverPid: 12345 })).toBe(true);
+      expect(() => verifyRebootArchive({ archive, journalPath, session, expectedDriverPid: 54321 })).toThrow();
+      expect(JSON.parse(fs.readFileSync(path.join(archive, 'proof.json'))).status).toBe('prepared');
+      archiveJournal(options);
+      expect(fs.existsSync(journalPath)).toBe(false);
+      expect(fs.existsSync(stateDir)).toBe(false);
+      expect(JSON.parse(fs.readFileSync(path.join(archive, 'proof.json'))).status).toBe('complete');
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
 
   it('keeps the journal and a retryable stage when a cross-filesystem copy is interrupted', () => {
     const { root, stateDir, journalPath, archive } = setup();

@@ -495,12 +495,35 @@ function firstScreenFromSnapshot(text) {
   return find(root);
 }
 
-async function waitForFirstScreen(run, binding, interrupted) {
+function redactedFirstScreenTree(text) {
+  let nodes;
+  try { nodes = JSON.parse(text)?.data?.nodes; } catch { return { available: false, nodes: [] }; }
+  if (!Array.isArray(nodes)) return { available: false, nodes: [] };
+  const allowedIds = new Set(['welcome.screen', 'auth.login-screen', 'home.screen']);
+  return {
+    available: true,
+    truncated: nodes.length > 100,
+    nodes: nodes.slice(0, 100).map((node) => ({
+      type: typeof node.type === 'string' && /^(android|androidx)\.[a-zA-Z0-9_.]{1,100}$/.test(node.type) ? node.type : 'redacted',
+      identifier: allowedIds.has(node.identifier) ? node.identifier : 'redacted',
+      depth: Number.isInteger(node.depth) && node.depth >= 0 && node.depth <= 100 ? node.depth : null,
+    })),
+  };
+}
+
+async function waitForFirstScreen(run, binding, interrupted, onTimeout = () => {}) {
   const pinned = ['--platform', 'android', '--serial', binding.serial, '--session', binding.session, '--state-dir', binding.stateDir];
-  return waitFor(async () => {
+  const started = process.hrtime.bigint();
+  let lastTree = { available: false, nodes: [] };
+  let snapshots = 0;
+  const screen = await waitFor(async () => {
     const result = await run(DRIVER, ['snapshot', '--json', ...pinned], { timeoutMs: 15000, env: binding.env });
+    snapshots += 1;
+    if (result.ok) lastTree = redactedFirstScreenTree(result.stdout);
     return result.ok ? firstScreenFromSnapshot(result.stdout) : null;
   }, { timeoutMs: 180000, intervalMs: 250, interrupted });
+  if (!screen && !interrupted()) onTimeout({ elapsedMs: Number(process.hrtime.bigint() - started) / 1e6, snapshots, tree: lastTree });
+  return screen;
 }
 
 async function launchValidationAsync(run, serial, { url, restart }) {
@@ -976,7 +999,9 @@ async function up(argv, deps = {}) {
     recordDriverError(paths.driverErrorLog, 'open', opened);
     if (!opened.ok) throw new LiveUpError('DRIVER_OPEN_FAILED', 'The validation app session did not open.', 'Inspect the owned driver session and emulator state.');
     checkInterrupted();
-    const firstScreen = await waitForFirstScreen(runAsync, { ...binding, env: driverEnv }, () => interrupted);
+    const firstScreen = await waitForFirstScreen(runAsync, { ...binding, env: driverEnv }, () => interrupted, (diagnostic) => {
+      writeJsonAtomic(path.join(paths.dir, 'first-screen-timeout.json'), { timingsMs: manifest.timingsMs, ...diagnostic });
+    });
     if (!firstScreen) throw new LiveUpError('FIRST_SCREEN_UNAVAILABLE', 'The validation app did not reach a usable first screen.', 'Inspect the owned app session.');
     manifest.firstScreen = firstScreen;
     driverControl = await startRunDriver({ session: manifest.session, onStop: () => controller.abort(), run: async (payload) => {

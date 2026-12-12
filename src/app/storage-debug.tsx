@@ -12,7 +12,7 @@ import { useCaneGuardDatabase } from '@/database/DatabaseProvider';
 import { useStorageDiagnostics } from '@/database/useStorageDiagnostics';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useTheme } from '@/hooks/use-theme';
-import { cleanAndroidValidationReports, isAndroidValidationRuntime, seedAndroidValidationReports } from '../../validation/android-validation/seedReports';
+import { cleanAndroidValidationReports, isAndroidValidationRuntime, prepareAndroidValidationImage, seedAndroidValidationReports } from '../../validation/android-validation/seedReports';
 
 export default function StorageDebugScreen() {
   if (!__DEV__) {
@@ -27,14 +27,15 @@ function DevelopmentStorageDebugScreen() {
   const { diagnostics, error, refresh, status } = useStorageDiagnostics();
   const database = useCaneGuardDatabase();
   const { user } = useAuth();
-  const [seedState, setSeedState] = useState<'idle' | 'working' | 'complete' | 'cleaned' | 'failed'>('idle');
-  const changeFixtures = async (action: 'seed' | 'clean') => {
+  const [seedState, setSeedState] = useState<'idle' | 'working' | 'prepared' | 'complete' | 'cleaned' | 'failed'>('idle');
+  const changeFixtures = async (action: 'prepare' | 'seed' | 'clean') => {
     if (!user || !isAndroidValidationRuntime(user)) return;
     setSeedState('working');
     try {
-      if (action === 'seed') await seedAndroidValidationReports(database, user);
+      if (action === 'prepare') await prepareAndroidValidationImage(user);
+      else if (action === 'seed') await seedAndroidValidationReports(database, user);
       else await cleanAndroidValidationReports(database, user);
-      setSeedState(action === 'seed' ? 'complete' : 'cleaned');
+      setSeedState(action === 'prepare' ? 'prepared' : action === 'seed' ? 'complete' : 'cleaned');
       refresh();
     } catch (seedError: unknown) {
       console.warn('[android:validation] Seed failed.', seedError instanceof Error ? seedError.message : String(seedError));
@@ -100,15 +101,18 @@ function DevelopmentStorageDebugScreen() {
             {ANDROID_VALIDATION_SEED_COPY.title}
           </Text>
           <Text style={[styles.stateText, { color: theme.textSecondary }]}>{ANDROID_VALIDATION_SEED_COPY.description}</Text>
+          <AppButton testID="validation.prepare-image" variant="secondary" disabled={seedState === 'working'} onPress={() => { void changeFixtures('prepare'); }}>
+            {ANDROID_VALIDATION_SEED_COPY.prepare}
+          </AppButton>
           <AppButton testID="validation.seed-reports" busy={seedState === 'working'} onPress={() => { void changeFixtures('seed'); }}>
             {ANDROID_VALIDATION_SEED_COPY.action}
           </AppButton>
           <AppButton testID="validation.clean-reports" variant="secondary" disabled={seedState === 'working'} onPress={() => { void changeFixtures('clean'); }}>
             {ANDROID_VALIDATION_SEED_COPY.clean}
           </AppButton>
-          {seedState === 'complete' || seedState === 'cleaned' || seedState === 'failed' ? (
+          {seedState === 'prepared' || seedState === 'complete' || seedState === 'cleaned' || seedState === 'failed' ? (
             <Text accessibilityLiveRegion="polite" testID="validation.seed-result" style={[styles.stateText, { color: theme.textSecondary }]}>
-              {seedState === 'complete' ? ANDROID_VALIDATION_SEED_COPY.complete : seedState === 'cleaned' ? ANDROID_VALIDATION_SEED_COPY.cleaned : ANDROID_VALIDATION_SEED_COPY.failed}
+              {seedState === 'prepared' ? ANDROID_VALIDATION_SEED_COPY.prepared : seedState === 'complete' ? ANDROID_VALIDATION_SEED_COPY.complete : seedState === 'cleaned' ? ANDROID_VALIDATION_SEED_COPY.cleaned : ANDROID_VALIDATION_SEED_COPY.failed}
             </Text>
           ) : null}
         </AppCard>

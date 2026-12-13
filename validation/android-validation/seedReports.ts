@@ -1,6 +1,5 @@
 import NetInfo from '@react-native-community/netinfo';
 import { and, eq, or } from 'drizzle-orm';
-import { Asset } from 'expo-asset';
 import * as Application from 'expo-application';
 import { Platform } from 'react-native';
 
@@ -14,6 +13,7 @@ import { findScanRecordById } from '@/features/records/data/scanRecordRepository
 import { insertScanRecord } from '@/features/records/data/scanRecordWriteRepository';
 import { compensateManagedImageCopy, copyScanImageToManagedStorage, deleteManagedScanImage, isManagedSourceScanImageUriForRecord } from '@/features/records/services/scanImageStorage';
 import { createOrGetFieldReportDraft, finalizeFieldReport, saveManualMapLocation } from '@/features/reports/data/fieldReportRepository';
+import { localValidationImage, prepareValidationImage } from './fixtureImage';
 
 interface MobileFixture {
   REFERENCE_TIME: string;
@@ -23,6 +23,8 @@ interface MobileFixture {
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const fixture = require('../stub-api/mobile-scenario') as MobileFixture;
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { VALIDATION_API } = require('../../scripts/android-validation-identity') as { VALIDATION_API: string };
 const VALIDATION_OWNER = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
 
 export function isAndroidValidationRuntime(user: MobileUser | null): boolean {
@@ -30,18 +32,33 @@ export function isAndroidValidationRuntime(user: MobileUser | null): boolean {
   return __DEV__ && Platform.OS === 'android' &&
     Application.applicationId === 'com.niks0501.caneguard.validation' &&
     process.env.EXPO_PUBLIC_ANDROID_VALIDATION === '1' &&
-    api === 'http://127.0.0.1:8210' &&
+    api === VALIDATION_API &&
     user?.uuid === VALIDATION_OWNER && user.role === 'field_reporter';
 }
 
 const fixtureWriters = new WeakSet<CaneGuardDatabase>();
+
+function stage(name: string, state: 'start' | 'done') {
+  console.info(`[android:validation] ${name} ${state} ${Math.round(performance.now())}ms`);
+}
+
+export async function prepareAndroidValidationImage(user: MobileUser): Promise<void> {
+  if (!isAndroidValidationRuntime(user)) throw new Error('The isolated Android validation session is required.');
+  const network = await NetInfo.fetch();
+  if (network.isConnected !== true) throw new Error('Connect the validation emulator before preparing the image.');
+  stage('image-prepare', 'start');
+  await prepareValidationImage();
+  stage('image-prepare', 'done');
+}
 
 async function withOfflineFixtures(database: CaneGuardDatabase, user: MobileUser, action: () => Promise<void>) {
   if (!isAndroidValidationRuntime(user)) throw new Error('The isolated Android validation session is required.');
   if (fixtureWriters.has(database)) throw new Error('A validation fixture change is already active.');
   fixtureWriters.add(database);
   try {
+    stage('network', 'start');
     const network = await NetInfo.fetch();
+    stage('network', 'done');
     if (network.isConnected !== false) throw new Error('Disconnect the validation emulator before changing fixtures.');
     await action();
   } finally {
@@ -93,26 +110,30 @@ export async function cleanAndroidValidationReports(database: CaneGuardDatabase,
 
 export async function seedAndroidValidationReports(database: CaneGuardDatabase, user: MobileUser): Promise<void> {
   await withOfflineFixtures(database, user, async () => {
-    // Check all existing fixture IDs before touching any rows or media.
+    stage('ownership', 'start');
     ownedFixtureScans(database, user);
-    const asset = Asset.fromModule(require('../../dev-assets/model-fixtures/v1-mosaic.jpg'));
-    await asset.downloadAsync();
-    if (!asset.localUri) throw new Error('The validation image is unavailable.');
+    stage('ownership', 'done');
+    stage('image-verify', 'start');
+    const imageUri = await localValidationImage();
+    stage('image-verify', 'done');
+    stage('reports', 'start');
     for (const reportId of fixture.REPORT_IDS) {
       const scanId = fixture.fixtureScanId(reportId);
       try {
         await findScanRecordById(database, scanId, user.uuid);
       } catch (error: unknown) {
         if (!(error instanceof StorageError) || error.code !== 'RECORD_NOT_FOUND') throw error;
+        stage('media-copy', 'start');
         const image = await copyScanImageToManagedStorage({
           ownerIdentity: user.uuid,
           recordId: scanId,
-          sourceUri: asset.localUri,
+          sourceUri: imageUri,
           sourceType: 'gallery',
           sourceMimeType: 'image/jpeg',
           sourceWidth: 1589,
           sourceHeight: 2116,
         });
+        stage('media-copy', 'done');
         try {
           await insertScanRecord(database, {
             id: scanId,
@@ -128,7 +149,7 @@ export async function seedAndroidValidationReports(database: CaneGuardDatabase, 
             classScores: MODEL_LABELS.map((label) => ({ label, score: label === 'mosaic' ? 0.91 : 0.03 })),
             checklistConsistency: 'consistent',
             reportedSeverity: null,
-            symptoms: [],
+            symptoms: ['mosaic'],
             qualityWarnings: [],
             decisionSupportWording: diseaseCatalog.mosaic.decisionSupportWording,
             modelVersion: MODEL_VERSION,
@@ -173,5 +194,6 @@ export async function seedAndroidValidationReports(database: CaneGuardDatabase, 
       });
       if (result.status !== 'finalized') throw new Error('A validation report is missing required evidence: ' + result.missingRequirements.join(', '));
     }
+    stage('reports', 'done');
   });
 }

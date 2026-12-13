@@ -270,6 +270,27 @@ describe('live-up evidence and environment', () => {
     expect(run.mock.calls[0][1].slice(0, 2)).toEqual(['snapshot', '--json']);
   });
 
+  it('keeps a bounded redacted tree and timing when the first-screen check times out', async () => {
+    const binding = { serial: 'emulator-5554', session: 'validation-session', stateDir: '/run/validation' };
+    const now = jest.spyOn(Date, 'now').mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValue(180001);
+    const nodes = Array.from({ length: 120 }, () => ({ type: 'android.widget.TextView', identifier: 'private-id', label: 'private text', depth: 3 }));
+    const run = jest.fn(async () => ({ ok: true, stdout: JSON.stringify({ data: { nodes } }) }));
+    const capture = jest.fn();
+    try {
+      await expect(waitForFirstScreen(run, binding, () => false, capture)).resolves.toBeNull();
+      const diagnostic = capture.mock.calls[0][0];
+      expect(diagnostic.snapshots).toBe(1);
+      expect(diagnostic.elapsedMs).toBeGreaterThanOrEqual(0);
+      expect(diagnostic.tree.truncated).toBe(true);
+      expect(diagnostic.tree.nodes).toHaveLength(100);
+      expect(diagnostic.tree.nodes[0]).toEqual({ type: 'android.widget.TextView', identifier: 'redacted', depth: 3 });
+      expect(JSON.stringify(diagnostic)).not.toContain('private text');
+      expect(JSON.stringify(diagnostic)).not.toContain('private-id');
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('reloads only the validation package on the pinned Android serial', async () => {
     const run = jest.fn(async () => ({ ok: true, stdout: 'Status: ok\n', stderr: '' }));
     await launchValidationAsync(run, 'emulator-5554', { url: 'exp+caneguard-mobile-validation://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8081', restart: true });

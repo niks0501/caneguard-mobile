@@ -22,7 +22,9 @@ export const NAMING = {
 
 export const ANDROID_VALIDATION_SEED_COPY = {
   title: 'Android validation fixtures',
-  description: 'Disconnect the emulator before creating five local reports.',
+  description: 'Prepare the image online, then disconnect before creating five local reports.',
+  prepare: 'Prepare validation image',
+  prepared: 'Validation image is ready.',
   action: 'Create validation reports',
   clean: 'Remove validation reports',
   complete: 'Five validation reports are ready.',

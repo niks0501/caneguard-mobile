@@ -113,7 +113,11 @@ Web and API acceptance, and the reviewer viewer, belong to the Web project's own
 The stub's mobile scenario is opt-in and loopback-only.
 It provides a fake field reporter and five fixed report identities with stable local receipts.
 Sign in to the validation app with the fake account configured for the stub.
-When the emulator is offline, the developer-only Storage diagnostics screen exposes **Create validation reports** for that account and validation package only.
+While online, open Storage diagnostics, select **Prepare validation image**, and confirm **Validation image is ready.**
+This downloads and verifies the local JPEG before the radios are disabled; prepare it again if the disposable cache is cleared.
+The fixture image remains in the validation app's cache and may be cleared by Android.
+After disconnecting, the developer-only Storage diagnostics screen exposes **Create validation reports** for that account and validation package only.
+Bounded `[android:validation]` stage markers identify the last completed network, ownership, image verification, media copy, or report phase without logging fixture data.
 The button creates finalized pending reports using the app's database and managed image storage.
 Confirm the five reports remain pending and that there are no receipts while offline.
 Reconnect and observe the app's normal sync and the stub's receipts.

@@ -3,7 +3,7 @@
     "name": "CaneGuard",
     "owner": "caneguard",
     "slug": "caneguard-mobile",
-    "version": "3.9.2",
+    "version": "3.9.3",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "userInterfaceStyle": "automatic",

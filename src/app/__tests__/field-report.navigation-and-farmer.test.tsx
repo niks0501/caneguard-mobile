@@ -441,12 +441,12 @@ describe('FieldReportScreen: navigation, exit and farmer link', () => {
       };
       await render(<FieldReportScreen />);
       expect(screen.getByTestId('field-report.farmer-link-rejected')).toHaveTextContent(
-        'Report sent. Office needs to link Farmer account.',
+        'Report sent. Office needs to link the Farmer account.',
       );
     });
 
     it.each([
-      ['rejected receipt', { farmerLinkStatus: 'rejected' as const }, 'field-report.farmer-link-rejected', 'Report sent. Office needs to link Farmer account.'],
+      ['rejected receipt', { farmerLinkStatus: 'rejected' as const }, 'field-report.farmer-link-rejected', 'Report sent. Office needs to link the Farmer account.'],
       ['linked receipt', { farmerLinkStatus: 'linked' as const }, 'field-report.farmer-link-linked', 'Report sent. Farmer account linked.'],
       ['not_requested receipt', { farmerLinkStatus: 'not_requested' as const }, 'field-report.farmer-link-unconfirmed', 'Report sent. We could not confirm the Farmer account link; the office can check it.'],
       ['missing receipt on this build', { farmerLinkReasonCode: 'receipt_missing' }, 'field-report.farmer-link-unconfirmed', 'Report sent. We could not confirm the Farmer account link; the office can check it.'],

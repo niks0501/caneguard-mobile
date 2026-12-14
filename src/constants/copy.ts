@@ -164,7 +164,7 @@ export const FARMER_LINK_COPY = {
     `Barangay changed, so the linked Farmer account ${name} was removed. Search again in the new barangay if needed.`,
   linkedHeading: 'Linked Farmer account',
   reviewLabel: 'Registered Farmer account',
-  rejectedNote: 'Report sent. Office needs to link Farmer account.',
+  rejectedNote: 'Report sent. Office needs to link the Farmer account.',
   linkedNote: 'Report sent. Farmer account linked.',
   unconfirmedNote: 'Report sent. We could not confirm the Farmer account link; the office can check it.',
   notRecordedNote: "Farmer account chosen on this phone. Link status wasn't recorded for reports sent before this update.",

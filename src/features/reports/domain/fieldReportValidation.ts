@@ -133,7 +133,7 @@ function normalizeFarmerUserLink(input: {
     barangay: input.farmerUserBarangay ?? '',
   });
   if (!farmer) {
-    throw new StorageError('INVALID_FIELD_REPORT', 'The linked farmer is not valid.');
+    throw new StorageError('INVALID_FIELD_REPORT', 'The linked Farmer account is not valid.');
   }
   return {
     farmerUserUuid: farmer.uuid,

@@ -201,9 +201,10 @@ describe('FieldValidationScreen', () => {
   it('leads with visit context and fresh observation before submitted AI evidence', async () => {
     await render(<FieldValidationScreen />);
 
-    // Farmers, location, and the fresh human entry fields are all reachable
+    // Planter, location, and the fresh human entry fields are all reachable
     // before any Possible Condition or confidence is shown.
     expect(screen.getByText('Visit context')).toBeOnTheScreen();
+    expect(screen.getByText('Planter or farm reference')).toBeOnTheScreen();
     expect(screen.getByText('Juan Dela Cruz')).toBeOnTheScreen();
     expect(screen.getByText('Mabini, Nasugbu, Batangas')).toBeOnTheScreen();
     expect(screen.getByTestId('field-validation.observation-input')).toBeOnTheScreen();
@@ -425,7 +426,7 @@ describe('FieldValidationScreen', () => {
       screen.getByText('Your own assessment of what those observations mean here.'),
     ).toBeOnTheScreen();
     expect(
-      screen.getByText('What you actually did or told the farmer.'),
+      screen.getByText('What you actually did or told the planter.'),
     ).toBeOnTheScreen();
 
     // Worked examples are hidden until their help icon is tapped.

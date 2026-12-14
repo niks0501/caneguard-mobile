@@ -64,7 +64,7 @@ describe('DetailRequestSheet', () => {
     expect(screen.getByText('Send to office')).toBeOnTheScreen();
   });
 
-  it('will not send until every field has a value or "Farmer doesn\'t know"', async () => {
+  it('will not send until every field has a value or "Planter doesn\'t know"', async () => {
     await render(<FieldReportDetailRequestRoute />);
     await fireEvent.changeText(screen.getByTestId('detail-request.crop_age-input'), '7 months');
     await fireEvent.press(screen.getByTestId('detail-request.submit'));
@@ -103,7 +103,7 @@ describe('DetailRequestSheet', () => {
       },
     );
     expect(screen.getByTestId('detail-request.state')).toHaveTextContent('Waiting to send');
-    expect(screen.getByText("Farmer doesn't know")).toBeOnTheScreen();
+    expect(screen.getByText("Planter doesn't know")).toBeOnTheScreen();
   });
 
   it('shows Sent once the outbox row is synced', async () => {

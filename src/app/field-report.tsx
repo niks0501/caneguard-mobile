@@ -304,7 +304,7 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
   const [farmerName, setFarmerName] = useState(report.data?.farmerOrFarmOwnerName ?? '');
   // The optional registered farmer; the free-text name above is never overwritten by it.
   const [farmerUser, setFarmerUser] = useState<LinkedFarmer | null>(linkedFarmerOf(report.data));
-  // '' stored on the report is the explicit "Owner not known" answer (sent as null).
+  // '' stored on the report is the explicit "Planter not known" answer (sent as null).
   const [ownerUnknown, setOwnerUnknown] = useState(report.data?.farmerOrFarmOwnerName === '');
   const [barangay, setBarangay] = useState(report.data?.barangay ?? '');
   const [province, setProvince] = useState(report.data?.province ?? defaultRegion?.province ?? '');
@@ -1725,15 +1725,15 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
                             <View style={styles.sectionHeading}>
                               <Feather name="edit-3" size={20} color={theme.primary} />
                               <Text style={[styles.sectionTitle, { color: theme.text }]}>
-                                Farmer
+                                Planter
                               </Text>
                             </View>
                           <TextField
                             testID="field-report.farmer-name-input"
-                            label="Farmer or farm reference"
+                            label="Planter or farm reference"
                             value={farmerName}
                             onChangeText={setFarmerName}
-                            placeholder="Farmer, farm name, or local farm ID"
+                            placeholder="Planter, farm name, or local farm ID"
                             autoCapitalize="words"
                             editable={!ownerUnknown}
                           />
@@ -1742,9 +1742,9 @@ export default function FieldReportScreen({ initialStep: propsInitialStep }: Fie
                             variant={ownerUnknown ? 'primary' : 'secondary'}
                             selected={ownerUnknown}
                             leadingIcon={ownerUnknown ? 'check-square' : 'square'}
-                            // The typed name is kept while "Owner not known" is on, so turning it off restores it.
+                            // The typed name is kept while "Planter not known" is on, so turning it off restores it.
                             onPress={() => setOwnerUnknown(!ownerUnknown)}>
-                            Owner not known
+                            Planter not known
                           </AppButton>
                           <FarmerLinkPicker
                             barangay={barangay}
@@ -3137,7 +3137,7 @@ function previewMeasurementValue(value: string): number | null {
 /**
  * M13/D03: a rejected or blocked report is not offered as a blind resend. The
  * card explains the safe reason, keeps the immutable evidence on this device,
- * and hands support a reference that carries no photo, token, GPS or farmer text.
+ * and hands support a reference that carries no photo, token, GPS or planter text.
  */
 function NeedsAttentionCard({
   attention,
@@ -3202,7 +3202,7 @@ function FinalizedReportSummary({ fieldReport }: { fieldReport: FieldReport }) {
     <View
       testID="field-report.submission-section"
       style={[styles.formCard, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}>
-      <EvidenceRow label="Farmer or farm reference" value={fieldReport.farmerOrFarmOwnerName === '' ? 'Owner not known' : (fieldReport.farmerOrFarmOwnerName ?? 'Not provided')} />
+      <EvidenceRow label="Planter or farm reference" value={fieldReport.farmerOrFarmOwnerName === '' ? 'Planter not known' : (fieldReport.farmerOrFarmOwnerName ?? 'Not provided')} />
       {linkedFarmer ? (
         <EvidenceRow
           label={FARMER_LINK_COPY.reviewLabel}
@@ -3540,7 +3540,7 @@ export const SUBMISSION_REQUIREMENT_LABELS: Record<
   confidence: 'Complete scan result',
   class_scores: 'Full scan result',
   symptom_checklist: 'Symptom checklist',
-  farmer_or_farm_owner_name: 'Farmer or farm reference',
+  farmer_or_farm_owner_name: 'Planter or farm reference',
   submitter_identity: 'Reporter name',
   submitter_role: 'Reporter role',
   province: 'Province',

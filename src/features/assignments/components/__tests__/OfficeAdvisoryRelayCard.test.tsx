@@ -42,7 +42,7 @@ describe('follow-up round UI', () => {
     await render(<OfficeAdvisoryRelayCard assignment={round2()} />);
     expect(screen.getByText('Office Advisory to Relay & Verify')).toBeOnTheScreen();
     expect(screen.getByText('Ratoon Destruction')).toBeOnTheScreen();
-    expect(screen.getByText(/Step 1 · Relay to the farm owner/)).toBeOnTheScreen();
+    expect(screen.getByText(/Step 1 · Relay to the planter/)).toBeOnTheScreen();
     expect(screen.getByText(/Step 2 · Check on/)).toBeOnTheScreen();
     expect(screen.getByText('Confirm farmer cleared border rows.')).toBeOnTheScreen();
   });

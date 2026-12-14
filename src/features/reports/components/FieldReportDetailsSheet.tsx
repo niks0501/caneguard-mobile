@@ -88,7 +88,7 @@ export function FieldReportDetailsSheet() {
         <TextField
           testID="field-report.variety-input"
           label="Sugarcane variety"
-          helpHintText="The planted variety, for example Phil 2000, if the farmer knows it."
+          helpHintText="The planted variety, for example Phil 2000, if the planter knows it."
           value={variety}
           onChangeText={setVariety}
           maxLength={SUGARCANE_DETAIL_MAX_LENGTH}

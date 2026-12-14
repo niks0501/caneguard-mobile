@@ -312,7 +312,7 @@ export function getMissingSubmissionRequirements(
     missing.push('class_scores');
   }
   if (!evidence.checklistConsistency?.trim()) missing.push('symptom_checklist');
-  // An empty string is the explicit "Owner not known" answer; null is unanswered.
+  // An empty string is the explicit "Planter not known" answer; null is unanswered.
   if (report.farmerOrFarmOwnerName == null) {
     missing.push('farmer_or_farm_owner_name');
   }
@@ -418,7 +418,7 @@ export function normalizeFieldReportDraftInput(
     ...(input.farmerOrFarmOwnerName === undefined
       ? {}
       : {
-          // '' stays '' so "Owner not known" survives; the wire maps it to null.
+          // '' stays '' so "Planter not known" survives; the wire maps it to null.
           farmerOrFarmOwnerName:
             input.farmerOrFarmOwnerName === null
               ? null

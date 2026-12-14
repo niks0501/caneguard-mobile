@@ -44,10 +44,10 @@ describe('syncAttention', () => {
     });
     expect(reference).toContain('report: 7ea3e6f0-b893-4fd3-b414-0b797e62ec8e');
     expect(reference).toContain(`failure: ${code}`);
-    expect(reference).toMatch(/No photo, location, sign-in token or farmer details/);
+    expect(reference).toMatch(/No photo, location, sign-in token or planter details/);
     expect(reference).not.toMatch(/@|token=|latitude|longitude|farmer:/i);
     expect(supportShareMessage({ code, reportId: 'r-1' })).toContain(
-      'No photo, location, sign-in token or farmer details',
+      'No photo, location, sign-in token or planter details',
     );
   });
 

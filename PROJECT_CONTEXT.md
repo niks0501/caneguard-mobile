@@ -439,7 +439,7 @@ Treat each model contract, its bundled artifact, labels, parity fixtures, prepro
 
 ### Truckload cross-check (field survey)
 
-`GET /api/v1/mobile/cane-reference` (`{version, yield_t_per_ha, truckload_t}`, tonnes only, contract in caneguard-web `api/docs/mobile-cane-reference-v1.md`) is cached in the one-row `cane_reference_cache` table. `field-survey.tsx` shows "About X t of cane (≈ N truckloads) at Y t/ha" for inspector-authored surveys once the plot is valid and a reference is cached, plus an optional "Farmer says this plot usually fills __ truckloads" stepper (`farmer_reported_truckloads` 0 to 500 and `cane_reference_version` on the survey, both sent only when set). A figure under half or over double the estimate shows a hint and never blocks saving. No peso or payment value is read, stored or shown on the phone.
+`GET /api/v1/mobile/cane-reference` (`{version, yield_t_per_ha, truckload_t}`, tonnes only, contract in caneguard-web `api/docs/mobile-cane-reference-v1.md`) is cached in the one-row `cane_reference_cache` table. `field-survey.tsx` shows "About X t of cane (≈ N truckloads) at Y t/ha" for inspector-authored surveys once the plot is valid and a reference is cached, plus an optional "Planter says this plot usually fills __ truckloads" stepper (`farmer_reported_truckloads` 0 to 500 and `cane_reference_version` on the survey, both sent only when set). A figure under half or over double the estimate shows a hint and never blocks saving. No peso or payment value is read, stored or shown on the phone.
 
 ### Local database
 

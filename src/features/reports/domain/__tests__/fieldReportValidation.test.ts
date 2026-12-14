@@ -111,7 +111,7 @@ describe('normalizeFieldReportDraftInput', () => {
     ).toHaveLength(5_000);
   });
 
-  it('keeps an explicit empty owner name as Owner not known instead of unanswered', () => {
+  it('keeps an explicit empty owner name as Planter not known instead of unanswered', () => {
     expect(
       normalizeFieldReportDraftInput({ farmerOrFarmOwnerName: '  ', updatedAt: NOW })
         .farmerOrFarmOwnerName,

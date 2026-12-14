@@ -378,7 +378,7 @@ describe('FieldReportScreen: navigation, exit and farmer link', () => {
       };
       await render(<FieldReportScreen />);
       await goToStep(1);
-      expect(screen.getByLabelText('Linked farmer: Ana Reyes, Wawa')).toBeOnTheScreen();
+      expect(screen.getByLabelText('Linked Farmer account: Ana Reyes, Wawa')).toBeOnTheScreen();
 
       await act(async () => {
         fireEvent.press(screen.getByTestId('field-report.farmer-link.remove'));
@@ -423,7 +423,7 @@ describe('FieldReportScreen: navigation, exit and farmer link', () => {
         data: draft({ authoringState: 'finalized', syncStatus: 'pending', barangay: 'Wawa', ...LINKED }),
       };
       await render(<FieldReportScreen />);
-      expect(screen.getByText('Registered farmer')).toBeOnTheScreen();
+      expect(screen.getByText('Registered Farmer account')).toBeOnTheScreen();
       expect(screen.getByText('Ana Reyes, Wawa')).toBeOnTheScreen();
       expect(screen.queryByTestId('field-report.farmer-link-rejected')).not.toBeOnTheScreen();
     });
@@ -441,16 +441,16 @@ describe('FieldReportScreen: navigation, exit and farmer link', () => {
       };
       await render(<FieldReportScreen />);
       expect(screen.getByTestId('field-report.farmer-link-rejected')).toHaveTextContent(
-        'Report sent. Office needs to link farmer.',
+        'Report sent. Office needs to link Farmer account.',
       );
     });
 
     it.each([
-      ['rejected receipt', { farmerLinkStatus: 'rejected' as const }, 'field-report.farmer-link-rejected', 'Report sent. Office needs to link farmer.'],
-      ['linked receipt', { farmerLinkStatus: 'linked' as const }, 'field-report.farmer-link-linked', 'Report sent. Farmer linked.'],
-      ['not_requested receipt', { farmerLinkStatus: 'not_requested' as const }, 'field-report.farmer-link-unconfirmed', 'Report sent. We could not confirm the farmer link; the office can check it.'],
-      ['missing receipt on this build', { farmerLinkReasonCode: 'receipt_missing' }, 'field-report.farmer-link-unconfirmed', 'Report sent. We could not confirm the farmer link; the office can check it.'],
-      ['legacy report sent before receipts', { farmerLinkReasonCode: 'legacy_unrecorded' }, 'field-report.farmer-link-not-recorded', "Farmer chosen on this phone. Link status wasn't recorded for reports sent before this update."],
+      ['rejected receipt', { farmerLinkStatus: 'rejected' as const }, 'field-report.farmer-link-rejected', 'Report sent. Office needs to link Farmer account.'],
+      ['linked receipt', { farmerLinkStatus: 'linked' as const }, 'field-report.farmer-link-linked', 'Report sent. Farmer account linked.'],
+      ['not_requested receipt', { farmerLinkStatus: 'not_requested' as const }, 'field-report.farmer-link-unconfirmed', 'Report sent. We could not confirm the Farmer account link; the office can check it.'],
+      ['missing receipt on this build', { farmerLinkReasonCode: 'receipt_missing' }, 'field-report.farmer-link-unconfirmed', 'Report sent. We could not confirm the Farmer account link; the office can check it.'],
+      ['legacy report sent before receipts', { farmerLinkReasonCode: 'legacy_unrecorded' }, 'field-report.farmer-link-not-recorded', "Farmer account chosen on this phone. Link status wasn't recorded for reports sent before this update."],
     ])('shows the right state on a sent report for a %s', async (_name, receipt, testId, text) => {
       mockCtx.draftState = {
         ...mockCtx.draftState,

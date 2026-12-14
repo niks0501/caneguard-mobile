@@ -81,10 +81,10 @@ describe('FarmerLinkPicker', () => {
     await fireEvent.press(screen.getByTestId(`field-report.farmer-link.result.${ANA.uuid}`));
     expect(onChange).toHaveBeenLastCalledWith(ANA);
     expect(screen.getByTestId('field-report.farmer-link.chip')).toBeOnTheScreen();
-    expect(screen.getByLabelText('Linked farmer: Ana Reyes, Wawa')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Linked Farmer account: Ana Reyes, Wawa')).toBeOnTheScreen();
     expect(screen.queryByTestId('field-report.farmer-link.search')).not.toBeOnTheScreen();
 
-    await fireEvent.press(screen.getByLabelText('Remove linked farmer Ana Reyes'));
+    await fireEvent.press(screen.getByLabelText('Remove linked Farmer account Ana Reyes'));
     expect(onChange).toHaveBeenLastCalledWith(null);
     expect(screen.queryByTestId('field-report.farmer-link.chip')).not.toBeOnTheScreen();
     expect(screen.getByTestId('field-report.farmer-link.search')).toHaveProp('value', '');
@@ -111,7 +111,7 @@ describe('FarmerLinkPicker', () => {
     await type('Ana');
     await settle();
     expect(lookup).not.toHaveBeenCalled();
-    expect(screen.getByText('You can link a farmer later; the office can also do it.')).toBeOnTheScreen();
+    expect(screen.getByText('You can link a Farmer account later; the office can also do it.')).toBeOnTheScreen();
     expect(screen.getByTestId('field-report.farmer-link.search')).toBeEnabled();
   });
 
@@ -126,7 +126,7 @@ describe('FarmerLinkPicker', () => {
     await render(<Harness lookup={jest.fn(async () => [])} />);
     await type('Zed');
     await settle();
-    expect(screen.getByText(/No registered farmer found in this barangay/)).toBeOnTheScreen();
+    expect(screen.getByText(/No registered Farmer account found in this barangay/)).toBeOnTheScreen();
   });
 
   it('explains a failed search without a dead end', async () => {
@@ -139,7 +139,7 @@ describe('FarmerLinkPicker', () => {
     );
     await type('Zed');
     await settle();
-    expect(screen.getByText(/You can link a farmer later; the office can also do it\./)).toBeOnTheScreen();
+    expect(screen.getByText(/You can link a Farmer account later; the office can also do it\./)).toBeOnTheScreen();
   });
 
   it('keeps every target at least 44pt tall, and the chip remove target 44pt square', async () => {

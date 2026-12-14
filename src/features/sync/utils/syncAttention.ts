@@ -141,7 +141,7 @@ export function buildSupportReference(input: {
     'CaneGuard support reference',
     `report: ${input.reportId}`,
     `failure: ${code}`,
-    'No photo, location, sign-in token or farmer details are included.',
+    'No photo, location, sign-in token or planter details are included.',
   ].join('\n');
 }
 

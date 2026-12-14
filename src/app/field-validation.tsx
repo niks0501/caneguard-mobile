@@ -452,7 +452,7 @@ function VisitContext({ assignment }: { assignment: FieldValidationAssignment })
   return (
     <View testID="field-validation.assignment-summary" style={[styles.card, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}>
       <View style={styles.heading}><Feather name="clipboard" size={20} color={theme.primary} /><Text style={[styles.title, { color: theme.text }]}>Visit context</Text></View>
-      <Row label="Farm or farmer" value={assignment.case.farmerOrFarmOwnerName ?? ''} />
+      <Row label="Planter or farm reference" value={assignment.case.farmerOrFarmOwnerName ?? ''} />
       <Row label="Location" value={[assignment.case.barangay, assignment.case.municipality, assignment.case.province].filter(Boolean).join(', ')} />
       <Row label="Case" value={assignment.referenceCode} />
       <Row
@@ -630,7 +630,7 @@ function EvidenceForm({
           {hasFinding ? 'Replace finding with observation' : 'Copy observation into finding'}
         </Text>
       </Pressable>
-      <TextField testID="field-validation.action-input" label="Action taken" hint="What you actually did or told the farmer." helpHintText="For example: “Advised removal of affected leaves and a follow-up visit in 7 days.”" helpHintTestID="field-validation.action-help" value={action} onChangeText={onActionChange} placeholder="What action or guidance was provided?" maxLength={FIELD_VALIDATION_TEXT_MAX_LENGTH} multiline />
+      <TextField testID="field-validation.action-input" label="Action taken" hint="What you actually did or told the planter." helpHintText="For example: “Advised removal of affected leaves and a follow-up visit in 7 days.”" helpHintTestID="field-validation.action-help" value={action} onChangeText={onActionChange} placeholder="What action or guidance was provided?" maxLength={FIELD_VALIDATION_TEXT_MAX_LENGTH} multiline />
       <SentenceChips testIDPrefix="field-validation.action" sentences={VISIT_CHIPS.action} currentText={action} onToggle={(sentence) => onActionChange(toggleSentence(action, sentence, FIELD_VALIDATION_TEXT_MAX_LENGTH))} />
       {photo ? (
         <View style={styles.photoContainer}>

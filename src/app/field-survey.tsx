@@ -359,7 +359,7 @@ export default function FieldSurveyScreen() {
   const [outlineFromRemoteId, setOutlineFromRemoteId] = useState<string | null>(null);
   // The server id of the currently loaded map itself (when synced), carried as outline provenance if cloned.
   const [storedRemoteId, setStoredRemoteId] = useState<string | null>(null);
-  // Truckload cross-check: the office's tonnes-only reference as last cached, and what the farmer said (optional).
+  // Truckload cross-check: the office's tonnes-only reference as last cached, and what the planter said (optional).
   const [caneReference, setCaneReference] = useState<CaneReference | null>(null);
   const [farmerTruckloads, setFarmerTruckloads] = useState<number | null>(null);
   // The cane reference version captured with the count: set when the count is entered or changed, never from the live reference afterwards.

@@ -32,7 +32,7 @@ wait "id=field-report.screen" 30000
 scroll down 0.5 --settle
 fill "id=field-report.farmer-name-input" "P0 Draft Farmer"
 # There is no manual Save Draft: entries are kept on the phone as you type.
-# The single status line below the header confirms it (the farmer field sits on the Place step).
+# The single status line below the header confirms it (the planter field sits on the Place step).
 wait "id=field-report.form-draft-status" 30000
 wait stable 1500 10000
 open "com.niks0501.caneguard" --relaunch --platform android --test-ime

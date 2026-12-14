@@ -56,9 +56,9 @@ describe('FieldReportScreen: draft, form fields and the three-step wizard', () =
     );
 
     await goToStep(1);
-    expect(screen.getByLabelText('Farmer or farm reference')).toHaveProp(
+    expect(screen.getByLabelText('Planter or farm reference')).toHaveProp(
       'placeholder',
-      'Farmer, farm name, or local farm ID',
+      'Planter, farm name, or local farm ID',
     );
 
     await act(async () => {
@@ -80,7 +80,7 @@ describe('FieldReportScreen: draft, form fields and the three-step wizard', () =
   });
 
 
-  it('saves an empty owner name when Owner not known is chosen', async () => {
+  it('saves an empty owner name when Planter not known is chosen', async () => {
     await render(<FieldReportScreen />);
     await goToStep(1);
     await act(async () => {
@@ -104,7 +104,7 @@ describe('FieldReportScreen: draft, form fields and the three-step wizard', () =
   });
 
 
-  it('keeps the typed farmer name when Owner not known is switched on and off again', async () => {
+  it('keeps the typed planter name when Planter not known is switched on and off again', async () => {
     await render(<FieldReportScreen />);
     await goToStep(1);
     await act(async () => {
@@ -943,7 +943,7 @@ describe('FieldReportScreen: draft, form fields and the three-step wizard', () =
 
       const disclosure = within(screen.getByTestId('field-report.all-requirements-disclosure'));
       expect(disclosure.getByText('Original scan image')).toBeOnTheScreen();
-      expect(disclosure.getByText('Farmer or farm reference')).toBeOnTheScreen();
+      expect(disclosure.getByText('Planter or farm reference')).toBeOnTheScreen();
       expect(disclosure.getByText('Report location')).toBeOnTheScreen();
       expect(disclosure.getByText('Observation time')).toBeOnTheScreen();
       expect(disclosure.getByText('Affected area (hectares)')).toBeOnTheScreen();

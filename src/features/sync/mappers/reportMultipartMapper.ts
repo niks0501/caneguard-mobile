@@ -126,7 +126,7 @@ export function mapFieldReportToMultipart(
   for (const warning of scanRecord.qualityWarnings) {
     form.append('quality_warnings[]', warning);
   }
-  // '' is the wire form of null ("Owner not known"); the server normalizes it.
+  // '' is the wire form of null ("Planter not known"); the server normalizes it.
   form.append('farmer_or_farm_owner_name', report.farmerOrFarmOwnerName!.trim());
   appendOptionalText(form, 'province', report.province);
   appendOptionalText(form, 'municipality', report.municipality);
@@ -216,13 +216,13 @@ function validateReport(
   if (report.authoringState !== 'finalized' || report.syncStatus === 'local_only') {
     invalid('Only a finalized Field Report can be uploaded.');
   }
-  // '' is the explicit "Owner not known" answer; null means never answered.
+  // '' is the explicit "Planter not known" answer; null means never answered.
   if (report.farmerOrFarmOwnerName === null || report.farmerOrFarmOwnerName === undefined) {
-    invalid('Farmer or farm reference is required.');
+    invalid('Planter or farm reference is required.');
   }
   validateOptionalText(
     report.farmerOrFarmOwnerName,
-    'Farmer or farm reference',
+    'Planter or farm reference',
     MAX_FARMER_NAME_LENGTH,
   );
   validateRequiredText(report.barangay, 'Barangay', MAX_REGION_TEXT_LENGTH);

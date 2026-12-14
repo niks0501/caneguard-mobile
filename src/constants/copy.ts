@@ -45,9 +45,9 @@ export const FOLLOW_UP_ROUND_COPY = {
   relayTitle: 'Office Advisory to Relay & Verify',
   relayTitleAssistance: 'Office Assistance to Relay & Verify',
   assistanceSent: 'The office asked you to give technical assistance.',
-  step1Label: 'Step 1 · Relay to the farm owner',
-  step1Body: 'Share this guidance with the farm owner before you check the field.',
-  step1BodyAssistance: 'Give the farm owner the help the office described in its note.',
+  step1Label: 'Step 1 · Relay to the planter',
+  step1Body: 'Share this guidance with the planter before you check the field.',
+  step1BodyAssistance: 'Give the planter the help the office described in its note.',
   step2Label: (date: string | null) => (date ? `Step 2 · Check on ${date}` : 'Step 2 · Check whether it worked'),
   step2Body: 'Revisit the field and record whether the guidance worked, then choose the follow-up outcome below.',
   reviewerNote: 'Office note',
@@ -92,8 +92,8 @@ export const VISIT_CHIPS = {
     'No sign of disease found.',
   ],
   action: [
-    'Advised the farmer to remove the affected leaves.',
-    'Advised the farmer to watch the field and report any change.',
+    'Advised the planter to remove the affected leaves.',
+    'Advised the planter to watch the field and report any change.',
     'Recommended a follow-up visit.',
     'Took photos for the office to review.',
     'No action was needed.',
@@ -141,32 +141,33 @@ export const UNFINISHED_COPY = {
 } as const;
 
 /**
- * Linking a registered farmer to a report (inspector screens are English only). The farmer's
- * name and barangay are the only things ever shown; the free-text farmer field is separate.
+ * Linking a registered Farmer account to a report (inspector screens are English only). The
+ * account holder's name and barangay are the only things ever shown; the free-text planter
+ * field is separate.
  */
 export const FARMER_LINK_COPY = {
-  title: 'Link a registered farmer (optional)',
-  hint: 'Search by name. The farmer then gets the office advice for this visit.',
-  searchLabel: 'Search registered farmers',
+  title: 'Link a registered Farmer account (optional)',
+  hint: 'Search by name. That account then gets the office advice for this visit.',
+  searchLabel: 'Search registered Farmer accounts',
   searchPlaceholder: 'Type at least 3 letters of the name',
   needBarangay: 'Choose the barangay first. The search only looks in that barangay.',
   keepTyping: 'Type at least 3 letters to search.',
   searching: 'Searching…',
-  noResults: 'No registered farmer found in this barangay. You can still type the name above.',
-  offline: 'You can link a farmer later; the office can also do it.',
+  noResults: 'No registered Farmer account found in this barangay. You can still type the name above.',
+  offline: 'You can link a Farmer account later; the office can also do it.',
   throttled: 'Too many searches. Wait a moment and try again.',
-  unavailable: 'The search is not available right now. You can link a farmer later; the office can also do it.',
-  resultLabel: (name: string, barangay: string) => `${name}, ${barangay}. Link this farmer`,
-  chipLabel: (name: string, barangay: string) => `Linked farmer: ${name}, ${barangay}`,
-  removeLabel: (name: string) => `Remove linked farmer ${name}`,
+  unavailable: 'The search is not available right now. You can link a Farmer account later; the office can also do it.',
+  resultLabel: (name: string, barangay: string) => `${name}, ${barangay}. Link this Farmer account`,
+  chipLabel: (name: string, barangay: string) => `Linked Farmer account: ${name}, ${barangay}`,
+  removeLabel: (name: string) => `Remove linked Farmer account ${name}`,
   clearedOnBarangayChange: (name: string) =>
-    `Barangay changed, so the linked farmer ${name} was removed. Search again in the new barangay if needed.`,
-  linkedHeading: 'Linked farmer',
-  reviewLabel: 'Registered farmer',
-  rejectedNote: 'Report sent. Office needs to link farmer.',
-  linkedNote: 'Report sent. Farmer linked.',
-  unconfirmedNote: 'Report sent. We could not confirm the farmer link; the office can check it.',
-  notRecordedNote: "Farmer chosen on this phone. Link status wasn't recorded for reports sent before this update.",
+    `Barangay changed, so the linked Farmer account ${name} was removed. Search again in the new barangay if needed.`,
+  linkedHeading: 'Linked Farmer account',
+  reviewLabel: 'Registered Farmer account',
+  rejectedNote: 'Report sent. Office needs to link the Farmer account.',
+  linkedNote: 'Report sent. Farmer account linked.',
+  unconfirmedNote: 'Report sent. We could not confirm the Farmer account link; the office can check it.',
+  notRecordedNote: "Farmer account chosen on this phone. Link status wasn't recorded for reports sent before this update.",
 } as const;
 
 /** Office requests for details the inspector skipped on a sent report. */
@@ -195,7 +196,7 @@ export const DETAIL_REQUEST_COPY = {
     cane_class: 'Plant cane or ratoon.',
   },
   fieldHints: {
-    sugarcane_variety: 'For example Phil 2000, if the farmer knows it.',
+    sugarcane_variety: 'For example Phil 2000, if the planter knows it.',
     crop_age: 'For example 7 months.',
     cane_class: 'For example Ratoon, if known.',
   },
@@ -204,9 +205,9 @@ export const DETAIL_REQUEST_COPY = {
     crop_age: 'e.g. 7 months',
     cane_class: 'e.g. Ratoon',
   },
-  unknownToggle: "Farmer doesn't know",
-  unknownAnswer: "Farmer doesn't know",
-  missingError: "Type an answer, or choose “Farmer doesn't know”.",
+  unknownToggle: "Planter doesn't know",
+  unknownAnswer: "Planter doesn't know",
+  missingError: "Type an answer, or choose “Planter doesn't know”.",
   tooLongError: 'Keep this to 100 characters or fewer.',
   submit: 'Send to office',
   submitting: 'Saving...',
@@ -238,14 +239,14 @@ export const MANUAL_MAP_COPY = {
 export const FIELD_SURVEY_COPY = {
   // Truckload cross-check (inspector only). Tonnes and truckloads only: no peso figure appears on the phone.
   caneEstimate: (tonnes: string, truckloads: string, yieldPerHa: string) => `About ${tonnes} t of cane (≈ ${truckloads} truckloads) at ${yieldPerHa} t/ha.`,
-  farmerTruckloadsLabel: 'Farmer says this plot usually fills',
+  farmerTruckloadsLabel: 'Planter says this plot usually fills',
   farmerTruckloadsUnit: 'truckloads',
   farmerTruckloadsEmpty: 'Not asked',
   farmerTruckloadsSkip: 'Skip',
   farmerTruckloadsLess: 'Fewer truckloads',
   farmerTruckloadsMore: 'More truckloads',
-  farmerTruckloadsValue: (count: number) => `Farmer says ${count} ${count === 1 ? 'truckload' : 'truckloads'}`,
-  farmerTruckloadsHelp: 'Optional. Ask the farmer; this is their own figure and is not weighed.',
+  farmerTruckloadsValue: (count: number) => `Planter says ${count} ${count === 1 ? 'truckload' : 'truckloads'}`,
+  farmerTruckloadsHelp: 'Optional. Ask the planter; this is their own figure and is not weighed.',
   farmerTruckloadsCheck: 'Check the plot outline matches the field',
   linkTitle: 'Affected area (optional)',
   linkHelp: 'Walk or draw the plot on a map. The area and % affected fill in for you.',

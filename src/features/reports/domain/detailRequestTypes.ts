@@ -37,7 +37,7 @@ export interface MobileDetailRequest {
   uuid: string;
 }
 
-/** One answered field: a typed value, or the farmer does not know. */
+/** One answered field: a typed value, or the planter does not know. */
 export type DetailAnswer = { value: string } | { unknown: true };
 export type DetailAnswers = Partial<Record<DetailRequestField, DetailAnswer>>;
 

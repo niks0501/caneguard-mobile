@@ -7,7 +7,7 @@ import {
 
 export type DetailAnswerProblem = 'missing' | 'too_long';
 
-/** The farmer's answer for one field as typed on the sheet. */
+/** The planter's answer for one field as typed on the sheet. */
 export interface DetailAnswerDraft {
   unknown: boolean;
   value: string;
@@ -15,7 +15,7 @@ export interface DetailAnswerDraft {
 
 /**
  * Turns the sheet's drafts into the wire answers. Every requested field needs a
- * value (1–100 characters after trimming) or "Farmer doesn't know".
+ * value (1–100 characters after trimming) or "Planter doesn't know".
  */
 export function buildDetailAnswers(
   request: Pick<CachedDetailRequest, 'fields'>,

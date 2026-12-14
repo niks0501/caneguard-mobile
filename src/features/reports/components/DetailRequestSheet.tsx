@@ -39,7 +39,7 @@ function firstParam(value: string | string[] | undefined): string {
 
 /**
  * Answers an office request for skipped optional details. Only the requested
- * fields are asked, each with a "Farmer doesn't know" choice. The answer is
+ * fields are asked, each with a "Planter doesn't know" choice. The answer is
  * saved on this phone first (and written to the local report); sending is the
  * outbox's job, so it works offline.
  */
